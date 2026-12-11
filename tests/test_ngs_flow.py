@@ -349,6 +349,68 @@ def test_background_task_reports_progress_and_result(tk_root: tk.Tk) -> None:
     assert not events["error"] and not events["cancelled"]
 
 
+def test_background_task_stops_when_its_window_is_closed(tk_root: tk.Tk) -> None:
+    """視窗在分析途中被關閉: 不可再呼叫 callback (元件已銷毀), 並且要求工作停止;
+    工作真正結束前 any_running() 要是 True, 才擋得住另一個分析同時讀寫輸出資料夾"""
+    import customtkinter
+
+    # 用 customtkinter 的元件: 它的 bind() 會改綁到內部 canvas, 是實際踩過的坑
+    top = tk.Toplevel(tk_root)
+    window = customtkinter.CTkFrame(top)
+    started, release = threading.Event(), threading.Event()
+    seen_cancel: list[bool] = []
+    called: list[str] = []
+
+    def work(_report, cancel):
+        started.set()
+        release.wait(10)
+        seen_cancel.append(cancel.is_set())
+        return "done"
+
+    task = BackgroundTask(
+        window,
+        work=work,
+        on_progress=lambda _text: called.append("progress"),
+        on_done=lambda _result: called.append("done"),
+        on_error=lambda _error: called.append("error"),
+        on_cancelled=lambda: called.append("cancelled"),
+    )
+    task.start()
+    assert started.wait(10)
+    top.destroy()
+    deadline = threading.Event()
+    timer = threading.Timer(10, deadline.set)
+    timer.start()
+    while task.running and not deadline.is_set():
+        tk_root.update()
+    assert not task.running
+    assert BackgroundTask.any_running()  # 執行緒還在收尾
+    release.set()
+    task._thread.join(10)
+    timer.cancel()
+    tk_root.update()
+    assert seen_cancel == [True]
+    assert called == []
+    assert not BackgroundTask.any_running()
+
+
+def test_describe_error_shows_the_tool_message_not_the_command_line() -> None:
+    import subprocess
+
+    from src.utils.subprocess_utils import describe_error
+
+    error = subprocess.CalledProcessError(
+        1,
+        [r"C:\tools\vsearch.exe", "--fastq_mergepairs", "a" * 300],
+        output="",
+        stderr="vsearch v2.32.0\n\nFatal error: Unable to open file for reading\n",
+    )
+    text = describe_error(error)
+    assert text == "vsearch.exe 執行失敗 (結束碼 1): Fatal error: Unable to open file for reading"
+    assert describe_error(ValueError("第一行\n第二行")) == "第一行"
+    assert describe_error(RuntimeError()) == "RuntimeError"
+
+
 def test_background_task_delivers_errors_and_cancellation(tk_root: tk.Tk) -> None:
     def failing(_report, _cancel):
         raise RuntimeError("壞掉了")

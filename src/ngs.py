@@ -35,7 +35,7 @@ from src.utils.excel_utils import (
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import find_latest_ref_file, get_icon_path
 from src.utils.sequence_utils import IUPAC_BASES, reverse_complement
-from src.utils.subprocess_utils import run_command
+from src.utils.subprocess_utils import describe_error, run_command
 from src.utils.tools import (
     check_tools,
     find_tool,
@@ -893,6 +893,11 @@ class NGSContentFrame(customtkinter.CTkFrame):
             self.analyse_button.configure(state="disabled")
             self.instruction.set("取消中: 目前這個步驟結束後就會停止")
             return
+        if BackgroundTask.any_running():
+            # 例如上一個分析視窗在分析途中被關掉: 它正在執行的外部指令還沒結束,
+            # 這時再開始會兩邊同時讀寫輸出資料夾
+            messagebox.showwarning("上一個分析還在收尾", "上一個分析正在停止中, 請稍候幾秒再開始。")
+            return
 
         samples_dir = Path(self.samples_path.get())
         outputs_dir = Path(self.outputs_path.get())
@@ -1497,9 +1502,8 @@ class NGSProcessor:
                 except Exception as e:
                     # 完整的錯誤與 stack 寫進 log; 總結裡只放一行原因
                     logger.exception(f"{name}: 步驟「{label}」失敗")
-                    reason = str(e).splitlines()[0][:200] if str(e) else type(e).__name__
                     stopped[name] = SampleOutcome(
-                        name, SampleStatus.FAILED, f"步驟「{label}」: {reason}"
+                        name, SampleStatus.FAILED, f"步驟「{label}」: {describe_error(e)}"
                     )
                     active.remove(files)
             gc.collect()
@@ -1726,6 +1730,9 @@ class NGSProcessor:
             ]
         )
         self._require_output(files.otu_table, "沒有任何 read 對應到 ZOTU")
+        # 沒有任何 read 對應到時 vsearch 仍會寫出只有標題列的表格, 檔案大小不是 0
+        if read_otu_table(files.otu_table).empty:
+            raise EmptyResultError("沒有任何 read 對應到 ZOTU")
 
     def _run_blast(self, files: SampleFiles) -> None:
         """執行 BLAST

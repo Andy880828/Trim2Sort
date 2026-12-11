@@ -25,7 +25,7 @@ from src.utils.path_utils import (
     get_project_root,
 )
 from src.utils.sequence_utils import reverse_complement
-from src.utils.subprocess_utils import run_command
+from src.utils.subprocess_utils import describe_error, run_command
 from src.utils.tools import check_tools, format_problems, tool_paths, write_versions_file
 from src.utils.ui_config import COLORS, FONTS, LAYOUT
 
@@ -278,7 +278,8 @@ def choose_output_prefix(output_folder: Path, sample_count: int, now: datetime) 
     同一天、同樣本數再跑一次時加上時間, 避免蓋掉前一次的結果。
     """
     base = f"{now.month}.{now.day}_N={sample_count}"
-    if any(output_folder.glob(f"{base}*")):
+    # 只比對這個前綴自己的檔案 (base.xlsx、base_xxx): 不可讓 N=1 被 N=10 的檔案誤判為已存在
+    if any(output_folder.glob(f"{base}.*")) or any(output_folder.glob(f"{base}_*")):
         base = f"{base}_{now:%H%M%S}"
     return output_folder / base
 
@@ -292,17 +293,20 @@ def build_sanger_result(
         tuple[pd.DataFrame, list[str]]: (結果表, 沒有結果的樣本編號)
     """
     if blast_txt.stat().st_size == 0:
-        hits = pd.DataFrame(columns=list(SANGER_BLAST_COLUMNS))
+        hits = pd.DataFrame(columns=list(SANGER_BLAST_COLUMNS)).astype({"No": str})
     else:
         # keep_default_na=False: BLAST 查不到物種名時輸出的 "N/A" 要原樣保留
+        # dtype No=str: 檔名是純數字 (例如 001.ab1) 時 pandas 會把編號讀成整數, 前導 0 不見,
+        # 也對不回樣本, 該樣本會同時被列為「沒有結果」和另一列數字。
         hits = pd.read_csv(
             blast_txt,
             header=None,
             sep="\t",
             names=list(SANGER_BLAST_COLUMNS),
             keep_default_na=False,
+            dtype={"No": str},
         )
-    found = set(hits["No"].astype(str))
+    found = set(hits["No"])
     unmatched = [sample_id for sample_id in sample_ids if sample_id not in found]
     table = pd.concat([pd.DataFrame({"No": unmatched}), hits], ignore_index=True)
     return table, unmatched
@@ -685,6 +689,11 @@ class SangerContentFrame(customtkinter.CTkFrame):
         """
         if self.task is not None and self.task.running:
             return
+        if BackgroundTask.any_running():
+            messagebox.showwarning(
+                "上一個分析還在進行", "另一個分析還在執行中, 請等它結束後再開始。"
+            )
+            return
 
         input_folder = Path(self.samples_path.get())
         output_folder = Path(self.outputs_path.get())
@@ -760,5 +769,6 @@ class SangerContentFrame(customtkinter.CTkFrame):
         self._reset_after_analysis("分析失敗")
         logger.error(f"Sanger 分析過程發生錯誤: {error}")
         messagebox.showerror(
-            "分析失敗", f"Sanger 分析失敗, 詳細內容請看 logs/trim2sort.log\n\n{error}"
+            "分析失敗",
+            f"Sanger 分析失敗, 詳細內容請看 logs/trim2sort.log\n\n{describe_error(error)}",
         )

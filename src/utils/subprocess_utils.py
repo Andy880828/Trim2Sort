@@ -63,3 +63,23 @@ def run_command(
     except Exception as e:
         logger.error(f"執行命令時發生未預期錯誤: {e}")
         raise
+
+
+def describe_error(error: BaseException) -> str:
+    """把例外整理成一行給使用者看的原因
+
+    Summarize an exception in one line for the user.
+
+    外部指令失敗時 str(e) 是一長串命令列 (Command '[...]' returned non-zero exit status 1),
+    真正的原因在 stderr 的最後幾行; 這裡取工具名稱、結束碼與 stderr 最後一行非空白內容。
+    完整的命令與輸出已由 run_command 寫進 log。
+    """
+    if isinstance(error, subprocess.CalledProcessError):
+        cmd = error.cmd
+        tool = Path(cmd[0] if isinstance(cmd, (list, tuple)) else str(cmd).split()[0]).name
+        output = f"{error.stderr or ''}\n{error.stdout or ''}"
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        reason = lines[-1][:200] if lines else "沒有輸出任何訊息"
+        return f"{tool} 執行失敗 (結束碼 {error.returncode}): {reason}"
+    text = str(error).strip()
+    return text.splitlines()[0][:200] if text else type(error).__name__

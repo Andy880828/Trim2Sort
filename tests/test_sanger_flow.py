@@ -85,3 +85,24 @@ def test_every_database_option_has_an_existing_primer_file() -> None:
 
     for label, database in sanger.SANGER_DATABASES.items():
         assert get_primer_path(database.primer_file).is_file(), label
+
+
+def test_numeric_sample_ids_stay_text(tmp_path: Path) -> None:
+    """檔名是純數字 (001.ab1) 時編號不可被讀成整數
+
+    實測: 讀成整數後 "001" 對不上 1, 該樣本被誤列為沒有結果, 結果表同時出現 001 與 1 兩列;
+    之後依 No 排序時字串與整數混在一起還會直接出錯。
+    """
+    blast = tmp_path / "blast.txt"
+    blast.write_text("001\t99.5\t100\tAus bus\tAB1\t170\n310\t98.0\t97\tCus dus\tAB2\t168\n")
+    table, unmatched = sanger.build_sanger_result(blast, ["001", "310", "312"])
+    assert unmatched == ["312"]
+    assert list(table["No"]) == ["312", "001", "310"]
+    assert all(isinstance(value, str) for value in table["No"])
+    assert list(table.sort_values(by="No")["No"]) == ["001", "310", "312"]
+
+
+def test_output_prefix_ignores_other_sample_counts(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 12, 9, 5, 7)
+    (tmp_path / "12.12_N=10.xlsx").write_text("另一批 10 個樣本的結果")
+    assert sanger.choose_output_prefix(tmp_path, 1, now).name == "12.12_N=1"

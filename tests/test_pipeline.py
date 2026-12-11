@@ -7,6 +7,7 @@ import importlib.util
 from pathlib import Path
 import random
 
+import pandas as pd
 import pytest
 
 from src.ngs import (
@@ -269,6 +270,9 @@ def _capture_vsearch_commands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     monkeypatch.setattr(
         ngs.NGSProcessor, "_require_output", staticmethod(lambda _path, _what: None)
     )
+    monkeypatch.setattr(
+        ngs, "read_otu_table", lambda _path: pd.DataFrame({"OTU": ["Zotu1"], "Reads": [1]})
+    )
     folders = {name: tmp_path / name for name in ngs.OUTPUT_FOLDERS}
     sample = ngs.Sample("s", tmp_path / "s_R1.fastq", tmp_path / "s_R2.fastq")
     files = ngs.SampleFiles.plan(sample, folders)
@@ -371,3 +375,25 @@ def test_ngs_primer_trimming_accepts_gzipped_input(tmp_path: Path, cutadapt: Pat
     assert sample.name == "site.1"
     assert files.trimmed_r1.read_bytes()[:1] == b"@"  # 未壓縮
     assert _read_fastq(files.trimmed_r1) == {"read": insert}
+
+
+def test_ngs_otu_table_with_header_only_counts_as_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """沒有任何 read 對應到 ZOTU 時 vsearch 仍會寫出只有標題列的表格 (實測 10 bytes)
+
+    只看檔案大小會放行, 之後整理結果時才以看不懂的錯誤失敗; 應該在這一步就判定為「沒有結果」。
+    """
+    from src import ngs
+
+    folders = {name: tmp_path / name for name in ngs.OUTPUT_FOLDERS}
+    for folder in folders.values():
+        folder.mkdir()
+    sample = ngs.Sample("s", tmp_path / "s_R1.fastq", tmp_path / "s_R2.fastq")
+    files = ngs.SampleFiles.plan(sample, folders)
+    monkeypatch.setattr(
+        ngs, "run_command", lambda _cmd, **_kwargs: files.otu_table.write_text("#OTU ID\ts\n")
+    )
+    processor = ngs.NGSProcessor("", "vsearch", "", "", "", ngs.NGSConfig(), folders)
+    with pytest.raises(ngs.EmptyResultError):
+        processor._create_otu_table(files)

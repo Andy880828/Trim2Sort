@@ -292,7 +292,9 @@ def normalize_multi_accession_fasta(
             chosen = next((i for i in available if found[i]), available[0])
             representative = accessions[chosen]
             used.add(representative)
-            f_out.write(f">{representative}\n".encode())
+            # 沿用原本的換行 (CRLF 的檔案不要改成混合換行)
+            newline = b"\r\n" if line.endswith(b"\r\n") else b"\n"
+            f_out.write(f">{representative}".encode() + newline)
 
             normalized += 1
             if chosen != 0:

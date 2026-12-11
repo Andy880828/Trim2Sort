@@ -24,6 +24,10 @@ class TaskCancelled(Exception):
     """工作被使用者取消"""
 
 
+# 還在執行的背景執行緒 (包含視窗已關閉、正在收尾的): 用來避免兩個分析同時讀寫同一個輸出資料夾
+_live_threads: set[threading.Thread] = set()
+
+
 class BackgroundTask[T]:
     """一次性的背景工作
 
@@ -53,9 +57,20 @@ class BackgroundTask[T]:
         self._thread = threading.Thread(target=self._run, daemon=True)
         self.running = False
 
+    @staticmethod
+    def any_running() -> bool:
+        """是否有任何背景工作的執行緒還沒結束 (包含視窗已關閉、正在收尾的)"""
+        _live_threads.difference_update({t for t in _live_threads if not t.is_alive()})
+        return bool(_live_threads)
+
     def start(self) -> None:
         """啟動背景工作 (只能呼叫一次)"""
         self.running = True
+        _live_threads.add(self._thread)
+        # 視窗被銷毀後它的 after() 排程不會再觸發, 所以不能靠輪詢發現視窗關了: 直接監聽 <Destroy>
+        # 用 tk.Misc.bind 直接綁在元件本身: customtkinter 元件的 bind() 會改綁到內部的 canvas,
+        # 事件的 widget 就不是這個元件, 無從判斷是不是視窗本身被關掉。
+        tk.Misc.bind(self._widget, "<Destroy>", self._on_widget_destroyed, add="+")
         self._thread.start()
         self._widget.after(POLL_INTERVAL_MS, self._poll)
 
@@ -77,7 +92,21 @@ class BackgroundTask[T]:
         else:
             self._messages.put(("done", result))
 
+    def _on_widget_destroyed(self, event: tk.Event) -> None:
+        """視窗在工作途中被關閉: 元件已銷毀, 不能再呼叫任何 callback
+
+        要求工作盡快停止; 正在執行的外部指令會跑完, 之後由 any_running() 得知是否已結束。
+        子元件被銷毀時也會收到這個事件, 只處理視窗本身的。
+        """
+        if event.widget is not self._widget or not self.running:
+            return
+        self._cancel_event.set()
+        self.running = False
+        logger.warning("視窗已關閉, 已要求背景工作停止")
+
     def _poll(self) -> None:
+        if not self.running:
+            return
         while True:
             try:
                 kind, payload = self._messages.get_nowait()
