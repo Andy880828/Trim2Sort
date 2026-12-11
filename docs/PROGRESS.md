@@ -17,7 +17,7 @@
 | ✅ 完成並驗證 | 更新被擋不再無聲 | `.bat` 明講更新失敗；啟動時落後遠端會跳中文對話框並列出擋住更新的檔案 | `pytest -k blocked_update`；`.bat` 測試副本實跑 |
 | ✅ 完成並驗證 | 建庫腳本 | 參數改命令列／互動輸入；建庫前檢查 FASTA 標頭；錯誤原因進 log | mitofishdb.fa 0.7 秒內被擋下；add_on_species_1127.fasta 完整建庫成功；`pytest -k makeblastdb` |
 | ✅ 完成並驗證 | 1 工具清單與自動下載 | `dependencies/tools.toml` + `src/utils/tools.py`；查找順序 GUI → 環境變數 → dependencies/ → PATH；斷線續傳 | `pytest tests/test_tools.py` |
-| 🔄 進行中 | 2 執行檔移出 git | usearch、Trimmomatic 刪除；blast+ 取消追蹤並加入 .gitignore | 待全新 clone 實測 |
+| ✅ 完成並驗證 | 2 執行檔移出 git | usearch、Trimmomatic 刪除；blast+ 取消追蹤並加入 .gitignore | 全新 clone → `uv sync` → `python -m src.utils.tools`：9 分鐘內下載並驗證完成（BLAST+ 136 MB），4 個工具通過檢查，pytest 44 passed，3CH 樣本跑完整流程；舊版資料夾切到新版後 `dependencies/` 只剩 tools.toml |
 | ✅ 完成並驗證 | 3 啟動前檢查與版本記錄 | 啟動與分析前檢查工具；輸出資料夾寫 `versions.txt`；工具有問題時不清空上一次輸出 | 經 GUI 類別實跑：壞路徑跳中文錯誤且舊輸出保留、正常路徑產出 versions.txt |
 | 🔄 進行中 | 4 Sanger 改用 cutadapt | Trimmomatic 與 Java 相依已移除；修剪為 `-b`（primer 與反向互補）、`-q 30,30` | 合成資料 `pytest -k sanger` 3 passed。**未以實驗室 ab1 驗證**（見「已知未覆蓋」） |
 | ✅ 完成並驗證 | 6 採用 VSEARCH | NGS 步驟 2–7 改用 vsearch 2.32.0，usearch 移除；合併與去噪門檻沿用 usearch 預設 | 採用前以 3 個真實樣本比對（下表）；採用後同 3 個樣本經 GUI 路徑重跑，ZOTU 69／311／193、物種 39／45／46，與比對時相同 |
