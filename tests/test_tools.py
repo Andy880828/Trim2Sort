@@ -78,7 +78,9 @@ def test_real_registry_is_consistent() -> None:
     """dependencies/tools.toml 能被解析, 且每個下載工具都指向存在的套件檔案"""
     tools.load_registry.cache_clear()
     registry = tools.load_registry()
-    assert {"cutadapt", "usearch", "blastn", "makeblastdb", "java"} <= set(registry.tools)
+    assert {"cutadapt", "usearch", "blastn", "makeblastdb", "java", "vsearch"} <= set(
+        registry.tools
+    )
     for package in registry.packages.values():
         assert package.url.startswith("https://")
         assert len(package.sha256) == 64
@@ -576,3 +578,29 @@ def test_stale_partial_download_of_other_version_is_not_resumed(
     monkeypatch.setattr(tools, "_download", download)
     tools.ensure_package(tools.load_registry().packages["demo"])
     assert seen and seen[0].name != "demo.tar.gz"
+
+
+def test_ensure_package_extracts_from_zip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import zipfile
+
+    deps_dir = tmp_path / "dependencies"
+    deps_dir.mkdir()
+    archive = tmp_path / "demo.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("pkg/bin/demo.exe", b"exe")
+        zf.writestr("pkg/bin/unused.dll", b"dll")
+    package = tools.Package(
+        name="demo",
+        version="1.0",
+        url="https://example.invalid/demo.zip",
+        sha256="0" * 64,
+        format="zip",
+        files=(tools.PackageFile("pkg/bin/demo.exe", "bin/demo.exe", _sha(b"exe")),),
+    )
+    monkeypatch.setattr(tools, "get_dependencies_dir", lambda: deps_dir)
+    monkeypatch.setattr(tools, "_download", _stub_download(archive))
+
+    assert tools.ensure_package(package) is True
+    assert (deps_dir / "bin" / "demo.exe").read_bytes() == b"exe"
+    # 只安裝清單列出的檔案
+    assert not (deps_dir / "bin" / "unused.dll").exists()

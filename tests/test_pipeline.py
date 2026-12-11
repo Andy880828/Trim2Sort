@@ -153,3 +153,66 @@ def test_sanger_cutadapt_rejects_empty_primer_file(tmp_path: Path, cutadapt: Pat
         trim_with_cutadapt(
             cutadapt, input_fastq, tmp_path / "out.fastq", tmp_path / "r.json", empty
         )
+
+
+def _capture_vsearch_commands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]:
+    """執行 VsearchProcessor 的各步驟但不真的呼叫 vsearch, 回傳它組出來的指令"""
+    from src import ngs
+
+    commands: list[list[str]] = []
+    monkeypatch.setattr(ngs, "run_command", lambda cmd, **_kwargs: commands.append(list(cmd)))
+    folders = {
+        name: tmp_path / name
+        for name in ("A_primer_trimming", "B_merged", "C_quality", "D_length", "E_uniques")
+    }
+    folders |= {"F_OTUs": tmp_path / "F_OTUs", "G_OTUtable": tmp_path / "G_OTUtable"}
+    processor = ngs.VsearchProcessor(
+        cutadapt_path="cutadapt",
+        vsearch_path="vsearch",
+        blastn_path="",
+        database_path="",
+        database_selector="",
+        config=ngs.NGSConfig(),
+        folders=folders,
+    )
+    processor._merge_pairs("r1.fastq", "r2.fastq")
+    processor._create_otu("uniq.fasta")
+    processor._create_otu_table("merged.fastq", "zotu.fasta")
+    return commands
+
+
+def test_vsearch_denoising_reads_abundance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """去噪與嵌合體偵測都必須帶 --sizein
+
+    實測: 少了 --sizein, vsearch 把每條 unique 序列的豐度當成 1, 嵌合體一個都抓不到,
+    而且指令本身不會報錯。
+    """
+    commands = _capture_vsearch_commands(monkeypatch, tmp_path)
+    unoise = next(cmd for cmd in commands if "--cluster_unoise" in cmd)
+    uchime = next(cmd for cmd in commands if "--uchime3_denovo" in cmd)
+    assert "--sizein" in unoise
+    assert "--sizeout" in unoise
+    assert "--sizein" in uchime
+
+
+def test_vsearch_merge_does_not_truncate_at_first_low_quality_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """合併不可加 --fastq_truncqual: 它在第一個低品質鹼基就截斷, 與 usearch 的截尾不同
+
+    實測 3CH 樣本加上後少合併 6.5% 的 read。
+    """
+    commands = _capture_vsearch_commands(monkeypatch, tmp_path)
+    merge = next(cmd for cmd in commands if "--fastq_mergepairs" in cmd)
+    assert "--fastq_truncqual" not in merge
+    assert "--fastq_allowmergestagger" in merge
+
+
+def test_vsearch_otu_table_also_writes_map_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """後續步驟以 _map.txt / _table.txt 成對出現來取檔, 少了 map 檔會取錯表格"""
+    commands = _capture_vsearch_commands(monkeypatch, tmp_path)
+    otutab = next(cmd for cmd in commands if "--usearch_global" in cmd)
+    assert otutab[otutab.index("--otutabout") + 1].endswith("zotu.fasta_table.txt")
+    assert otutab[otutab.index("--userout") + 1].endswith("zotu.fasta_map.txt")

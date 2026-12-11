@@ -34,6 +34,7 @@ import tomllib
 from typing import IO, Any
 import urllib.error
 import urllib.request
+import zipfile
 
 from src.utils.logger_utils import get_logger, init_logger
 from src.utils.path_utils import get_project_root
@@ -103,7 +104,7 @@ class Package:
     version: str
     url: str
     sha256: str
-    format: str  # "file" 或 "tar.gz"
+    format: str  # "file"、"tar.gz" 或 "zip"
     files: tuple[PackageFile, ...]
 
 
@@ -192,7 +193,7 @@ def parse_registry(data: Mapping[str, Any]) -> Registry:
         url = raw["url"]
         if not url.startswith("https://"):
             raise ValueError(f"tools.toml: packages.{name}.url 必須是 https 網址: {url}")
-        if raw["format"] not in ("file", "tar.gz"):
+        if raw["format"] not in ("file", "tar.gz", "zip"):
             raise ValueError(f"tools.toml: packages.{name}.format 不支援: {raw['format']}")
         files = tuple(
             PackageFile(member=f.get("member", ""), dest=f["dest"], sha256=f["sha256"].lower())
@@ -649,6 +650,17 @@ def ensure_package(package: Package) -> bool:
             for file in wanted:
                 with archive.open("rb") as stream:
                     _install_file(stream, _safe_dest(file.dest), file.sha256, package.name)
+        elif package.format == "zip":
+            with zipfile.ZipFile(archive) as zf:
+                for file in wanted:
+                    try:
+                        stream = zf.open(file.member)
+                    except KeyError as e:
+                        raise ToolDownloadError(
+                            f"{package.name} 封存檔內找不到: {file.member}"
+                        ) from e
+                    with stream:
+                        _install_file(stream, _safe_dest(file.dest), file.sha256, package.name)
         else:
             # 只掃一遍封存檔: gz 無法隨機存取, 逐檔 extractfile 會讓每個檔案都從頭解壓一次
             remaining = {f.member: f for f in wanted}

@@ -38,3 +38,5 @@ logs/
 dependencies/.download/
 dependencies/**/*.part
 dependencies/**/*.bak
+# 評估用的 vsearch 由 tools.py 下載, 不進 git
+dependencies/vsearch/

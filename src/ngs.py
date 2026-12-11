@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import warnings
@@ -1481,3 +1482,209 @@ class NGSProcessor:
         except Exception as e:
             logger.error(f"處理 BLAST 結果失敗 {blast_file.name}: {e}")
             gc.collect()
+
+
+# usearch 12 的 fastq_mergepairs 預設值; vsearch 的預設較寬鬆, 評估時明確對齊,
+# 差異才會來自演算法而不是門檻不同。
+VSEARCH_MERGE_OPTIONS = (
+    "--fastq_maxdiffs",
+    "5",  # usearch 預設 5, vsearch 預設 10
+    "--fastq_maxdiffpct",
+    "10",  # usearch 預設重疊區相似度 90%, vsearch 預設不限
+    "--fastq_minovlen",
+    "16",  # usearch 預設 16, vsearch 預設 10
+    "--fastq_allowmergestagger",  # usearch 預設會合併交錯的配對, vsearch 預設丟棄
+)
+# 刻意不加 --fastq_truncqual 2 / --fastq_minlen 64 來對應 usearch 的 fastq_trunctail 2:
+# usearch 只截掉「尾端連續」的低品質鹼基, vsearch 的 truncqual 是在「第一個」低品質鹼基就截斷,
+# read 中段只要有一個 Q2 就會被截到不足 64 而丟棄 (實測 3CH 樣本因此少合併 6.5% 的 read;
+# 拿掉後兩者合併數完全相同)。太短的 read 本來就湊不出 16 bp 重疊, 不需要另外過濾。
+# usearch -unoise3 的預設值
+UNOISE_MINSIZE = "8"
+UNOISE_ALPHA = "2.0"
+# usearch -otutab 的預設相似度門檻
+OTUTAB_IDENTITY = "0.97"
+
+
+class VsearchProcessor(NGSProcessor):
+    """以 VSEARCH 取代 USEARCH 的 NGS 處理器 (評估用, GUI 尚未使用)
+
+    NGS processor using VSEARCH instead of USEARCH (evaluation only; not wired to the GUI).
+
+    只覆寫原本呼叫 usearch 的六個步驟, 輸出檔名與資料夾結構維持不變,
+    所以修剪 (cutadapt)、BLAST 與結果整理都沿用 NGSProcessor。
+    """
+
+    def __init__(
+        self,
+        cutadapt_path: str,
+        vsearch_path: str,
+        blastn_path: str,
+        database_path: str,
+        database_selector: str,
+        config: NGSConfig,
+        folders: dict[str, Path],
+    ) -> None:
+        """初始化 VSEARCH 處理器
+
+        Initialize VSEARCH processor.
+
+        Args:
+            cutadapt_path (str): Cutadapt 執行檔路徑 / Cutadapt executable path.
+            vsearch_path (str): Vsearch 執行檔路徑 / Vsearch executable path.
+            blastn_path (str): Blastn 執行檔路徑 / Blastn executable path.
+            database_path (str): 資料庫路徑 / Database path.
+            database_selector (str): 資料庫選擇器 / Database selector.
+            config (NGSConfig): NGS 設定 / NGS configuration.
+            folders (dict[str, Path]): 資料夾路徑字典 / Folder paths dictionary.
+        """
+        super().__init__(
+            cutadapt_path=cutadapt_path,
+            usearch_path="",
+            blastn_path=blastn_path,
+            database_path=database_path,
+            database_selector=database_selector,
+            config=config,
+            folders=folders,
+        )
+        self.vsearch_path = vsearch_path
+
+    def _merge_pairs(self, r1: str, r2: str) -> None:
+        """合併配對序列 (usearch -fastq_mergepairs → vsearch --fastq_mergepairs)"""
+        logger.info(f"合併配對序列 (vsearch): {r1} / {r2}")
+        primer_trimming_dir = self.folders["A_primer_trimming"]
+        merged_dir = self.folders["B_merged"]
+        run_command(
+            [
+                self.vsearch_path,
+                "--fastq_mergepairs",
+                str(primer_trimming_dir / r1),
+                "--reverse",
+                str(primer_trimming_dir / r2),
+                "--fastqout",
+                str(merged_dir / f"{r1}_merged.fastq"),
+                *VSEARCH_MERGE_OPTIONS,
+            ]
+        )
+
+    def _quality_control(self, file: str) -> None:
+        """品質控制 (usearch -fastq_filter -fastq_truncqual → vsearch 同名選項)"""
+        logger.info(f"品質控制 (vsearch): {file}")
+        run_command(
+            [
+                self.vsearch_path,
+                "--fastq_filter",
+                str(self.folders["B_merged"] / file),
+                "--fastq_truncqual",
+                str(self.config.quality_threshold),
+                "--fastqout",
+                str(self.folders["C_quality"] / f"{file}_QUAL.fastq"),
+            ]
+        )
+
+    def _filter_length(self, file: str) -> None:
+        """過濾長度 (usearch -fastq_filter -fastq_minlen → vsearch 同名選項)"""
+        logger.info(f"過濾長度 (vsearch): {file}")
+        run_command(
+            [
+                self.vsearch_path,
+                "--fastq_filter",
+                str(self.folders["C_quality"] / file),
+                "--fastq_minlen",
+                str(self.config.length_threshold),
+                "--fastaout",
+                str(self.folders["D_length"] / f"{file}_LENG.fasta"),
+                "--fasta_width",
+                "0",
+            ]
+        )
+
+    def _cluster(self, file: str) -> None:
+        """序列去重 (usearch -fastx_uniques → vsearch --fastx_uniques)"""
+        logger.info(f"聚類序列 (vsearch): {file}")
+        run_command(
+            [
+                self.vsearch_path,
+                "--fastx_uniques",
+                str(self.folders["D_length"] / file),
+                "--fastaout",
+                str(self.folders["E_uniques"] / f"{file}_UNIQ.fasta"),
+                "--sizeout",
+                "--relabel",
+                "Uniq",
+                "--fasta_width",
+                "0",
+            ]
+        )
+
+    def _create_otu(self, file: str) -> None:
+        """建立 ZOTU (usearch -unoise3 → vsearch --cluster_unoise + --uchime3_denovo)
+
+        usearch 的 unoise3 一個指令同時去噪與去嵌合體; vsearch 拆成兩步。
+        兩步都必須加 --sizein: 少了它 vsearch 會把每條 unique 序列的豐度當成 1,
+        去噪後的 size 變成「序列條數」而不是讀數, 依豐度比判斷的嵌合體偵測會完全失效
+        (實測: 沒加時 0 個嵌合體, 加了之後 1 個, usearch 為 2 個)。
+        """
+        logger.info(f"建立 OTU (vsearch): {file}")
+        with tempfile.TemporaryDirectory() as tmp:
+            # 中間檔放暫存資料夾: F_OTUs 之後會被整個列舉, 不能留下 ZOTU 以外的檔案
+            denoised = Path(tmp) / "denoised.fasta"
+            run_command(
+                [
+                    self.vsearch_path,
+                    "--cluster_unoise",
+                    str(self.folders["E_uniques"] / file),
+                    "--sizein",
+                    "--minsize",
+                    UNOISE_MINSIZE,
+                    "--unoise_alpha",
+                    UNOISE_ALPHA,
+                    "--centroids",
+                    str(denoised),
+                    "--sizeout",
+                    "--fasta_width",
+                    "0",
+                ]
+            )
+            run_command(
+                [
+                    self.vsearch_path,
+                    "--uchime3_denovo",
+                    str(denoised),
+                    "--sizein",
+                    "--nonchimeras",
+                    str(self.folders["F_OTUs"] / f"{file}_ZOTU.fasta"),
+                    "--relabel",
+                    "Zotu",
+                    "--fasta_width",
+                    "0",
+                ]
+            )
+
+    def _create_otu_table(self, merged_file: str, otu_file: str) -> None:
+        """建立 OTU 表格 (usearch -otutab → vsearch --usearch_global --otutabout)
+
+        vsearch 沒有 -mapout, 以 --userout query+target 產生相同內容的 read → ZOTU 對照表;
+        後續步驟靠 _map.txt / _table.txt 成對出現來取檔, 所以兩個檔都要輸出。
+        """
+        logger.info(f"建立 OTU 表格 (vsearch): {otu_file}")
+        otu_table_dir = self.folders["G_OTUtable"]
+        run_command(
+            [
+                self.vsearch_path,
+                "--usearch_global",
+                str(self.folders["B_merged"] / merged_file),
+                "--db",
+                str(self.folders["F_OTUs"] / otu_file),
+                "--id",
+                OTUTAB_IDENTITY,
+                "--strand",
+                "plus",
+                "--otutabout",
+                str(otu_table_dir / f"{otu_file}_table.txt"),
+                "--userout",
+                str(otu_table_dir / f"{otu_file}_map.txt"),
+                "--userfields",
+                "query+target",
+            ]
+        )
