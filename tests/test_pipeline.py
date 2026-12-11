@@ -102,6 +102,42 @@ def test_sanger_cutadapt_trims_primer_in_both_orientations(tmp_path: Path, cutad
     }
 
 
+def test_sanger_cutadapt_removes_both_primers_and_flanking_sequence(
+    tmp_path: Path, cutadapt: Path
+) -> None:
+    """read 同時含兩端 primer、或 primer 前面還有序列時, 只留下 primer 之間的目標片段
+
+    這兩種情況用 -b 會出錯 (實測): 前者殘留一個 primer, 後者整條 read 只剩開頭幾個鹼基。
+    """
+    primer_path = get_primer_path("MiFish.fa")
+    fwd, rev = read_primers(primer_path)
+    rng = random.Random(3)
+    insert = _random_dna(rng, 120)
+    head, tail = _random_dna(rng, 8), _random_dna(rng, 25)
+
+    input_fastq = tmp_path / "in.fastq"
+    _write_fastq(
+        input_fastq,
+        [
+            ("both_primers", fwd + insert + reverse_complement(rev) + tail, 40),
+            ("junk_before_primer", head + fwd + insert, 40),
+            (
+                "reverse_with_both",
+                head + rev + reverse_complement(insert) + reverse_complement(fwd),
+                40,
+            ),
+        ],
+    )
+    output_fastq = tmp_path / "out.fastq"
+    trim_with_cutadapt(cutadapt, input_fastq, output_fastq, tmp_path / "report.json", primer_path)
+
+    assert _read_fastq(output_fastq) == {
+        "both_primers": insert,
+        "junk_before_primer": insert,
+        "reverse_with_both": reverse_complement(insert),
+    }
+
+
 def test_sanger_cutadapt_drops_all_low_quality_read(tmp_path: Path, cutadapt: Path) -> None:
     """整條品質都低於門檻的 read 修剪後為空, 不可以空序列的形式留到 BLAST"""
     rng = random.Random(2)

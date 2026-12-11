@@ -56,11 +56,13 @@ def trim_with_cutadapt(
 
     Trim primers and low-quality ends with cutadapt.
 
-    - -b: 每條 primer 與其反向互補都列入 (Sanger read 可能從任一端定序)。
-      -b 的規則是「read 開頭就落在 primer 內」才當 5' 端處理 (移除 primer 與其之前),
-      其餘位置一律當 3' 端處理 (移除 primer 與其之後)。
-      已知限制: 每條 read 只移除一個 primer (cutadapt 預設 --times 1);
-      primer 前面若還有其他序列, 會從 primer 一路切到尾端。
+    - -g <primer>: primer 出現在 read 中時, 移除 primer 與它「之前」的所有序列 (5' 端)。
+    - -a <primer 的反向互補>: 移除它與「之後」的所有序列 (3' 端)。
+      每條 primer 兩種都列入, 因為 Sanger read 可能從任一端定序:
+      正向 read 是 [雜訊][F primer][目標片段][R primer 的反向互補][雜訊], 反向 read 則 F / R 對調。
+    - --times 2: 一條 read 最多移除兩個 primer (頭尾各一), 預設只會移除一個。
+      (不用 -b: 它只有在 read 開頭就落在 primer 內時才當 5' 端處理, primer 前面只要多幾個鹼基,
+      就會從 primer 一路切到尾端, 實測整條 read 只剩開頭那幾個鹼基。)
     - -q 30,30: 修剪兩端低品質鹼基。cutadapt 以累計分數決定切點, 會比「遇到第一個達標鹼基就停」
       的作法 (原本 Trimmomatic 的 LEADING/TRAILING:30) 切得多一些。
     - --minimum-length 1: 丟棄修剪後變成空的 read, 否則後續 BLAST 會收到空序列。
@@ -76,13 +78,13 @@ def trim_with_cutadapt(
     if not primers:
         # 沒有 primer 時 cutadapt 仍會執行 (只做品質修剪) 而不報錯, 結果會悄悄帶著 primer 去 BLAST
         raise ValueError(f"primer 檔沒有任何序列: {primer_path}")
-    # dict.fromkeys 去重且保留順序 (迴文 primer 的反向互補會與自己相同)
-    adapters = list(dict.fromkeys([*primers, *(reverse_complement(p) for p in primers)]))
-
     trimming_cmd = [str(cutadapt_exe)]
-    for adapter in adapters:
-        trimming_cmd += ["-b", adapter]
+    # dict.fromkeys 去重且保留順序 (primer 檔內若有重複序列, cutadapt 會拒絕重複的 adapter)
+    for primer in dict.fromkeys(primers):
+        trimming_cmd += ["-g", primer, "-a", reverse_complement(primer)]
     trimming_cmd += [
+        "--times",
+        "2",
         "-q",
         f"{SANGER_QUALITY_CUTOFF},{SANGER_QUALITY_CUTOFF}",
         "--minimum-length",
