@@ -30,6 +30,7 @@
 
    它會依序：更新程式（`git pull`）→ 安裝 Python 套件（`uv sync`）→ 下載缺少的外部工具 → 啟動程式。
    BLAST+ 的下載檔約 140 MB，第一次執行需要等待；中途斷線會自動續傳，下次執行也會接續。
+   電腦沒有 Git 時會停下來以中文說明並引導安裝（有 winget 會自動安裝，否則開啟下載頁面），裝好後重新執行即可。
 
 ## 外部工具管理
 
@@ -178,16 +179,22 @@ Trim2Sort/
 3. **資料庫設定**：使用前請確認 BLAST 資料庫已正確建立
 4. **路徑設定**：路徑不可含中文(尤其是 BLAST 資料庫的路徑，blastn 一遇到中文就會報錯)，並且建議使用絕對路徑以避免路徑相關問題。
 
-## 版本歷史
+## 版本與回報問題
 
-**2025/11 以前的更新紀錄可參考"更新日誌(read me).txt"**
+- 版本號顯示在視窗標題；完整標示（例如 `v4.0.0 (6ec4520, 本機有修改)`）在主視窗底部，
+  也寫在每次分析輸出的 `versions.txt` 與 `logs/trim2sort.log`。括號裡是程式碼的確切版本，
+  「本機有修改」代表資料夾裡的程式被改過，「落後 N 個更新」代表自動更新沒有成功。
+- 回報問題時請附上：主視窗「複製診斷資訊」貼出來的內容、錯誤對話框的截圖、輸出資料夾的 `versions.txt`，
+  必要時加上 `logs/trim2sort.log`。
+- 各版本的變化見 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
-### 主要更新（v3.0.0）
+### 發布新版本（維護者）
 
-- 修復 Dupe 及 Filter 的 reads 與 ratio 顯示問題
-- 更新 COI_Osteichthyes 及 12S_Osteichthyes 序列資料庫
-- 改進 Sanger 分析中的 Trimmomatic 引子修剪功能
-- 優化結果輸出格式與視覺化
+1. 修改 `pyproject.toml` 的 `version`，執行 `uv lock`。
+2. 在 `docs/CHANGELOG.md` 最上面加一段 `## vX.Y.Z - YYYY-MM-DD`。
+3. `uv run pytest`（會檢查版本號與更新日誌一致）→ commit → `git tag vX.Y.Z` → `git push --tags`。
+
+版本號規則：結果可能改變或需要使用者重新安裝東西時進位第一碼，新增功能進位第二碼，只修問題進位第三碼。
 
 ## 未來規劃
 
