@@ -34,10 +34,12 @@ _project_root = _script_dir.parent
 if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
+from src.utils.i18n import tr  # noqa: E402
 from src.utils.logger_utils import get_logger, init_logger  # noqa: E402
 from src.utils.path_utils import get_project_root  # noqa: E402
 from src.utils.subprocess_utils import run_command  # noqa: E402
 from src.utils.tools import ToolNotFoundError, resolve_tool  # noqa: E402
+from src.utils.ui_state import apply_saved_language  # noqa: E402
 
 logger = get_logger("make_blastndb_helper")
 
@@ -54,20 +56,22 @@ def extract_tar_gz_file(tar_gz_path: Path, output_dir: Path) -> None:
         tar_gz_path (Path): tar.gz 檔案路徑 / Tar.gz file path.
         output_dir (Path): 輸出目錄 / Output directory.
     """
-    logger.info(f"解壓縮 tar.gz 檔案: {tar_gz_path} -> {output_dir}")
+    logger.info(
+        tr("解壓縮 tar.gz 檔案: {source} -> {target}", source=tar_gz_path, target=output_dir)
+    )
     with tarfile.open(tar_gz_path, "r:gz") as tar:
         tar.extractall(path=output_dir, filter="data")
-    logger.info(f"第一層解壓縮完成, 檔案已解壓到: {output_dir}")
+    logger.info(tr("第一層解壓縮完成, 檔案已解壓到: {path}", path=output_dir))
 
     # 檢查是否需要解第二層(尋找解壓後的 .tar.gz 檔案)
     nested_tar_gz = list(output_dir.glob("*.tar.gz"))
     if nested_tar_gz:
-        logger.info("發現嵌套的 tar.gz 檔案, 進行第二層解壓縮")
+        logger.info(tr("發現嵌套的 tar.gz 檔案, 進行第二層解壓縮"))
         for nested_tar in nested_tar_gz:
             with tarfile.open(nested_tar, "r:gz") as tar:
                 tar.extractall(path=output_dir, filter="data")
-            logger.info(f"第二層解壓縮完成: {nested_tar}")
-    logger.info(f"解壓縮完成, 檔案已解壓到: {output_dir}")
+            logger.info(tr("第二層解壓縮完成: {path}", path=nested_tar))
+    logger.info(tr("解壓縮完成, 檔案已解壓到: {path}", path=output_dir))
 
 
 def parse_accession2taxid(
@@ -90,7 +94,13 @@ def parse_accession2taxid(
     Returns:
         dict[str, str]: 查得到的 accession (不含版本號) → taxid / Found accession → taxid.
     """
-    logger.info(f"讀取 accession2taxid 並篩出 {len(wanted)} 個 accession: {accession2taxid_path}")
+    logger.info(
+        tr(
+            "讀取 accession2taxid 並篩出 {count} 個 accession: {path}",
+            count=len(wanted),
+            path=accession2taxid_path,
+        )
+    )
     wanted_bytes = {accession.encode() for accession in wanted}
     found: dict[str, str] = {}
     opener = gzip.open if accession2taxid_path.suffix == ".gz" else open
@@ -106,7 +116,14 @@ def parse_accession2taxid(
                 taxid = rest.partition(b"\t")[0].strip()
                 f_out.write(versioned + b" " + taxid + b"\n")
                 found[accession.decode()] = taxid.decode()
-    logger.info(f"共讀取 {lines} 行, 查到 {len(found)} / {len(wanted)} 個 accession 的 taxid")
+    logger.info(
+        tr(
+            "共讀取 {lines} 行, 查到 {found} / {wanted} 個 accession 的 taxid",
+            lines=lines,
+            found=len(found),
+            wanted=len(wanted),
+        )
+    )
     return found
 
 
@@ -127,10 +144,16 @@ def check_database_files(output_path: Path) -> bool:
     has_ntf = len(ntf_files) > 0
 
     if has_ndb and has_ntf:
-        logger.info("資料庫建置成功, 找到 .ndb 和 .ntf 檔案")
+        logger.info(tr("資料庫建置成功, 找到 .ndb 和 .ntf 檔案"))
         return True
     else:
-        logger.error(f"資料庫建置失敗, 缺少必要檔案: .ndb={has_ndb}, .ntf={has_ntf}")
+        logger.error(
+            tr(
+                "資料庫建置失敗, 缺少必要檔案: .ndb={has_ndb}, .ntf={has_ntf}",
+                has_ndb=has_ndb,
+                has_ntf=has_ntf,
+            )
+        )
         return False
 
 
@@ -276,7 +299,10 @@ def normalize_multi_accession_fasta(
             available = [i for i, a in enumerate(accessions) if a not in used]
             if not available:
                 raise ValueError(
-                    f"標頭 {seq_id[:80]} 的所有 accession 都已被其他序列使用, 無法挑出代表 ID"
+                    tr(
+                        "標頭 {header} 的所有 accession 都已被其他序列使用, 無法挑出代表 ID",
+                        header=seq_id[:80],
+                    )
                 )
             chosen = next((i for i in available if found[i]), available[0])
             representative = accessions[chosen]
@@ -310,7 +336,7 @@ def read_taxdb_names(db_dir: Path, taxids: set[str]) -> dict[str, str]:
         index = bti_path.read_bytes()
         magic, count = struct.unpack(">II", index[:8])
         if magic != 0x8739 or len(index) < 24 + count * 8:
-            logger.warning(f"taxdb.bti 格式不符, 清單中不會有物種名: {bti_path}")
+            logger.warning(tr("taxdb.bti 格式不符, 清單中不會有物種名: {path}", path=bti_path))
             return {}
         records = list(struct.iter_unpack(">ii", index[24 : 24 + count * 8]))
         keys = [taxid for taxid, _ in records]
@@ -327,7 +353,7 @@ def read_taxdb_names(db_dir: Path, taxids: set[str]) -> dict[str, str]:
                 names[text] = f.read(end - start).decode("utf-8", errors="replace").split("\t")[0]
         return names
     except (OSError, ValueError, struct.error) as e:
-        logger.warning(f"讀取 taxdb 失敗, 清單中不會有物種名: {e}")
+        logger.warning(tr("讀取 taxdb 失敗, 清單中不會有物種名: {error}", error=e))
         return {}
 
 
@@ -338,18 +364,18 @@ def write_multi_taxid_report(
 
     def label(taxid: str) -> str:
         if not taxid:
-            return "查不到 taxid"
-        return f"{names.get(taxid, '查不到名稱')} ({taxid})"
+            return tr("查不到 taxid")
+        return f"{names.get(taxid, tr('查不到名稱'))} ({taxid})"
 
     with output_file.open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter="\t")
         writer.writerow(
             [
-                "資料庫中的 ID",
-                "BLAST 會報出的物種",
-                "不同物種數",
-                "所有 accession",
-                "各 accession 的物種",
+                tr("資料庫中的 ID"),
+                tr("BLAST 會報出的物種"),
+                tr("不同物種數"),
+                tr("所有 accession"),
+                tr("各 accession 的物種"),
             ]
         )
         for record in records:
@@ -377,12 +403,14 @@ def parse_args() -> argparse.Namespace:
 
     Parse command line arguments.
     """
-    parser = argparse.ArgumentParser(description="建置含 taxid 的 BLAST 核酸資料庫")
-    parser.add_argument("--fasta", help="序列 FASTA 檔案路徑")
-    parser.add_argument("--accession2taxid", help="nucl_gb.accession2taxid.gz 路徑 (或所在資料夾)")
-    parser.add_argument("--taxdb", help="taxdb.tar.gz 路徑")
-    parser.add_argument("--title", help="資料庫名稱 (同時作為輸出檔名)")
-    parser.add_argument("--output", help="輸出資料夾")
+    parser = argparse.ArgumentParser(description=tr("建置含 taxid 的 BLAST 核酸資料庫"))
+    parser.add_argument("--fasta", help=tr("序列 FASTA 檔案路徑"))
+    parser.add_argument(
+        "--accession2taxid", help=tr("nucl_gb.accession2taxid.gz 路徑 (或所在資料夾)")
+    )
+    parser.add_argument("--taxdb", help=tr("taxdb.tar.gz 路徑"))
+    parser.add_argument("--title", help=tr("資料庫名稱 (同時作為輸出檔名)"))
+    parser.add_argument("--output", help=tr("輸出資料夾"))
     return parser.parse_args()
 
 
@@ -394,18 +422,19 @@ def main() -> int:
     Returns:
         int: 0 表示建庫成功, 1 表示失敗 / 0 on success, 1 on failure.
     """
+    apply_saved_language()  # 在輸出任何訊息 (含 --help) 前套用使用者上次選的語言
     # 用根 logger: makeblastdb 失敗時的 stderr 是由 subprocess_utils 記錄的,
     # 只設定這支腳本自己的 logger 會讓真正的錯誤原因進不了 log 檔。
     init_logger(level="INFO", log_file=get_project_root() / "logs" / "make_blastndb_helper.log")
 
     args = parse_args()
-    sequence_fasta_path = Path(_ask(args.fasta, "序列 FASTA 檔案路徑"))
-    accession2taxid_path = Path(_ask(args.accession2taxid, "nucl_gb.accession2taxid.gz 路徑"))
-    taxdb_path = Path(_ask(args.taxdb, "taxdb.tar.gz 路徑"))
-    title = _ask(args.title, "資料庫名稱 (title)")
-    output_path = Path(_ask(args.output, "輸出資料夾"))
+    sequence_fasta_path = Path(_ask(args.fasta, tr("序列 FASTA 檔案路徑")))
+    accession2taxid_path = Path(_ask(args.accession2taxid, tr("nucl_gb.accession2taxid.gz 路徑")))
+    taxdb_path = Path(_ask(args.taxdb, tr("taxdb.tar.gz 路徑")))
+    title = _ask(args.title, tr("資料庫名稱 (title)"))
+    output_path = Path(_ask(args.output, tr("輸出資料夾")))
 
-    logger.info("開始建置 BLAST 核酸資料庫")
+    logger.info(tr("開始建置 BLAST 核酸資料庫"))
     logger.info(f"accession2taxid_path: {accession2taxid_path}")
     logger.info(f"sequence_fasta_path: {sequence_fasta_path}")
     logger.info(f"taxdb_path: {taxdb_path}")
@@ -414,15 +443,15 @@ def main() -> int:
 
     # 檢查輸入檔案是否存在
     if not accession2taxid_path.exists():
-        logger.error(f"accession2taxid_path 不存在: {accession2taxid_path}")
+        logger.error(tr("accession2taxid_path 不存在: {path}", path=accession2taxid_path))
         return 1
 
     if not sequence_fasta_path.exists():
-        logger.error(f"sequence_fasta_path 不存在: {sequence_fasta_path}")
+        logger.error(tr("sequence_fasta_path 不存在: {path}", path=sequence_fasta_path))
         return 1
 
     if not taxdb_path.exists():
-        logger.error(f"taxdb_path 不存在: {taxdb_path}")
+        logger.error(tr("taxdb_path 不存在: {path}", path=taxdb_path))
         return 1
 
     try:
@@ -430,21 +459,34 @@ def main() -> int:
     except ToolNotFoundError as e:
         logger.error(str(e))
         return 1
-    logger.info(f"makeblastdb: {makeblastdb_exe} ({origin})")
+    logger.info(
+        tr(
+            "makeblastdb: {path} ({origin})",
+            path=makeblastdb_exe,
+            origin=tr(str(origin)),
+        )
+    )
 
-    logger.info("=== 步驟 0: 檢查 FASTA 標頭 ===")
+    logger.info(tr("=== 步驟 0: 檢查 FASTA 標頭 ==="))
     scan = scan_fasta_ids(sequence_fasta_path)
-    logger.info(f"FASTA 共 {scan.total} 條序列")
+    logger.info(tr("FASTA 共 {count} 條序列", count=scan.total))
     if scan.too_long:
         logger.error(
-            f"{scan.too_long} 條序列的 ID 超過 {MAX_LOCAL_ID_LENGTH} 字元, makeblastdb -parse_seqids 會拒絕建庫。"
-            f"第一筆: {scan.first_too_long[:80]}... 請先把標頭改成單一 accession 再建庫。"
+            tr(
+                "{count} 條序列的 ID 超過 {limit} 字元, makeblastdb -parse_seqids 會拒絕建庫。"
+                "第一筆: {first}... 請先把標頭改成單一 accession 再建庫。",
+                count=scan.too_long,
+                limit=MAX_LOCAL_ID_LENGTH,
+                first=scan.first_too_long[:80],
+            )
         )
         return 1
     if scan.multi_headers:
         logger.info(
-            f"{scan.multi_headers} 條序列的標頭含多個 accession (以 ; 連接), "
-            f"建庫時會改以其中一個 accession 為 ID"
+            tr(
+                "{count} 條序列的標頭含多個 accession (以 ; 連接), 建庫時會改以其中一個 accession 為 ID",
+                count=scan.multi_headers,
+            )
         )
 
     # 建立輸出目錄
@@ -454,7 +496,7 @@ def main() -> int:
 
     try:
         # 步驟 1: 解壓縮
-        logger.info("=== 步驟 1: 解壓縮 taxdb ===")
+        logger.info(tr("=== 步驟 1: 解壓縮 taxdb ==="))
         # 判斷 accession2taxid_path 是檔案還是目錄
         if accession2taxid_path.is_file():
             nucl_gz_path = accession2taxid_path
@@ -462,7 +504,7 @@ def main() -> int:
             nucl_gz_path = accession2taxid_path / "nucl_gb.accession2taxid.gz"
 
         if not nucl_gz_path.exists():
-            logger.error(f"找不到 nucl_gb.accession2taxid.gz: {nucl_gz_path}")
+            logger.error(tr("找不到 nucl_gb.accession2taxid.gz: {path}", path=nucl_gz_path))
             return 1
 
         extract_tar_gz_file(taxdb_path, output_path)
@@ -476,10 +518,10 @@ def main() -> int:
         for filename in expected_files:
             file_path = output_path / filename
             if not file_path.exists():
-                logger.warning(f"預期的檔案不存在: {file_path}")
+                logger.warning(tr("預期的檔案不存在: {path}", path=file_path))
 
         # 步驟 2: Parsing
-        logger.info("=== 步驟 2: 建立 taxid 對照表 ===")
+        logger.info(tr("=== 步驟 2: 建立 taxid 對照表 ==="))
         taxidmapfile_path = temp_dir / "taxidmapfile.txt"
         taxids = parse_accession2taxid(nucl_gz_path, taxidmapfile_path, scan.accessions)
 
@@ -493,21 +535,30 @@ def main() -> int:
             missing_path = output_path / f"{title}_no_taxid.txt"
             missing_path.write_text("\n".join(missing) + "\n", encoding="utf-8")
             logger.warning(
-                f"{len(missing)} 條序列的 ID 在 accession2taxid 中查不到 taxid (物種名會是 N/A), "
-                f"清單見 {missing_path}"
+                tr(
+                    "{count} 條序列的 ID 在 accession2taxid 中查不到 taxid (物種名會是 N/A), "
+                    "清單見 {path}",
+                    count=len(missing),
+                    path=missing_path,
+                )
             )
 
         if scan.multi_headers:
-            logger.info("=== 步驟 2b: 整理多重 accession 標頭 ===")
+            logger.info(tr("=== 步驟 2b: 整理多重 accession 標頭 ==="))
             normalized_fasta = temp_dir / "normalized.fasta"
             result = normalize_multi_accession_fasta(
                 sequence_fasta_path, normalized_fasta, taxids, scan.single_ids
             )
             sequence_fasta_path = normalized_fasta
             logger.info(
-                f"已改寫 {result.normalized} 條標頭: 其中 {result.not_first} 條的第一個 accession 不能用 "
-                f"(沒有 taxid 或已被使用) 而改用後面的, {result.unmapped} 條所有 accession 都查不到 taxid "
-                f"(物種名會是 N/A)"
+                tr(
+                    "已改寫 {normalized} 條標頭: 其中 {not_first} 條的第一個 accession 不能用 "
+                    "(沒有 taxid 或已被使用) 而改用後面的, {unmapped} 條所有 accession 都查不到 taxid "
+                    "(物種名會是 N/A)",
+                    normalized=result.normalized,
+                    not_first=result.not_first,
+                    unmapped=result.unmapped,
+                )
             )
             if result.multi_taxid:
                 report_path = output_path / f"{title}_multi_taxid.tsv"
@@ -516,12 +567,16 @@ def main() -> int:
                 )
                 write_multi_taxid_report(report_path, result.multi_taxid, names)
                 logger.warning(
-                    f"{len(result.multi_taxid)} 條序列對應到多個物種 (不同物種的序列完全相同), "
-                    f"BLAST 只會報出其中一個; 清單見 {report_path}"
+                    tr(
+                        "{count} 條序列對應到多個物種 (不同物種的序列完全相同), "
+                        "BLAST 只會報出其中一個; 清單見 {path}",
+                        count=len(result.multi_taxid),
+                        path=report_path,
+                    )
                 )
 
         # 步驟 3: 建立資料庫
-        logger.info("=== 步驟 3: 建立資料庫 ===")
+        logger.info(tr("=== 步驟 3: 建立資料庫 ==="))
 
         # makeblastdb 的 -out 參數是資料庫的基礎名稱(不含副檔名)
         cmd = [
@@ -539,25 +594,25 @@ def main() -> int:
             title,
         ]
 
-        logger.info(f"執行命令: {' '.join(cmd)}")
-        logger.info(f"執行目錄: {output_path}")
+        logger.info(tr("執行命令: {command}", command=" ".join(cmd)))
+        logger.info(tr("執行目錄: {path}", path=output_path))
         run_command(cmd, cwd=output_path, check=True, capture_output=True)
-        logger.info("資料庫建置命令執行完成")
+        logger.info(tr("資料庫建置命令執行完成"))
 
         # 步驟 4: 確認建庫成功並刪除 temp
-        logger.info("=== 步驟 4: 確認建庫成功 ===")
+        logger.info(tr("=== 步驟 4: 確認建庫成功 ==="))
         if not check_database_files(output_path):
-            logger.error("資料庫建置失敗, 保留臨時目錄以供檢查")
+            logger.error(tr("資料庫建置失敗, 保留臨時目錄以供檢查"))
             return 1
 
-        logger.info("刪除臨時目錄")
+        logger.info(tr("刪除臨時目錄"))
         shutil.rmtree(temp_dir, ignore_errors=True)
-        logger.info(f"已刪除臨時目錄: {temp_dir}")
-        logger.info("BLAST 核酸資料庫建置流程完成")
+        logger.info(tr("已刪除臨時目錄: {path}", path=temp_dir))
+        logger.info(tr("BLAST 核酸資料庫建置流程完成"))
         return 0
 
     except Exception:
-        logger.exception("建庫過程中發生錯誤")
+        logger.exception(tr("建庫過程中發生錯誤"))
         return 1
 
 

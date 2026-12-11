@@ -14,6 +14,7 @@ import threading
 import tkinter as tk
 from typing import Protocol
 
+from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 
 logger = get_logger(__name__)
@@ -117,7 +118,7 @@ class BackgroundTask[T]:
             self._messages.put(_Cancelled())
         except BaseException as e:
             # 背景執行緒的例外不會自己出現在畫面上: 先完整寫進 log, 再交給主執行緒顯示
-            logger.exception("背景工作發生未預期的錯誤")
+            logger.exception(tr("背景工作發生未預期的錯誤"))
             self._messages.put(_Failed(e))
         else:
             self._messages.put(_Done(result))
@@ -132,7 +133,7 @@ class BackgroundTask[T]:
             return
         self._cancel_event.set()
         self.running = False
-        logger.warning("視窗已關閉, 已要求背景工作停止")
+        logger.warning(tr("視窗已關閉, 已要求背景工作停止"))
 
     def _poll(self) -> None:
         if not self.running:

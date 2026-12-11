@@ -13,6 +13,7 @@ from tkinter import messagebox
 
 import customtkinter
 
+from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import get_project_root
 from src.utils.tools import (
@@ -52,13 +53,16 @@ def ask_open_folder(folder: Path) -> None:
 
     Ask whether to open the result folder; open it in Explorer on yes.
     """
-    if not messagebox.askyesno("開啟結果", f"要開啟結果資料夾嗎?\n{folder}"):
+    if not messagebox.askyesno(tr("開啟結果"), tr("要開啟結果資料夾嗎?\n{folder}", folder=folder)):
         return
     try:
         os.startfile(folder)
     except OSError as e:
-        logger.error(f"無法開啟結果資料夾 {folder}: {e}")
-        show_error("無法開啟資料夾", f"無法開啟結果資料夾:\n{folder}\n\n{e}")
+        logger.error(tr("無法開啟結果資料夾 {folder}: {error}", folder=folder, error=e))
+        show_error(
+            tr("無法開啟資料夾"),
+            tr("無法開啟結果資料夾:\n{folder}\n\n{error}", folder=folder, error=e),
+        )
 
 
 def first_line(message: str) -> str:
@@ -75,14 +79,14 @@ def copy_diagnostics(widget: tk.Misc) -> None:
     try:
         text = format_diagnostics(check_tools(load_registry().tools))
     except ToolRegistryError as e:
-        logger.error(f"組合診斷資訊失敗: {e}")
-        show_error("無法取得診斷資訊", str(e), parent=widget)
+        logger.error(tr("組合診斷資訊失敗: {error}", error=e))
+        show_error(tr("無法取得診斷資訊"), str(e), parent=widget)
         return
     widget.clipboard_clear()
     widget.clipboard_append(text)
     widget.update()  # 讓剪貼簿內容在視窗關閉後仍保留
-    logger.info("已複製診斷資訊到剪貼簿")
-    messagebox.showinfo("已複製", "診斷資訊已複製, 貼給維護者即可。", parent=widget)
+    logger.info(tr("已複製診斷資訊到剪貼簿"))
+    messagebox.showinfo(tr("已複製"), tr("診斷資訊已複製, 貼給維護者即可。"), parent=widget)
 
 
 def show_document(parent: tk.Misc, title: str, path: Path) -> None:
@@ -95,11 +99,15 @@ def show_document(parent: tk.Misc, title: str, path: Path) -> None:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as e:
-        logger.error(f"無法讀取 {path}: {e}")
-        show_error("無法開啟文件", f"無法讀取:\n{path}\n\n{e}", parent=parent)
+        logger.error(tr("無法讀取 {path}: {error}", path=path, error=e))
+        show_error(
+            tr("無法開啟文件"),
+            tr("無法讀取:\n{path}\n\n{error}", path=path, error=e),
+            parent=parent,
+        )
         return
     window = customtkinter.CTkToplevel(parent)
-    window.title(get_window_title(f"{title} - Trim2Sort"))
+    window.title(get_window_title(f"{title} - Trim2Sort"))  # title 呼叫端已翻譯
     window.geometry("760x600")
     window.configure(fg_color=COLORS.PRIMARY_BG)
     textbox = customtkinter.CTkTextbox(
@@ -124,12 +132,15 @@ def add_header_links(frame: tk.Misc) -> None:
     """
     root = get_project_root()
     links = [
-        (TEXT.HEADER_GUIDE, lambda: show_document(frame, TEXT.HEADER_GUIDE, root / "README.md")),
         (
-            TEXT.HEADER_CHANGELOG,
-            lambda: show_document(frame, TEXT.HEADER_CHANGELOG, root / "docs" / "CHANGELOG.md"),
+            tr(TEXT.HEADER_GUIDE),
+            lambda: show_document(frame, tr(TEXT.HEADER_GUIDE), root / "README.md"),
         ),
-        (TEXT.HEADER_REPORT, lambda: copy_diagnostics(frame)),
+        (
+            tr(TEXT.HEADER_CHANGELOG),
+            lambda: show_document(frame, tr(TEXT.HEADER_CHANGELOG), root / "docs" / "CHANGELOG.md"),
+        ),
+        (tr(TEXT.HEADER_REPORT), lambda: copy_diagnostics(frame)),
     ]
     for index, (text, command) in enumerate(links):
         column = index * 2

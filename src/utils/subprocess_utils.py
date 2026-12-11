@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 
 logger = get_logger(__name__)
@@ -60,12 +61,12 @@ def run_command(
     except subprocess.CalledProcessError as e:
         error_msg = e.stderr if hasattr(e, "stderr") and e.stderr else str(e)
         cmd_str = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
-        logger.error(f"命令執行失敗: {cmd_str}")
+        logger.error(tr("命令執行失敗: {command}", command=cmd_str))
         if error_msg:
-            logger.error(f"錯誤訊息: {error_msg}")
+            logger.error(tr("錯誤訊息: {message}", message=error_msg))
         raise
     except Exception as e:
-        logger.error(f"執行命令時發生未預期錯誤: {e}")
+        logger.error(tr("執行命令時發生未預期錯誤: {error}", error=e))
         raise
 
 
@@ -83,7 +84,12 @@ def describe_error(error: BaseException) -> str:
         tool = Path(cmd[0] if isinstance(cmd, (list, tuple)) else str(cmd).split()[0]).name
         output = f"{error.stderr or ''}\n{error.stdout or ''}"
         lines = [line.strip() for line in output.splitlines() if line.strip()]
-        reason = lines[-1][:200] if lines else "沒有輸出任何訊息"
-        return f"{tool} 執行失敗 (結束碼 {error.returncode}): {reason}"
+        reason = lines[-1][:200] if lines else tr("沒有輸出任何訊息")
+        return tr(
+            "{tool} 執行失敗 (結束碼 {code}): {reason}",
+            tool=tool,
+            code=error.returncode,
+            reason=reason,
+        )
     text = str(error).strip()
     return text.splitlines()[0][:200] if text else type(error).__name__

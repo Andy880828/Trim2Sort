@@ -10,6 +10,7 @@ from PIL import Image
 
 from src.ngs import NGS
 from src.sanger import Sanger
+from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger, init_logger
 from src.utils.path_utils import get_icon_path, get_log_file
 from src.utils.tools import (
@@ -84,26 +85,31 @@ class App(customtkinter.CTk):
         """
         app_version = get_app_version()
         logger.info(
-            f"Trim2Sort 版本: {app_version.label} branch={app_version.branch} "
-            f"behind={app_version.behind} 本機修改={list(app_version.modified_files)}"
+            tr(
+                "Trim2Sort 版本: {label} branch={branch} behind={behind} 本機修改={modified}",
+                label=app_version.label,
+                branch=app_version.branch,
+                behind=app_version.behind,
+                modified=list(app_version.modified_files),
+            )
         )
         outdated = format_outdated_warning(app_version)
         if outdated:
             logger.warning(outdated)
-            show_warning("程式不是最新版本", outdated, parent=self)
+            show_warning(tr("程式不是最新版本"), outdated, parent=self)
 
         problems = format_problems(check_tools(load_registry().tools))
         download_text = "\n".join(self.download_errors)
         if problems:
             if download_text:
-                problems += "\n\n自動下載失敗的原因:\n" + download_text
-            show_error("工具檢查失敗", problems, parent=self)
+                problems += tr("\n\n自動下載失敗的原因:\n") + download_text
+            show_error(tr("工具檢查失敗"), problems, parent=self)
         elif download_text:
             # 工具能執行但下載 / 更新失敗 (例如 dependencies/ 內的檔案與清單雜湊不符卻換不掉):
             # 目前用的可能不是清單指定的版本, 不能因為「還跑得動」就不說。
             show_warning(
-                "工具自動下載失敗",
-                "工具目前可以執行, 但自動下載 / 更新沒有成功, 使用中的版本可能與清單不同:\n\n"
+                tr("工具自動下載失敗"),
+                tr("工具目前可以執行, 但自動下載 / 更新沒有成功, 使用中的版本可能與清單不同:\n\n")
                 + download_text,
                 parent=self,
             )
@@ -120,7 +126,7 @@ class App(customtkinter.CTk):
 
         label = customtkinter.CTkLabel(
             self,
-            text="步驟 0: 選擇定序資料的種類",
+            text=tr("步驟 0: 選擇定序資料的種類"),
             fg_color="transparent",
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
@@ -153,7 +159,7 @@ class App(customtkinter.CTk):
 
         button_diagnostics = customtkinter.CTkButton(
             self,
-            text="複製診斷資訊",
+            text=tr("複製診斷資訊"),
             command=self.copy_diagnostics,
             fg_color="transparent",
             hover_color=COLORS.SECONDARY_BG,
@@ -213,7 +219,7 @@ def main() -> None:
         logger.error(str(e))
         root = tk.Tk()
         root.withdraw()
-        show_error("工具清單錯誤", str(e), parent=root)
+        show_error(tr("工具清單錯誤"), str(e), parent=root)
         root.destroy()
         return
     app = App(download_errors=download_errors)

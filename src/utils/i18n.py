@@ -49,7 +49,7 @@ def set_language(language: str) -> None:
     _language = language
 
 
-def tr(text: str, **values: object) -> str:
+def tr(text: str, /, **values: object) -> str:
     """把中文原文轉成目前語言的文字, 並填入 {名稱} 佔位
 
     Translate a Chinese source string into the current language and fill its placeholders.

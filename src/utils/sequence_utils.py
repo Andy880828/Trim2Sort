@@ -3,6 +3,8 @@
 Sequence processing utility functions.
 """
 
+from src.utils.i18n import tr
+
 # IUPAC 核苷酸代碼的互補對照 (含簡併鹼基; 引子常用 R / Y / N 等)
 _COMPLEMENT = str.maketrans("ACGTURYSWKMBDHVN", "TGCAAYRSWMKVHDBN")
 IUPAC_BASES = frozenset("ACGTURYSWKMBDHVN")
@@ -28,5 +30,7 @@ def reverse_complement(seq: str) -> str:
     upper = seq.upper()
     invalid = sorted(set(upper) - IUPAC_BASES)
     if invalid:
-        raise ValueError(f"序列含有無法辨識的字元 {''.join(invalid)!r}: {seq}")
+        raise ValueError(
+            tr("序列含有無法辨識的字元 {chars!r}: {seq}", chars="".join(invalid), seq=seq)
+        )
     return upper.translate(_COMPLEMENT)[::-1]

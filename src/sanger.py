@@ -17,6 +17,7 @@ from PIL import Image
 
 from src.utils.background import BackgroundTask, ProgressReporter
 from src.utils.excel_utils import load_ref_table
+from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
     find_latest_ref_file,
@@ -103,7 +104,7 @@ def trim_with_cutadapt(
     primers = read_primers(primer_path)
     if not primers:
         # 沒有 primer 時 cutadapt 仍會執行 (只做品質修剪) 而不報錯, 結果會悄悄帶著 primer 去 BLAST
-        raise ValueError(f"primer 檔沒有任何序列: {primer_path}")
+        raise ValueError(tr("primer 檔沒有任何序列: {path}", path=primer_path))
     trimming_cmd = [str(cutadapt_exe), "--cores", str(WORKER_THREADS)]
     # dict.fromkeys 去重且保留順序 (primer 檔內若有重複序列, cutadapt 會拒絕重複的 adapter)
     for primer in dict.fromkeys(primers):
@@ -243,14 +244,29 @@ class SangerReport:
     def summary(self) -> str:
         """給使用者看的中文總結"""
         lines = [
-            f"共 {self.total} 個樣本: 有比對結果 {self.matched}, 沒有結果 {len(self.unmatched)}"
+            tr(
+                "共 {total} 個樣本: 有比對結果 {matched}, 沒有結果 {unmatched}",
+                total=self.total,
+                matched=self.matched,
+                unmatched=len(self.unmatched),
+            )
         ]
         if self.unmatched:
             shown = ", ".join(self.unmatched[:10])
-            more = f" … 等 {len(self.unmatched)} 個" if len(self.unmatched) > 10 else ""
-            lines.append(f"● 沒有結果 (修剪後沒有剩下序列, 或 BLAST 沒有比對): {shown}{more}")
-        lines.extend(f"※ {warning}" for warning in self.warnings)
-        lines.append(f"結果檔: {self.result_file}")
+            more = (
+                tr(" … 等 {count} 個", count=len(self.unmatched))
+                if len(self.unmatched) > 10
+                else ""
+            )
+            lines.append(
+                tr(
+                    "● 沒有結果 (修剪後沒有剩下序列, 或 BLAST 沒有比對): {shown}{more}",
+                    shown=shown,
+                    more=more,
+                )
+            )
+        lines.extend(tr("※ {warning}", warning=warning) for warning in self.warnings)
+        lines.append(tr("結果檔: {path}", path=self.result_file))
         return "\n".join(lines)
 
 
@@ -271,12 +287,12 @@ def list_ab1_files(input_folder: Path) -> list[Path]:
     """
     files = sorted(input_folder.glob("*.ab1"), key=sanger_sample_id)
     if not files:
-        raise SangerInputError(f"資料夾內沒有 .ab1 檔:\n{input_folder}")
+        raise SangerInputError(tr("資料夾內沒有 .ab1 檔:\n{folder}", folder=input_folder))
     ids = [sanger_sample_id(f) for f in files]
     duplicated = sorted({i for i in ids if ids.count(i) > 1})
     if duplicated:
         raise SangerInputError(
-            "以下樣本編號對應到多個 ab1 檔, 結果會分不出是哪一個, 請修改檔名:\n"
+            tr("以下樣本編號對應到多個 ab1 檔, 結果會分不出是哪一個, 請修改檔名:\n")
             + "\n".join(duplicated)
         )
     return files
@@ -291,8 +307,12 @@ def check_sanger_database(database: SangerDatabase) -> Path:
     db_dir = get_project_root() / database.folder
     if not any((db_dir / f"{database.name}{ext}").is_file() for ext in (".nal", ".ndb", ".nsq")):
         raise SangerInputError(
-            f"找不到資料庫 {database.name}。\n"
-            f"Sanger 分析的資料庫需放在專案資料夾下的 {database.folder}\\ :\n{db_dir}"
+            tr(
+                "找不到資料庫 {name}。\nSanger 分析的資料庫需放在專案資料夾下的 {folder}\\ :\n{path}",
+                name=database.name,
+                folder=database.folder,
+                path=db_dir,
+            )
         )
     return db_dir
 
@@ -362,7 +382,8 @@ def run_sanger_analysis(
     """
 
     def progress(step: int, text: str) -> None:
-        message = f"步驟 {step}/{SANGER_STEPS} {text}"
+        # 佔位不可命名為 text: 會與 tr() 的第一個參數同名
+        message = tr("步驟 {step}/{total} {name}", step=step, total=SANGER_STEPS, name=text)
         logger.info(message)
         if report is not None:
             report(message, (step - 1) / SANGER_STEPS)
@@ -374,10 +395,10 @@ def run_sanger_analysis(
     result_file = Path(f"{output_prefix}.xlsx")
     zh_file = Path(f"{output_prefix}_zh.xlsx")
 
-    progress(1, f"讀取 {len(ab1_files)} 個 ab1 檔")
+    progress(1, tr("讀取 {count} 個 ab1 檔", count=len(ab1_files)))
     merge_ab1_to_fastq(ab1_files, merged_fastq)
 
-    progress(2, "修剪 primer 與低品質端")
+    progress(2, tr("修剪 primer 與低品質端"))
     trim_with_cutadapt(
         tools["cutadapt"],
         merged_fastq,
@@ -387,14 +408,14 @@ def run_sanger_analysis(
     )
     convert_fastq_to_fasta(trimmed_fastq, trimmed_fasta)
 
-    progress(3, "BLAST 比對")
+    progress(3, tr("BLAST 比對"))
     if trimmed_fasta.stat().st_size == 0:
         # 所有序列都在修剪時被丟棄: blastn 收到空的查詢會報錯, 直接當成沒有任何比對
         blasted_txt.write_text("")
     else:
         run_sanger_blast(tools["blastn"], trimmed_fasta, blasted_txt, db_dir, database.name)
 
-    progress(4, "整理結果")
+    progress(4, tr("整理結果"))
     table, unmatched = build_sanger_result(blasted_txt, [sanger_sample_id(f) for f in ab1_files])
     table.to_excel(result_file, engine="openpyxl", index=False)
 
@@ -526,10 +547,10 @@ class SangerContentFrame(customtkinter.CTkFrame):
 
         Setup user interface.
         """
-        database_info = tk.StringVar(value="步驟 1: 選擇要比對的資料庫")
-        samples_info = tk.StringVar(value="步驟 2: 選擇樣本 (.ab1) 所在的資料夾")
-        outputs_info = tk.StringVar(value="步驟 3: 選擇輸出結果的資料夾")
-        self.instruction = tk.StringVar(value=TEXT.DEFAULT_INSTRUCTION)
+        database_info = tk.StringVar(value=tr("步驟 1: 選擇要比對的資料庫"))
+        samples_info = tk.StringVar(value=tr("步驟 2: 選擇樣本 (.ab1) 所在的資料夾"))
+        outputs_info = tk.StringVar(value=tr("步驟 3: 選擇輸出結果的資料夾"))
+        self.instruction = tk.StringVar(value=tr(TEXT.DEFAULT_INSTRUCTION))
 
         database_info_label = customtkinter.CTkLabel(
             self,
@@ -553,7 +574,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
             dropdown_font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
-        self.database_combobox.set("請選擇資料庫")
+        self.database_combobox.set(tr("請選擇資料庫"))
         self.database_combobox.grid(row=1, column=0, padx=0, pady=(0, 10), sticky="w")
 
         samples_info_label = customtkinter.CTkLabel(
@@ -583,7 +604,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text=TEXT.SELECT,
+            text=tr(TEXT.SELECT),
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -619,7 +640,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text=TEXT.SELECT,
+            text=tr(TEXT.SELECT),
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -652,7 +673,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text=TEXT.ANALYSE,
+            text=tr(TEXT.ANALYSE),
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -721,10 +742,10 @@ class SangerContentFrame(customtkinter.CTkFrame):
         except SangerInputError as e:
             self.instruction.set(first_line(str(e)))
         except OSError as e:
-            logger.error(f"無法讀取樣本資料夾 {samples_dir}: {e}")
-            self.instruction.set(f"無法讀取樣本資料夾: {e}")
+            logger.error(tr("無法讀取樣本資料夾 {folder}: {error}", folder=samples_dir, error=e))
+            self.instruction.set(tr("無法讀取樣本資料夾: {error}", error=e))
         else:
-            self.instruction.set(f"找到 {len(ab1_files)} 個 ab1 檔")
+            self.instruction.set(tr("找到 {count} 個 ab1 檔", count=len(ab1_files)))
 
     def browse_outputs(self) -> None:
         """瀏覽選擇輸出資料夾
@@ -748,19 +769,19 @@ class SangerContentFrame(customtkinter.CTkFrame):
         if self.task is not None and self.task.running:
             return
         if BackgroundTask.any_running():
-            show_warning("上一個分析還在進行", "另一個分析還在執行中, 請等它結束後再開始。")
+            show_warning(tr("上一個分析還在進行"), tr("另一個分析還在執行中, 請等它結束後再開始。"))
             return
 
         input_folder = Path(self.samples_path.get())
         output_folder = Path(self.outputs_path.get())
         if not input_folder.is_dir() or not output_folder.is_dir():
-            logger.error("輸入或輸出資料夾不存在")
-            show_error("資料夾不存在", "樣本或輸出資料夾不存在, 請重新選擇。")
+            logger.error(tr("輸入或輸出資料夾不存在"))
+            show_error(tr("資料夾不存在"), tr("樣本或輸出資料夾不存在, 請重新選擇。"))
             return
 
         database = SANGER_DATABASES.get(self.database_combobox.get())
         if database is None:
-            show_error("未選擇資料庫", "請先在「步驟 1」選擇資料庫。")
+            show_error(tr("未選擇資料庫"), tr("請先在「步驟 1」選擇資料庫。"))
             return
 
         try:
@@ -768,13 +789,13 @@ class SangerContentFrame(customtkinter.CTkFrame):
             db_dir = check_sanger_database(database)
         except SangerInputError as e:
             logger.error(str(e))
-            show_error("無法開始分析", str(e))
+            show_error(tr("無法開始分析"), str(e))
             return
 
         tool_statuses = check_tools(SANGER_TOOLS)
         problems = format_problems(tool_statuses)
         if problems:
-            show_error("工具檢查失敗", problems)
+            show_error(tr("工具檢查失敗"), problems)
             return
 
         # 檢查都通過了才記住這次的選擇: 沒過的組合 (例如缺資料庫) 不值得下次填回去
@@ -785,11 +806,11 @@ class SangerContentFrame(customtkinter.CTkFrame):
             Path(f"{output_prefix}_versions.txt"),
             tool_statuses,
             parameters={
-                "樣本數": len(ab1_files),
-                "Primer 檔": database.primer_file,
-                "品質修剪門檻": SANGER_QUALITY_CUTOFF,
-                "資料庫": f"{database.name} ({db_dir})",
-                "中文名對照表 (ref)": find_latest_ref_file() or "未設定",
+                tr("樣本數"): len(ab1_files),
+                tr("Primer 檔"): database.primer_file,
+                tr("品質修剪門檻"): SANGER_QUALITY_CUTOFF,
+                tr("資料庫"): f"{database.name} ({db_dir})",
+                tr("中文名對照表 (ref)"): find_latest_ref_file() or tr("未設定"),
             },
         )
         tools = tool_paths(tool_statuses)
@@ -802,11 +823,11 @@ class SangerContentFrame(customtkinter.CTkFrame):
             on_progress=self._on_progress,
             on_done=self._on_analysis_done,
             on_error=self._on_analysis_error,
-            on_cancelled=lambda: self._reset_after_analysis("分析已取消"),
+            on_cancelled=lambda: self._reset_after_analysis(tr("分析已取消")),
         )
         self.analyse_button.configure(state="disabled")
         self.progress_bar.set(0)
-        self.instruction.set(f"開始分析 {len(ab1_files)} 個樣本")
+        self.instruction.set(tr("開始分析 {count} 個樣本", count=len(ab1_files)))
         self.task.start()
 
     def _on_progress(self, text: str, fraction: float | None) -> None:
@@ -824,21 +845,24 @@ class SangerContentFrame(customtkinter.CTkFrame):
     def _on_analysis_done(self, report: SangerReport) -> None:
         """分析完成: 顯示總結 (原本成功時畫面沒有任何提示)"""
         has_result = report.matched > 0
-        self._reset_after_analysis("分析結束", succeeded=has_result)
+        self._reset_after_analysis(tr("分析結束"), succeeded=has_result)
         summary = report.summary()
-        logger.info(f"分析結束:\n{summary}")
+        logger.info(tr("分析結束:\n{summary}", summary=summary))
         if report.all_ok:
-            messagebox.showinfo("分析完成", summary)
+            messagebox.showinfo(tr("分析完成"), summary)
         else:
-            show_warning("分析結束, 但有需要注意的項目", summary)
+            show_warning(tr("分析結束, 但有需要注意的項目"), summary)
         if has_result:
             ask_open_folder(report.result_file.parent)
 
     def _on_analysis_error(self, error: BaseException) -> None:
         """分析流程出錯"""
-        self._reset_after_analysis("分析失敗")
-        logger.error(f"Sanger 分析過程發生錯誤: {error}")
+        self._reset_after_analysis(tr("分析失敗"))
+        logger.error(tr("Sanger 分析過程發生錯誤: {error}", error=error))
         show_error(
-            "分析失敗",
-            f"Sanger 分析失敗, 詳細內容請看 logs/trim2sort.log\n\n{describe_error(error)}",
+            tr("分析失敗"),
+            tr(
+                "Sanger 分析失敗, 詳細內容請看 logs/trim2sort.log\n\n{detail}",
+                detail=describe_error(error),
+            ),
         )

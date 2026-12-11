@@ -11,7 +11,7 @@ import json
 import os
 from pathlib import Path
 
-from src.utils.i18n import DEFAULT_LANGUAGE, LANGUAGES, set_language
+from src.utils.i18n import DEFAULT_LANGUAGE, LANGUAGES, set_language, tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import get_project_root
 
@@ -38,15 +38,23 @@ def _read_all() -> dict[str, object]:
     except FileNotFoundError:
         return {}
     except OSError as e:
-        logger.warning(f"讀不到介面記錄 {STATE_FILE}, 以空白開始: {e}")
+        logger.warning(tr("讀不到介面記錄 {path}, 以空白開始: {error}", path=STATE_FILE, error=e))
         return {}
     try:
         data = json.loads(text)
     except ValueError as e:
-        logger.warning(f"介面記錄 {STATE_FILE} 不是有效的 JSON, 以空白開始: {e}")
+        logger.warning(
+            tr("介面記錄 {path} 不是有效的 JSON, 以空白開始: {error}", path=STATE_FILE, error=e)
+        )
         return {}
     if not isinstance(data, dict):
-        logger.warning(f"介面記錄 {STATE_FILE} 的內容不是物件 ({type(data).__name__}), 以空白開始")
+        logger.warning(
+            tr(
+                "介面記錄 {path} 的內容不是物件 ({type_name}), 以空白開始",
+                path=STATE_FILE,
+                type_name=type(data).__name__,
+            )
+        )
         return {}
     return data
 
@@ -60,7 +68,7 @@ def load_state(
     """
     stored = _read_all().get(section, {})
     if not isinstance(stored, dict):
-        logger.warning(f"介面記錄的 {section!r} 不是物件, 略過")
+        logger.warning(tr("介面記錄的 {section!r} 不是物件, 略過", section=section))
         return {}
 
     result: dict[str, str] = {}
@@ -69,10 +77,24 @@ def load_state(
             continue
         value = stored[key]
         if not isinstance(value, str) or not value:
-            logger.warning(f"介面記錄的 {section}.{key} 不是非空字串 ({value!r}), 略過")
+            logger.warning(
+                tr(
+                    "介面記錄的 {section}.{key} 不是非空字串 ({value!r}), 略過",
+                    section=section,
+                    key=key,
+                    value=value,
+                )
+            )
             continue
         if key in folder_keys and not Path(value).is_dir():
-            logger.info(f"介面記錄的 {section}.{key} 資料夾已不存在, 不填回去: {value}")
+            logger.info(
+                tr(
+                    "介面記錄的 {section}.{key} 資料夾已不存在, 不填回去: {value}",
+                    section=section,
+                    key=key,
+                    value=value,
+                )
+            )
             continue
         result[key] = value
     return result
@@ -97,7 +119,7 @@ def _write_all(data: Mapping[str, object]) -> None:
         temp_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(temp_file, STATE_FILE)
     except OSError as e:
-        logger.warning(f"無法儲存介面記錄 {STATE_FILE}: {e}")
+        logger.warning(tr("無法儲存介面記錄 {path}: {error}", path=STATE_FILE, error=e))
 
 
 def load_language() -> str:

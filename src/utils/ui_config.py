@@ -5,6 +5,8 @@ UI-related configuration constants.
 
 from dataclasses import dataclass
 
+from src.utils.i18n import N_
+
 
 @dataclass(slots=True, frozen=True)
 class UIColors:
@@ -59,15 +61,15 @@ class UIText:
     UI text shared across windows.
     """
 
-    SELECT: str = "選擇"
-    CONFIG: str = "設定"
-    ANALYSE: str = "開始分析"
-    CANCEL: str = "取消"
-    OK: str = "確定"
-    DEFAULT_INSTRUCTION: str = "全部選好之後, 按「開始分析」"
-    HEADER_GUIDE: str = "使用說明"
-    HEADER_CHANGELOG: str = "更新日誌"
-    HEADER_REPORT: str = "回報問題"
+    SELECT: str = N_("選擇")
+    CONFIG: str = N_("設定")
+    ANALYSE: str = N_("開始分析")
+    CANCEL: str = N_("取消")
+    OK: str = N_("確定")
+    DEFAULT_INSTRUCTION: str = N_("全部選好之後, 按「開始分析」")
+    HEADER_GUIDE: str = N_("使用說明")
+    HEADER_CHANGELOG: str = N_("更新日誌")
+    HEADER_REPORT: str = N_("回報問題")
 
 
 # 建立全域實例

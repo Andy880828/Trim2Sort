@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 
 logger = get_logger(__name__)
@@ -52,15 +53,24 @@ def load_ref_table(ref_path: str | Path | None) -> tuple[pd.DataFrame | None, li
         tuple[pd.DataFrame | None, list[str]]: (對照表或 None, 要告知使用者的說明)
     """
     if not ref_path:
-        return None, ["沒有設定中文名對照表 (ref), 這次不會產生含中文名的版本"]
+        return None, [tr("沒有設定中文名對照表 (ref), 這次不會產生含中文名的版本")]
     try:
         ref = pd.read_excel(ref_path, engine="openpyxl")
     except Exception as e:
-        logger.exception(f"讀取中文名對照表失敗: {ref_path}")
-        return None, [f"中文名對照表讀取失敗, 這次不會產生含中文名的版本: {ref_path} ({e})"]
+        logger.exception(tr("讀取中文名對照表失敗: {path}", path=ref_path))
+        return None, [
+            tr(
+                "中文名對照表讀取失敗, 這次不會產生含中文名的版本: {path} ({error})",
+                path=ref_path,
+                error=e,
+            )
+        ]
     if "Scientific_name" not in ref.columns:
         return None, [
-            f"中文名對照表沒有 Scientific_name 欄位, 這次不會產生含中文名的版本: {ref_path}"
+            tr(
+                "中文名對照表沒有 Scientific_name 欄位, 這次不會產生含中文名的版本: {path}",
+                path=ref_path,
+            )
         ]
 
     notes: list[str] = []
@@ -69,5 +79,10 @@ def load_ref_table(ref_path: str | Path | None) -> tuple[pd.DataFrame | None, li
     if duplicated:
         # 重複的學名會讓合併後同一列結果出現多次, 讀數看起來被重複計算
         ref = ref.drop_duplicates(subset=["Scientific_name"], keep="first")
-        notes.append(f"中文名對照表有 {duplicated} 筆重複的 Scientific_name, 只採用各自的第一筆")
+        notes.append(
+            tr(
+                "中文名對照表有 {count} 筆重複的 Scientific_name, 只採用各自的第一筆",
+                count=duplicated,
+            )
+        )
     return ref, notes

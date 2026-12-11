@@ -36,6 +36,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
+from src.utils.i18n import N_, tr
 from src.utils.logger_utils import get_logger, init_logger
 from src.utils.path_utils import get_log_file, get_project_root
 
@@ -51,6 +52,9 @@ DOWNLOAD_RETRY_WAIT_SECONDS = 3
 # 連續幾次完全沒收到資料就放棄 (視為連不上, 而不是傳輸中斷)
 DOWNLOAD_MAX_STALLED = 2
 _CHUNK_SIZE = 1024 * 1024
+# 套件檔案需要處理的原因 (顯示時用 tr())
+_REASON_MISSING = N_("缺少")
+_REASON_HASH_MISMATCH = N_("雜湊與 tools.toml 不符")
 
 
 class ToolSource(StrEnum):
@@ -63,11 +67,12 @@ class ToolSource(StrEnum):
 class ToolOrigin(StrEnum):
     """實際找到工具的位置, 值即為顯示在 log / versions.txt 的文字"""
 
-    GUI = "GUI 指定"
-    ENV = "環境變數"
-    BUNDLED = "dependencies/"
-    VENV = "Python 虛擬環境"
-    PATH = "系統 PATH"
+    # 顯示時要用 tr(str(origin)) 轉成目前語言
+    GUI = N_("GUI 指定")
+    ENV = N_("環境變數")
+    BUNDLED = N_("dependencies/")
+    VENV = N_("Python 虛擬環境")
+    PATH = N_("系統 PATH")
 
 
 class ToolError(Exception):
@@ -178,12 +183,12 @@ class AppVersion:
         版本號說明是哪一版的功能, commit 指出確切的程式碼; 兩者加上「是否被改過、是否落後」
         才足以判斷使用者回報的問題是不是已經修掉。視窗標題、錯誤對話框、versions.txt 與 log 都用它。
         """
-        details = [self.commit or "commit 查不到"]
+        details = [self.commit or tr("commit 查不到")]
         if self.modified_files:
-            details.append("本機有修改")
+            details.append(tr("本機有修改"))
         if self.is_outdated:
-            details.append(f"落後 {self.behind} 個更新")
-        version = f"v{self.version}" if self.version else "版本號查不到"
+            details.append(tr("落後 {count} 個更新", count=self.behind))
+        version = f"v{self.version}" if self.version else tr("版本號查不到")
         return f"{version} ({', '.join(details)})"
 
 
@@ -206,15 +211,23 @@ def parse_registry(data: Mapping[str, Any]) -> Registry:
     for name, raw in data.get("packages", {}).items():
         url = raw["url"]
         if not url.startswith("https://"):
-            raise ValueError(f"tools.toml: packages.{name}.url 必須是 https 網址: {url}")
+            raise ValueError(
+                tr("tools.toml: packages.{name}.url 必須是 https 網址: {url}", name=name, url=url)
+            )
         if raw["format"] not in ("tar.gz", "zip"):
-            raise ValueError(f"tools.toml: packages.{name}.format 不支援: {raw['format']}")
+            raise ValueError(
+                tr(
+                    "tools.toml: packages.{name}.format 不支援: {format}",
+                    name=name,
+                    format=raw["format"],
+                )
+            )
         files = tuple(
             PackageFile(member=f["member"], dest=f["dest"], sha256=f["sha256"].lower())
             for f in raw["files"]
         )
         if not files:
-            raise ValueError(f"tools.toml: packages.{name}.files 不可為空")
+            raise ValueError(tr("tools.toml: packages.{name}.files 不可為空", name=name))
         packages[name] = Package(
             name=name,
             version=raw["version"],
@@ -240,12 +253,21 @@ def parse_registry(data: Mapping[str, Any]) -> Registry:
         if spec.source is ToolSource.DOWNLOAD:
             if spec.package not in packages:
                 raise ValueError(
-                    f"tools.toml: tools.{name}.package 指向不存在的套件: {spec.package}"
+                    tr(
+                        "tools.toml: tools.{name}.package 指向不存在的套件: {package}",
+                        name=name,
+                        package=spec.package,
+                    )
                 )
             dests = {f.dest for f in packages[spec.package].files}
             if spec.path not in dests:
                 raise ValueError(
-                    f"tools.toml: tools.{name}.path ({spec.path}) 不在 packages.{spec.package}.files 內"
+                    tr(
+                        "tools.toml: tools.{name}.path ({path}) 不在 packages.{package}.files 內",
+                        name=name,
+                        path=spec.path,
+                        package=spec.package,
+                    )
                 )
         tools[name] = spec
 
@@ -266,8 +288,12 @@ def load_registry() -> Registry:
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         # TOMLDecodeError 是 ValueError 的子類別; 缺欄位是 KeyError
         raise ToolRegistryError(
-            f"工具清單無法讀取或內容有誤: {path}\n原始錯誤: {type(e).__name__}: {e}\n"
-            f"請還原這個檔案 (例如 git checkout -- dependencies/tools.toml) 後重新開啟程式。"
+            tr(
+                "工具清單無法讀取或內容有誤: {path}\n原始錯誤: {error}\n"
+                "請還原這個檔案 (例如 git checkout -- dependencies/tools.toml) 後重新開啟程式。",
+                path=path,
+                error=f"{type(e).__name__}: {e}",
+            )
         ) from e
 
 
@@ -282,7 +308,7 @@ def _clean_path_text(value: str | None) -> str:
 def _get_spec(name: str) -> ToolSpec:
     registry = load_registry()
     if name not in registry.tools:
-        raise KeyError(f"tools.toml 沒有定義工具: {name}")
+        raise KeyError(tr("tools.toml 沒有定義工具: {name}", name=name))
     return registry.tools[name]
 
 
@@ -307,8 +333,12 @@ def _find_default(spec: ToolSpec) -> tuple[Path, ToolOrigin] | None:
             env_path = Path(env_value)
             if not env_path.is_file():
                 raise ToolNotFoundError(
-                    f"環境變數 {spec.env} 指定的 {spec.name} 不存在: {env_value}\n"
-                    f"請修正或移除這個環境變數。"
+                    tr(
+                        "環境變數 {env} 指定的 {name} 不存在: {value}\n請修正或移除這個環境變數。",
+                        env=spec.env,
+                        name=spec.name,
+                        value=env_value,
+                    )
                 )
             return env_path, ToolOrigin.ENV
 
@@ -353,7 +383,9 @@ def resolve_tool(name: str, explicit: str | None = None) -> tuple[Path, ToolOrig
     if explicit_text:
         explicit_path = Path(explicit_text)
         if not explicit_path.is_file():
-            raise ToolNotFoundError(f"指定的 {name} 路徑不存在: {explicit_path}")
+            raise ToolNotFoundError(
+                tr("指定的 {name} 路徑不存在: {path}", name=name, path=explicit_path)
+            )
         # GUI 欄位會被自動偵測的結果預先填入; 兩者相同時回報真正的來源, 而不是一律寫成 GUI 指定
         try:
             default = _find_default(spec)
@@ -365,8 +397,8 @@ def resolve_tool(name: str, explicit: str | None = None) -> tuple[Path, ToolOrig
 
     found = _find_default(spec)
     if found is None:
-        hint = f"\n{spec.install_hint}" if spec.install_hint else ""
-        raise ToolNotFoundError(f"找不到 {name}。{hint}")
+        hint = f"\n{tr(spec.install_hint)}" if spec.install_hint else ""
+        raise ToolNotFoundError(tr("找不到 {name}。{hint}", name=name, hint=hint))
     return found
 
 
@@ -379,7 +411,7 @@ def find_tool(name: str) -> Path | None:
     try:
         return resolve_tool(name)[0]
     except ToolNotFoundError as e:
-        logger.warning(f"自動偵測 {name} 失敗: {e}")
+        logger.warning(tr("自動偵測 {name} 失敗: {error}", name=name, error=e))
         return None
 
 
@@ -403,21 +435,38 @@ def read_tool_version(path: Path, spec: ToolSpec) -> str:
         )
     except subprocess.TimeoutExpired as e:
         raise ToolError(
-            f"{spec.name} 沒有回應 (超過 {VERSION_TIMEOUT_SECONDS} 秒): {' '.join(cmd)}"
+            tr(
+                "{name} 沒有回應 (超過 {seconds} 秒): {command}",
+                name=spec.name,
+                seconds=VERSION_TIMEOUT_SECONDS,
+                command=" ".join(cmd),
+            )
         ) from e
     except OSError as e:
-        raise ToolError(f"{spec.name} 無法執行: {path}\n原始錯誤: {e}") from e
+        raise ToolError(
+            tr("{name} 無法執行: {path}\n原始錯誤: {error}", name=spec.name, path=path, error=e)
+        ) from e
 
     output = f"{result.stdout}\n{result.stderr}".strip()
     if result.returncode != 0:
         raise ToolError(
-            f"{spec.name} 執行失敗 (結束碼 {result.returncode}): {' '.join(cmd)}\n"
-            f"輸出: {output[:500] or '(無輸出)'}"
+            tr(
+                "{name} 執行失敗 (結束碼 {code}): {command}\n輸出: {output}",
+                name=spec.name,
+                code=result.returncode,
+                command=" ".join(cmd),
+                output=output[:500] or tr("(無輸出)"),
+            )
         )
     match = re.search(spec.version_regex, output)
     if match is None:
         raise ToolError(
-            f"{spec.name} 的版本輸出無法辨識: {' '.join(cmd)}\n輸出: {output[:500] or '(無輸出)'}"
+            tr(
+                "{name} 的版本輸出無法辨識: {command}\n輸出: {output}",
+                name=spec.name,
+                command=" ".join(cmd),
+                output=output[:500] or tr("(無輸出)"),
+            )
         )
     return match.group(1).strip()
 
@@ -455,10 +504,18 @@ def check_tools(
     for status in statuses:
         if status.ok:
             logger.info(
-                f"工具檢查通過: {status.name} {status.version} | {status.origin} | {status.path}"
+                tr(
+                    "工具檢查通過: {name} {version} | {origin} | {path}",
+                    name=status.name,
+                    version=status.version,
+                    origin=tr(str(status.origin)),
+                    path=status.path,
+                )
             )
         else:
-            logger.error(f"工具檢查失敗: {status.name} | {status.problem}")
+            logger.error(
+                tr("工具檢查失敗: {name} | {problem}", name=status.name, problem=status.problem)
+            )
     return statuses
 
 
@@ -471,7 +528,13 @@ def tool_paths(statuses: Iterable[ToolStatus]) -> dict[str, Path]:
     paths: dict[str, Path] = {}
     for status in statuses:
         if status.path is None or not status.ok:
-            raise ToolError(f"{status.name} 未通過檢查, 不可用於分析: {status.problem}")
+            raise ToolError(
+                tr(
+                    "{name} 未通過檢查, 不可用於分析: {problem}",
+                    name=status.name,
+                    problem=status.problem,
+                )
+            )
         paths[status.name] = status.path
     return paths
 
@@ -481,12 +544,12 @@ def format_problems(statuses: Iterable[ToolStatus]) -> str:
     failed = [s for s in statuses if not s.ok]
     if not failed:
         return ""
-    lines = ["以下工具無法使用, 請先排除後再執行分析:", ""]
+    lines = [tr("以下工具無法使用, 請先排除後再執行分析:"), ""]
     for status in failed:
         lines.append(f"● {status.name}")
         lines.extend(f"    {line}" for line in str(status.problem).splitlines())
         lines.append("")
-    lines.append("可下載的工具請重新執行「execute(開啟請按我).bat」, 或在專案資料夾執行:")
+    lines.append(tr("可下載的工具請重新執行「execute(開啟請按我).bat」, 或在專案資料夾執行:"))
     lines.append("    uv run python -m src.utils.tools")
     return "\n".join(lines)
 
@@ -521,12 +584,19 @@ def _fetch(url: str, target: Path) -> None:
                 received += len(chunk)
                 if total and received / total >= next_report:
                     logger.info(
-                        f"下載進度: {received / total:.0%} ({received / 1048576:.1f}/{total / 1048576:.1f} MB)"
+                        tr(
+                            "下載進度: {percent:.0%} ({received:.1f}/{total:.1f} MB)",
+                            percent=received / total,
+                            received=received / 1048576,
+                            total=total / 1048576,
+                        )
                     )
                     next_report += 0.2
     # 連線被對方提前關閉時 read() 只會回傳空資料而不會丟例外, 必須自己比對長度
     if total and received < total:
-        raise OSError(f"連線中斷: 只收到 {received}/{total} bytes")
+        raise OSError(
+            tr("連線中斷: 只收到 {received}/{total} bytes", received=received, total=total)
+        )
 
 
 def _download(url: str, target: Path, expected_sha256: str) -> None:
@@ -539,8 +609,8 @@ def _download(url: str, target: Path, expected_sha256: str) -> None:
         ToolDownloadError: 重試用盡仍無法完成, 或 sha256 不符 / Retries exhausted or hash mismatch.
     """
     if not url.startswith("https://"):
-        raise ToolDownloadError(f"拒絕下載非 https 網址: {url}")
-    logger.info(f"開始下載: {url}")
+        raise ToolDownloadError(tr("拒絕下載非 https 網址: {url}", url=url))
+    logger.info(tr("開始下載: {url}", url=url))
 
     def size() -> int:
         return target.stat().st_size if target.exists() else 0
@@ -558,7 +628,13 @@ def _download(url: str, target: Path, expected_sha256: str) -> None:
             last_error = e
             stalled = stalled + 1 if size() == before else 0
             logger.warning(
-                f"下載中斷 (第 {attempt}/{DOWNLOAD_ATTEMPTS} 次, 已收到 {size() // 1048576} MB): {e}"
+                tr(
+                    "下載中斷 (第 {attempt}/{attempts} 次, 已收到 {size} MB): {error}",
+                    attempt=attempt,
+                    attempts=DOWNLOAD_ATTEMPTS,
+                    size=size() // 1048576,
+                    error=e,
+                )
             )
             # 完全連不上 (離線、被防火牆擋) 時重試沒有意義, 只會讓程式啟動前多等半分鐘;
             # 有收到資料才是「傳到一半斷線」, 值得續傳。
@@ -567,19 +643,29 @@ def _download(url: str, target: Path, expected_sha256: str) -> None:
             time.sleep(DOWNLOAD_RETRY_WAIT_SECONDS * attempt)
     if last_error is not None:
         raise ToolDownloadError(
-            f"下載失敗 (已嘗試 {attempt} 次): {url}\n原始錯誤: {last_error}\n"
-            f"已下載的部分會保留, 下次執行時接續。"
-            f"請確認這台電腦連得到上述網址 (防火牆 / Proxy), 或改用環境變數指定已安裝的執行檔。"
+            tr(
+                "下載失敗 (已嘗試 {attempt} 次): {url}\n原始錯誤: {error}\n"
+                "已下載的部分會保留, 下次執行時接續。"
+                "請確認這台電腦連得到上述網址 (防火牆 / Proxy), 或改用環境變數指定已安裝的執行檔。",
+                attempt=attempt,
+                url=url,
+                error=last_error,
+            )
         ) from last_error
 
     actual = sha256_of(target)
     if actual != expected_sha256:
         target.unlink(missing_ok=True)
         raise ToolDownloadError(
-            f"下載檔 sha256 不符, 已刪除: {url}\n預期: {expected_sha256}\n實際: {actual}\n"
-            f"可能是下載不完整、來源檔案被更換, 或 tools.toml 的雜湊需要更新。"
+            tr(
+                "下載檔 sha256 不符, 已刪除: {url}\n預期: {expected}\n實際: {actual}\n"
+                "可能是下載不完整、來源檔案被更換, 或 tools.toml 的雜湊需要更新。",
+                url=url,
+                expected=expected_sha256,
+                actual=actual,
+            )
         )
-    logger.info(f"下載完成且 sha256 相符 ({target.stat().st_size // 1048576} MB)")
+    logger.info(tr("下載完成且 sha256 相符 ({size} MB)", size=target.stat().st_size // 1048576))
 
 
 def _install_file(source_stream: IO[bytes], dest: Path, expected_sha256: str, label: str) -> None:
@@ -592,14 +678,24 @@ def _install_file(source_stream: IO[bytes], dest: Path, expected_sha256: str, la
     if actual != expected_sha256:
         part.unlink(missing_ok=True)
         raise ToolDownloadError(
-            f"{label} 解出的檔案 sha256 不符: {dest.name}\n預期: {expected_sha256}\n實際: {actual}"
+            tr(
+                "{label} 解出的檔案 sha256 不符: {name}\n預期: {expected}\n實際: {actual}",
+                label=label,
+                name=dest.name,
+                expected=expected_sha256,
+                actual=actual,
+            )
         )
     try:
         part.replace(dest)
     except PermissionError as e:
         part.unlink(missing_ok=True)
         raise ToolDownloadError(
-            f"無法寫入 {dest} (檔案可能正在執行中, 請關閉 Trim2Sort 後重試)\n原始錯誤: {e}"
+            tr(
+                "無法寫入 {path} (檔案可能正在執行中, 請關閉 Trim2Sort 後重試)\n原始錯誤: {error}",
+                path=dest,
+                error=e,
+            )
         ) from e
 
 
@@ -608,7 +704,7 @@ def _safe_dest(dest: str) -> Path:
     deps_dir = get_dependencies_dir().resolve()
     target = (deps_dir / dest).resolve()
     if not target.is_relative_to(deps_dir):
-        raise ValueError(f"tools.toml: dest 不可指到 dependencies/ 之外: {dest}")
+        raise ValueError(tr("tools.toml: dest 不可指到 dependencies/ 之外: {dest}", dest=dest))
     return target
 
 
@@ -618,9 +714,9 @@ def _package_state(package: Package) -> dict[str, str]:
     for file in package.files:
         target = _safe_dest(file.dest)
         if not target.is_file():
-            pending[file.dest] = "缺少"
+            pending[file.dest] = _REASON_MISSING
         elif sha256_of(target) != file.sha256:
-            pending[file.dest] = "雜湊與 tools.toml 不符"
+            pending[file.dest] = _REASON_HASH_MISMATCH
     return pending
 
 
@@ -638,17 +734,29 @@ def ensure_package(package: Package) -> bool:
         return False
 
     for dest, reason in pending.items():
-        logger.info(f"{package.name} {package.version}: {dest} {reason}, 準備下載")
+        logger.info(
+            tr(
+                "{name} {version}: {dest} {reason}, 準備下載",
+                name=package.name,
+                version=package.version,
+                dest=dest,
+                reason=tr(reason),
+            )
+        )
 
     # dependencies/ 內雜湊不符的既有檔案先備份再覆蓋 (可能是使用者自行放入的其他版本)。
     # 想固定使用自備的執行檔, 應以環境變數或 GUI 指定, 而不是放進 dependencies/。
     for dest, reason in pending.items():
         target = _safe_dest(dest)
-        if reason != "缺少":
+        if reason != _REASON_MISSING:
             backup = target.with_name(target.name + ".bak")
             shutil.copy2(target, backup)
             logger.warning(
-                f"{dest} 與 tools.toml 不符, 將以清單版本取代; 原檔已備份為 {backup.name}"
+                tr(
+                    "{dest} 與 tools.toml 不符, 將以清單版本取代; 原檔已備份為 {backup}",
+                    dest=dest,
+                    backup=backup.name,
+                )
             )
 
     # 下載失敗時 .download/ 內的部分檔案會留著供下次續傳; 安裝階段結束後才整個清掉
@@ -666,7 +774,11 @@ def ensure_package(package: Package) -> bool:
                         stream = zf.open(file.member)
                     except KeyError as e:
                         raise ToolDownloadError(
-                            f"{package.name} 封存檔內找不到: {file.member}"
+                            tr(
+                                "{name} 封存檔內找不到: {member}",
+                                name=package.name,
+                                member=file.member,
+                            )
                         ) from e
                     with stream:
                         _install_file(stream, _safe_dest(file.dest), file.sha256, package.name)
@@ -680,17 +792,29 @@ def ensure_package(package: Package) -> bool:
                         continue
                     stream = tar.extractfile(member)
                     if stream is None:
-                        raise ToolDownloadError(f"{package.name} 封存檔內的 {file.member} 不是檔案")
+                        raise ToolDownloadError(
+                            tr(
+                                "{name} 封存檔內的 {member} 不是檔案",
+                                name=package.name,
+                                member=file.member,
+                            )
+                        )
                     with stream:
                         _install_file(stream, _safe_dest(file.dest), file.sha256, package.name)
                     if not remaining:
                         break
             if remaining:
-                raise ToolDownloadError(f"{package.name} 封存檔內找不到: {', '.join(remaining)}")
+                raise ToolDownloadError(
+                    tr(
+                        "{name} 封存檔內找不到: {member}",
+                        name=package.name,
+                        member=", ".join(remaining),
+                    )
+                )
     finally:
         shutil.rmtree(download_dir, ignore_errors=True)
 
-    logger.info(f"{package.name} {package.version} 安裝完成")
+    logger.info(tr("{name} {version} 安裝完成", name=package.name, version=package.version))
     return True
 
 
@@ -711,17 +835,23 @@ def ensure_tools() -> list[str]:
         specs = [s for s in registry.tools.values() if s.package == package.name]
         # 該套件的工具全都由環境變數指定時, 使用者已自備執行檔, 不需要下載
         if specs and all(s.env and _clean_path_text(os.environ.get(s.env)) for s in specs):
-            logger.info(f"{package.name}: 已由環境變數指定, 略過下載")
+            logger.info(tr("{name}: 已由環境變數指定, 略過下載", name=package.name))
             continue
         try:
             ensure_package(package)
         except ToolError as e:
-            logger.error(f"{package.name} 準備失敗: {e}")
+            logger.error(tr("{name} 準備失敗: {error}", name=package.name, error=e))
             errors.append(f"{package.name}: {e}")
         except (OSError, tarfile.TarError, zipfile.BadZipFile, ValueError) as e:
             # 磁碟已滿、沒有寫入權限、封存檔損壞等: 同樣回報給呼叫端, 不能讓程式在視窗出現前就崩潰
-            logger.exception(f"{package.name} 安裝失敗")
-            errors.append(f"{package.name}: 安裝失敗 ({type(e).__name__}: {e})")
+            logger.exception(tr("{name} 安裝失敗", name=package.name))
+            errors.append(
+                tr(
+                    "{name}: 安裝失敗 ({error})",
+                    name=package.name,
+                    error=f"{type(e).__name__}: {e}",
+                )
+            )
     return errors
 
 
@@ -789,7 +919,7 @@ def read_project_version() -> str | None:
         with (get_project_root() / "pyproject.toml").open("rb") as f:
             return str(tomllib.load(f)["project"]["version"])
     except (OSError, ValueError, KeyError) as e:
-        logger.warning(f"讀不到 pyproject.toml 的版本號: {e}")
+        logger.warning(tr("讀不到 pyproject.toml 的版本號: {error}", error=e))
         return None
 
 
@@ -816,43 +946,48 @@ def format_outdated_warning(app: AppVersion) -> str:
     if not app.is_outdated:
         return ""
     lines = [
-        f"目前執行的不是最新版本 (落後 {app.behind} 個更新, 目前版本 {app.label})。",
-        "自動更新 (git pull) 沒有成功, 新版的修正尚未生效。",
+        tr(
+            "目前執行的不是最新版本 (落後 {count} 個更新, 目前版本 {label})。",
+            count=app.behind,
+            label=app.label,
+        ),
+        tr("自動更新 (git pull) 沒有成功, 新版的修正尚未生效。"),
     ]
     if app.modified_files:
         lines.append("")
-        lines.append("以下檔案有本機修改, 這通常就是更新被擋下的原因:")
+        lines.append(tr("以下檔案有本機修改, 這通常就是更新被擋下的原因:"))
         lines.extend(f"    {name}" for name in app.modified_files)
-        lines.append("請先還原或另存這些修改, 再重新執行 .bat。")
+        lines.append(tr("請先還原或另存這些修改, 再重新執行 .bat。"))
     else:
-        lines.append("請確認網路連線後重新執行 .bat, 並留意視窗中 git 的錯誤訊息。")
+        lines.append(tr("請確認網路連線後重新執行 .bat, 並留意視窗中 git 的錯誤訊息。"))
     return "\n".join(lines)
 
 
 def _program_lines(app: AppVersion) -> list[str]:
     """[Trim2Sort] 區段: 程式版本、git 狀態、Python 與作業系統 (versions.txt 與診斷資訊共用)"""
-    behind = "查不到" if app.behind is None else str(app.behind)
+    behind = tr("查不到") if app.behind is None else str(app.behind)
     return [
         "[Trim2Sort]",
-        f"版本: {app.label}",
-        f"commit: {app.commit or '查不到 (非 git 倉庫或未安裝 git)'}",
-        f"branch: {app.branch or '查不到'}",
-        f"落後遠端的更新數: {behind}",
-        f"本機修改的檔案: {', '.join(app.modified_files) or '無'}",
+        tr("版本: {label}", label=app.label),
+        tr("commit: {commit}", commit=app.commit or tr("查不到 (非 git 倉庫或未安裝 git)")),
+        tr("branch: {branch}", branch=app.branch or tr("查不到")),
+        tr("落後遠端的更新數: {count}", count=behind),
+        tr("本機修改的檔案: {files}", files=", ".join(app.modified_files) or tr("無")),
         f"Python: {platform.python_version()}",
-        f"作業系統: {platform.platform()}",
+        tr("作業系統: {os}", os=platform.platform()),
     ]
 
 
 def _tool_lines(statuses: Iterable[ToolStatus]) -> list[str]:
     """[工具] 區段: 每個工具的版本、來源、路徑與問題 (versions.txt 與診斷資訊共用)"""
-    lines = ["[工具]"]
+    lines = [tr("[工具]")]
     for status in statuses:
-        lines.append(f"{status.name}: {status.version or '未取得版本'}")
-        lines.append(f"    來源: {status.origin or '找不到'}")
-        lines.append(f"    路徑: {status.path or '找不到'}")
+        lines.append(f"{status.name}: {status.version or tr('未取得版本')}")
+        origin = tr(str(status.origin)) if status.origin else tr("找不到")
+        lines.append(tr("    來源: {origin}", origin=origin))
+        lines.append(tr("    路徑: {path}", path=status.path or tr("找不到")))
         if status.problem:
-            lines.append(f"    問題: {status.problem.splitlines()[0]}")
+            lines.append(tr("    問題: {problem}", problem=status.problem.splitlines()[0]))
     return lines
 
 
@@ -866,14 +1001,14 @@ def format_diagnostics(statuses: Iterable[ToolStatus]) -> str:
         "",
         *_tool_lines(statuses),
         "",
-        f"log 檔: {get_log_file()}",
+        tr("log 檔: {path}", path=get_log_file()),
     ]
     return "\n".join(lines) + "\n"
 
 
 def append_version(message: str) -> str:
     """在錯誤 / 警告訊息最後加上版本標示, 讓使用者截圖回報時帶著版本"""
-    return f"{message}\n\n版本: {get_version_label()}"
+    return f"{message}\n\n{tr('版本: {label}', label=get_version_label())}"
 
 
 def write_versions_file(
@@ -894,17 +1029,17 @@ def write_versions_file(
         Path: 寫入的檔案路徑 / The written file path.
     """
     lines = [
-        f"記錄時間: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        tr("記錄時間: {time}", time=datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
         "",
         *_program_lines(get_app_version()),
         "",
         *_tool_lines(statuses),
     ]
     if parameters:
-        lines += ["", "[分析參數]"]
+        lines += ["", tr("[分析參數]")]
         lines.extend(f"{key}: {value}" for key, value in parameters.items())
     output_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    logger.info(f"已寫入版本記錄: {output_file}")
+    logger.info(tr("已寫入版本記錄: {path}", path=output_file))
     return output_file
 
 
@@ -914,8 +1049,12 @@ def main() -> int:
     Returns:
         int: 0 表示全部工具就緒, 1 表示有工具無法使用 / 0 if all tools are ready, else 1.
     """
-    parser = argparse.ArgumentParser(description="Trim2Sort 外部工具下載與檢查")
-    parser.add_argument("--check", action="store_true", help="只檢查, 不下載")
+    # 延後 import: ui_state 之後可能 import tools, 放在模組層級會有循環 import 的風險
+    from src.utils.ui_state import apply_saved_language
+
+    apply_saved_language()  # 在輸出任何訊息前套用使用者上次選的語言
+    parser = argparse.ArgumentParser(description=tr("Trim2Sort 外部工具下載與檢查"))
+    parser.add_argument("--check", action="store_true", help=tr("只檢查, 不下載"))
     args = parser.parse_args()
 
     init_logger(level="INFO", log_file=get_log_file())
@@ -932,9 +1071,15 @@ def main() -> int:
         logger.error(message)
     failed = [s for s in statuses if not s.ok]
     if failed:
-        logger.error(f"{len(failed)} 個工具無法使用: {', '.join(s.name for s in failed)}")
+        logger.error(
+            tr(
+                "{count} 個工具無法使用: {names}",
+                count=len(failed),
+                names=", ".join(s.name for s in failed),
+            )
+        )
         return 1
-    logger.info(f"工具全部就緒 ({len(statuses)} 個)")
+    logger.info(tr("工具全部就緒 ({count} 個)", count=len(statuses)))
     return 0
 
 

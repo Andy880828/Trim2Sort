@@ -31,6 +31,7 @@ from src.utils.excel_utils import (
     highlight_row,
     load_ref_table,
 )
+from src.utils.i18n import N_, tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import find_latest_ref_file, get_icon_path
 from src.utils.sequence_utils import IUPAC_BASES, reverse_complement
@@ -105,19 +106,27 @@ def validate_config_values(
         primer = "".join(text.split()).upper()
         invalid = sorted(set(primer) - IUPAC_BASES)
         if not primer:
-            raise ValueError(f"{label} 不可空白。")
+            raise ValueError(tr("{label} 不可空白。", label=label))
         if invalid:
-            raise ValueError(f"{label} 含有不是核苷酸代碼的字元: {' '.join(invalid)}")
+            raise ValueError(
+                tr(
+                    "{label} 含有不是核苷酸代碼的字元: {chars}",
+                    label=label,
+                    chars=" ".join(invalid),
+                )
+            )
         primers.append(primer)
 
     numbers = []
-    for label, text in (("品質門檻", quality_text), ("長度門檻", length_text)):
+    for label, text in ((N_("品質門檻"), quality_text), (N_("長度門檻"), length_text)):
         try:
             value = int(str(text).strip())
         except ValueError:
-            raise ValueError(f"{label} 必須是整數, 目前輸入的是: {text!r}") from None
+            raise ValueError(
+                tr("{label} 必須是整數, 目前輸入的是: {entered!r}", label=tr(label), entered=text)
+            ) from None
         if value < 0:
-            raise ValueError(f"{label} 不可為負數: {value}")
+            raise ValueError(tr("{label} 不可為負數: {value}", label=tr(label), value=value))
         numbers.append(value)
     return primers[0], primers[1], numbers[0], numbers[1]
 
@@ -140,7 +149,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
         """
         super().__init__(parent, *args, **kwargs)
         self.parent = parent
-        self.title("NGS 設定")
+        self.title(tr("NGS 設定"))
         self.geometry("480x480")
         self.configure(fg_color=COLORS.PRIMARY_BG)
         self.resizable(False, False)
@@ -154,7 +163,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
         """
         primer_label = customtkinter.CTkLabel(
             self,
-            text="Primer 組合:",
+            text=tr("Primer 組合:"),
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -183,7 +192,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         forward_label = customtkinter.CTkLabel(
             self,
-            text="正向 Primer (Forward):",
+            text=tr("正向 Primer (Forward):"),
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -205,7 +214,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         reverse_label = customtkinter.CTkLabel(
             self,
-            text="反向 Primer (Reverse):",
+            text=tr("反向 Primer (Reverse):"),
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -227,7 +236,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         quality_label = customtkinter.CTkLabel(
             self,
-            text="品質門檻:",
+            text=tr("品質門檻:"),
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -249,7 +258,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         length_label = customtkinter.CTkLabel(
             self,
-            text="長度門檻:",
+            text=tr("長度門檻:"),
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -271,7 +280,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         ref_label = customtkinter.CTkLabel(
             self,
-            text="中文名對照表 (自動偵測):",
+            text=tr("中文名對照表 (自動偵測):"),
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -297,7 +306,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text=TEXT.SELECT,
+            text=tr(TEXT.SELECT),
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -315,7 +324,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
             height=30,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text=TEXT.OK,
+            text=tr(TEXT.OK),
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -330,7 +339,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
             height=30,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text=TEXT.CANCEL,
+            text=tr(TEXT.CANCEL),
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -365,8 +374,8 @@ class ConfigWindow(customtkinter.CTkToplevel):
         Browse to select ref file.
         """
         filename = filedialog.askopenfilename(
-            title="選擇中文名對照表",
-            filetypes=[("Excel 檔案", "*.xlsx"), ("所有檔案", "*.*")],
+            title=tr("選擇中文名對照表"),
+            filetypes=[(tr("Excel 檔案"), "*.xlsx"), (tr("所有檔案"), "*.*")],
         )
         if filename:
             self.ref_path.set(filename)
@@ -385,7 +394,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
             )
         except ValueError as e:
             # 原本輸入無效時會悄悄改回預設值並關閉視窗, 使用者以為自己的設定生效了
-            show_error("設定有誤", str(e), parent=self)
+            show_error(tr("設定有誤"), str(e), parent=self)
             return
 
         self.parent.ngs_config.primer_mode = self.primer_mode.get()
@@ -545,13 +554,13 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         Setup user interface.
         """
-        cutadapt_info = tk.StringVar(value="步驟 1: Cutadapt (自動偵測, 來自 Python 環境)")
-        vsearch_info = tk.StringVar(value="步驟 2: Vsearch (自動偵測, 第一次執行時自動下載)")
-        blastn_info = tk.StringVar(value="步驟 3: Blastn (自動偵測)")
-        database_info = tk.StringVar(value="步驟 4: 選擇資料庫所在的資料夾")
-        samples_info = tk.StringVar(value="步驟 5: 選擇樣本所在的資料夾")
-        outputs_info = tk.StringVar(value="步驟 6: 選擇輸出結果的資料夾")
-        self.instruction = tk.StringVar(value=TEXT.DEFAULT_INSTRUCTION)
+        cutadapt_info = tk.StringVar(value=tr("步驟 1: Cutadapt (自動偵測, 來自 Python 環境)"))
+        vsearch_info = tk.StringVar(value=tr("步驟 2: Vsearch (自動偵測, 第一次執行時自動下載)"))
+        blastn_info = tk.StringVar(value=tr("步驟 3: Blastn (自動偵測)"))
+        database_info = tk.StringVar(value=tr("步驟 4: 選擇資料庫所在的資料夾"))
+        samples_info = tk.StringVar(value=tr("步驟 5: 選擇樣本所在的資料夾"))
+        outputs_info = tk.StringVar(value=tr("步驟 6: 選擇輸出結果的資料夾"))
+        self.instruction = tk.StringVar(value=tr(TEXT.DEFAULT_INSTRUCTION))
 
         row = 0
         entries = [
@@ -588,7 +597,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
                 height=LAYOUT.BUTTON_HEIGHT,
                 border_width=0,
                 corner_radius=LAYOUT.CORNER_RADIUS,
-                text=TEXT.SELECT,
+                text=tr(TEXT.SELECT),
                 fg_color=COLORS.SECONDARY_BG,
                 text_color=COLORS.TEXT_PRIMARY,
                 hover_color=COLORS.HOVER_BG,
@@ -626,7 +635,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text=TEXT.SELECT,
+            text=tr(TEXT.SELECT),
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -637,7 +646,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         row += 2
 
-        database_selector_info = tk.StringVar(value="選擇資料庫 (.nal / .ndb)")
+        database_selector_info = tk.StringVar(value=tr("選擇資料庫 (.nal / .ndb)"))
         database_selector_info_label = customtkinter.CTkLabel(
             self,
             textvariable=database_selector_info,
@@ -701,7 +710,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
                 height=LAYOUT.BUTTON_HEIGHT,
                 border_width=0,
                 corner_radius=LAYOUT.CORNER_RADIUS,
-                text=TEXT.SELECT,
+                text=tr(TEXT.SELECT),
                 fg_color=COLORS.SECONDARY_BG,
                 text_color=COLORS.TEXT_PRIMARY,
                 hover_color=COLORS.HOVER_BG,
@@ -742,7 +751,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text=TEXT.CONFIG,
+            text=tr(TEXT.CONFIG),
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -756,7 +765,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text=TEXT.ANALYSE,
+            text=tr(TEXT.ANALYSE),
             fg_color=COLORS.ACCENT,
             text_color=COLORS.PRIMARY_BG,
             hover_color=COLORS.ACCENT_HOVER,
@@ -860,8 +869,8 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         if not taxdb_btd_path.exists() or not taxdb_bti_path.exists():
             show_warning(
-                "找不到物種名稱資料",
-                "資料庫資料夾內找不到 taxdb.btd 與 taxdb.bti, 結果中的學名會顯示為 N/A。",
+                tr("找不到物種名稱資料"),
+                tr("資料庫資料夾內找不到 taxdb.btd 與 taxdb.bti, 結果中的學名會顯示為 N/A。"),
             )
 
         self._fill_database_choices()
@@ -912,13 +921,24 @@ class NGSContentFrame(customtkinter.CTkFrame):
             samples = pair_samples(list_sequence_files(samples_dir))
         except SamplePairingError as e:
             # 提示文字只有一行: 顯示第一個有問題的檔案與原因, 其餘的在按下分析時的對話框完整列出
-            more = f", 另有 {len(e.problems) - 1} 個問題" if len(e.problems) > 1 else ""
-            self.instruction.set(f"{e.problems[0]}{more} (按「{TEXT.ANALYSE}」可看完整清單)")
+            more = (
+                tr(", 另有 {extra} 個問題", extra=len(e.problems) - 1)
+                if len(e.problems) > 1
+                else ""
+            )
+            self.instruction.set(
+                tr(
+                    "{problem}{more} (按「{analyse}」可看完整清單)",
+                    problem=e.problems[0],
+                    more=more,
+                    analyse=tr(TEXT.ANALYSE),
+                )
+            )
         except OSError as e:
-            logger.error(f"無法讀取樣本資料夾 {samples_dir}: {e}")
-            self.instruction.set(f"無法讀取樣本資料夾: {e}")
+            logger.error(tr("無法讀取樣本資料夾 {path}: {error}", path=samples_dir, error=e))
+            self.instruction.set(tr("無法讀取樣本資料夾: {error}", error=e))
         else:
-            self.instruction.set(f"找到 {len(samples)} 個樣本")
+            self.instruction.set(tr("找到 {count} 個樣本", count=len(samples)))
 
     def browse_outputs(self) -> None:
         """瀏覽選擇輸出資料夾
@@ -942,26 +962,26 @@ class NGSContentFrame(customtkinter.CTkFrame):
         if self.task is not None and self.task.running:
             self.task.cancel()
             self.analyse_button.configure(state="disabled")
-            self.instruction.set("取消中: 目前這個步驟結束後就會停止")
+            self.instruction.set(tr("取消中: 目前這個步驟結束後就會停止"))
             return
         if BackgroundTask.any_running():
             # 例如上一個分析視窗在分析途中被關掉: 它正在執行的外部指令還沒結束,
             # 這時再開始會兩邊同時讀寫輸出資料夾
-            show_warning("上一個分析還在收尾", "上一個分析正在停止中, 請稍候幾秒再開始。")
+            show_warning(tr("上一個分析還在收尾"), tr("上一個分析正在停止中, 請稍候幾秒再開始。"))
             return
 
         samples_dir = Path(self.samples_path.get())
         outputs_dir = Path(self.outputs_path.get())
         if not samples_dir.is_dir() or not outputs_dir.is_dir():
-            logger.error("樣本或輸出資料夾不存在")
-            show_error("資料夾不存在", "樣本或輸出資料夾不存在, 請重新選擇。")
+            logger.error(tr("樣本或輸出資料夾不存在"))
+            show_error(tr("資料夾不存在"), tr("樣本或輸出資料夾不存在, 請重新選擇。"))
             return
 
         try:
             samples = pair_samples(list_sequence_files(samples_dir))
         except SamplePairingError as e:
-            logger.error(f"樣本檔案無法配對: {e}")
-            show_error("樣本檔案無法配對", str(e))
+            logger.error(tr("樣本檔案無法配對: {error}", error=e))
+            show_error(tr("樣本檔案無法配對"), str(e))
             return
 
         tool_statuses = check_tools(
@@ -974,15 +994,19 @@ class NGSContentFrame(customtkinter.CTkFrame):
         )
         problems = format_problems(tool_statuses)
         if problems:
-            show_error("工具檢查失敗", problems)
+            show_error(tr("工具檢查失敗"), problems)
             return
 
         database_dir = Path(self.database_path.get())
         database_name = get_database_name(self.database_selector.get())
         if not any((database_dir / f"{database_name}{ext}").is_file() for ext in (".nal", ".ndb")):
-            message = f"在資料庫資料夾中找不到 {database_name}:\n{database_dir}\n請重新選擇資料庫。"
+            message = tr(
+                "在資料庫資料夾中找不到 {name}:\n{directory}\n請重新選擇資料庫。",
+                name=database_name,
+                directory=database_dir,
+            )
             logger.error(message)
-            show_error("找不到資料庫", message)
+            show_error(tr("找不到資料庫"), message)
             return
 
         # 檢查都通過了才記住這次的選擇: 沒過的組合 (例如樣本配不起來) 不值得下次填回去
@@ -993,7 +1017,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
             folders = prepare_output_folders(outputs_dir)
         except OutputFolderError as e:
             logger.error(str(e))
-            show_error("無法清空輸出資料夾", str(e))
+            show_error(tr("無法清空輸出資料夾"), str(e))
             return
 
         # 複製一份設定: 分析在背景執行期間, 使用者仍可能打開「設定」視窗修改
@@ -1002,14 +1026,14 @@ class NGSContentFrame(customtkinter.CTkFrame):
             outputs_dir / "versions.txt",
             tool_statuses,
             parameters={
-                "樣本數": len(samples),
+                tr("樣本數"): len(samples),
                 "Forward primer": config.forward_primer,
                 "Reverse primer": config.reverse_primer,
-                "品質截尾門檻": config.quality_threshold,
-                "最短長度": config.length_threshold,
-                "Identity 門檻 (%)": IDENTITY_THRESHOLD,
-                "資料庫": f"{database_name} ({database_dir})",
-                "中文名對照表 (ref)": config.ref_path or "未設定",
+                tr("品質截尾門檻"): config.quality_threshold,
+                tr("最短長度"): config.length_threshold,
+                tr("Identity 門檻 (%)"): IDENTITY_THRESHOLD,
+                tr("資料庫"): f"{database_name} ({database_dir})",
+                tr("中文名對照表 (ref)"): config.ref_path or tr("未設定"),
             },
         )
 
@@ -1031,9 +1055,9 @@ class NGSContentFrame(customtkinter.CTkFrame):
             on_error=self._on_analysis_error,
             on_cancelled=self._on_analysis_cancelled,
         )
-        self.analyse_button.configure(text=TEXT.CANCEL)
+        self.analyse_button.configure(text=tr(TEXT.CANCEL))
         self.progress_bar.set(0)
-        self.instruction.set(f"開始分析 {len(samples)} 個樣本")
+        self.instruction.set(tr("開始分析 {count} 個樣本", count=len(samples)))
         self.task.start()
 
     def _on_progress(self, text: str, fraction: float | None) -> None:
@@ -1047,7 +1071,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         成功時進度條填滿, 其他情況歸零。
         """
-        self.analyse_button.configure(text=TEXT.ANALYSE, state="normal")
+        self.analyse_button.configure(text=tr(TEXT.ANALYSE), state="normal")
         self.progress_bar.set(1 if succeeded else 0)
         self.instruction.set(text)
 
@@ -1057,27 +1081,30 @@ class NGSContentFrame(customtkinter.CTkFrame):
         有任何樣本失敗、沒有結果, 或有全域警告時用警告對話框, 不可一律顯示成功。
         """
         has_result = any(o.status is SampleStatus.OK for o in report.outcomes)
-        self._reset_after_analysis("分析結束", succeeded=has_result)
+        self._reset_after_analysis(tr("分析結束"), succeeded=has_result)
         summary = report.summary()
-        logger.info(f"分析結束:\n{summary}")
+        logger.info(tr("分析結束:\n{summary}", summary=summary))
         if report.all_ok:
-            messagebox.showinfo("分析完成", summary)
+            messagebox.showinfo(tr("分析完成"), summary)
         else:
-            show_warning("分析結束, 但有需要注意的項目", summary)
+            show_warning(tr("分析結束, 但有需要注意的項目"), summary)
         if has_result:
             ask_open_folder(report.result_dir)
 
     def _on_analysis_error(self, error: BaseException) -> None:
         """分析流程本身出錯 (不是單一樣本的問題)"""
-        self._reset_after_analysis("分析失敗")
-        logger.error(f"分析過程發生錯誤: {error}")
-        show_error("分析失敗", f"分析過程發生錯誤, 詳細內容請看 logs/trim2sort.log\n\n{error}")
+        self._reset_after_analysis(tr("分析失敗"))
+        logger.error(tr("分析過程發生錯誤: {error}", error=error))
+        show_error(
+            tr("分析失敗"),
+            tr("分析過程發生錯誤, 詳細內容請看 logs/trim2sort.log\n\n{error}", error=error),
+        )
 
     def _on_analysis_cancelled(self) -> None:
         """使用者取消分析"""
-        self._reset_after_analysis("分析已取消")
-        logger.warning("分析已由使用者取消")
-        show_warning("分析已取消", "分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。")
+        self._reset_after_analysis(tr("分析已取消"))
+        logger.warning(tr("分析已由使用者取消"))
+        show_warning(tr("分析已取消"), tr("分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"))
 
 
 # 合併門檻沿用原流程 usearch 12 的 fastq_mergepairs 預設值 (vsearch 自己的預設較寬鬆),
@@ -1170,9 +1197,9 @@ class Sample:
 class SampleStatus(StrEnum):
     """樣本的分析結果, 分類依據是「使用者接下來該做什麼」"""
 
-    OK = "完成"  # 不用做任何事
-    EMPTY = "沒有結果"  # 流程沒出錯, 但這個樣本沒有資料: 檢查樣本或引子設定
-    FAILED = "失敗"  # 流程出錯: 看 log
+    OK = N_("完成")  # 不用做任何事
+    EMPTY = N_("沒有結果")  # 流程沒出錯, 但這個樣本沒有資料: 檢查樣本或引子設定
+    FAILED = N_("失敗")  # 流程出錯: 看 log
 
 
 @dataclass(frozen=True)
@@ -1202,19 +1229,26 @@ class AnalysisReport:
         counts = dict.fromkeys(SampleStatus, 0)
         for outcome in self.outcomes:
             counts[outcome.status] += 1
+        breakdown = ", ".join(f"{tr(status.value)} {count}" for status, count in counts.items())
         lines = [
-            f"共 {len(self.outcomes)} 個樣本: "
-            + ", ".join(f"{status.value} {count}" for status, count in counts.items())
+            tr("共 {total} 個樣本: {breakdown}", total=len(self.outcomes), breakdown=breakdown)
         ]
         for status in (SampleStatus.FAILED, SampleStatus.EMPTY):
             for outcome in self.outcomes:
                 if outcome.status is status:
-                    lines.append(f"● {outcome.sample} {status.value}: {outcome.detail}")
+                    lines.append(
+                        tr(
+                            "● {sample} {status}: {detail}",
+                            sample=outcome.sample,
+                            status=tr(status.value),
+                            detail=outcome.detail,
+                        )
+                    )
         lines.extend(f"※ {warning}" for warning in self.warnings)
         if counts[SampleStatus.OK]:
-            lines.append(f"結果位於: {self.result_dir}")
+            lines.append(tr("結果位於: {path}", path=self.result_dir))
         if counts[SampleStatus.FAILED]:
-            lines.append("失敗的詳細原因請看 logs/trim2sort.log")
+            lines.append(tr("失敗的詳細原因請看 logs/trim2sort.log"))
         return "\n".join(lines)
 
 
@@ -1263,7 +1297,10 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
     """
     if not files:
         raise SamplePairingError(
-            f"資料夾內沒有序列檔 (支援的副檔名: {', '.join(SEQUENCE_SUFFIXES)})。"
+            tr(
+                "資料夾內沒有序列檔 (支援的副檔名: {suffixes})。",
+                suffixes=", ".join(SEQUENCE_SUFFIXES),
+            )
         )
 
     problems: list[str] = []
@@ -1271,12 +1308,12 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
     for file in files:
         parts = _split_mate(file)
         if parts is None:
-            problems.append(f"{file.name}: 檔名中找不到 R1 / R2 (或結尾的 _1 / _2)")
+            problems.append(tr("{name}: 檔名中找不到 R1 / R2 (或結尾的 _1 / _2)", name=file.name))
             continue
         prefix, mate, rest = parts
         mates = groups.setdefault((prefix, rest), {})
         if mate in mates:
-            problems.append(f"{file.name}: 與 {mates[mate].name} 重複")
+            problems.append(tr("{name}: 與 {other} 重複", name=file.name, other=mates[mate].name))
         mates[mate] = file
 
     samples: list[Sample] = []
@@ -1284,22 +1321,26 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
         if set(mates) != {"1", "2"}:
             only = next(iter(mates.values()))
             missing = "R2" if "1" in mates else "R1"
-            problems.append(f"{only.name}: 找不到對應的 {missing} 檔")
+            problems.append(
+                tr("{name}: 找不到對應的 {missing} 檔", name=only.name, missing=missing)
+            )
             continue
         name = prefix.rstrip("._- ")
         if not name:
-            problems.append(f"{mates['1'].name}: R1 / R2 標記之前沒有樣本名稱")
+            problems.append(tr("{name}: R1 / R2 標記之前沒有樣本名稱", name=mates["1"].name))
             continue
         samples.append(Sample(name=name, r1=mates["1"], r2=mates["2"]))
 
     names = [sample.name for sample in samples]
     for name in sorted({n for n in names if names.count(n) > 1}):
-        problems.append(f"有多組檔案的樣本名稱都是「{name}」, 輸出會互相覆蓋")
+        problems.append(tr("有多組檔案的樣本名稱都是「{name}」, 輸出會互相覆蓋", name=name))
 
     if problems:
         raise SamplePairingError(
-            "以下檔案無法配成 R1 / R2, 請修正檔名或移出樣本資料夾後再分析:\n\n"
-            + "\n".join(problems),
+            tr(
+                "以下檔案無法配成 R1 / R2, 請修正檔名或移出樣本資料夾後再分析:\n\n{problems}",
+                problems="\n".join(problems),
+            ),
             problems,
         )
     return natsort.natsorted(samples, key=lambda sample: sample.name)
@@ -1324,10 +1365,12 @@ def prepare_output_folders(outputs_dir: Path) -> dict[str, Path]:
             shutil.rmtree(folder, onexc=lambda _func, path, _exc: failed.append(str(path)))
         folders[name] = folder
     if failed:
+        extra = tr("\n… 另有 {extra} 個", extra=len(failed) - 10) if len(failed) > 10 else ""
         raise OutputFolderError(
-            "以下檔案或資料夾刪不掉, 請關閉正在使用它們的程式 (例如 Excel) 後再試:\n\n"
-            + "\n".join(failed[:10])
-            + (f"\n… 另有 {len(failed) - 10} 個" if len(failed) > 10 else "")
+            tr(
+                "以下檔案或資料夾刪不掉, 請關閉正在使用它們的程式 (例如 Excel) 後再試:\n\n{files}",
+                files="\n".join(failed[:10]) + extra,
+            )
         )
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
@@ -1538,25 +1581,34 @@ class NGSProcessor:
         Raises:
             TaskCancelled: 使用者取消 / Cancelled by the user.
         """
-        logger.info(f"開始 NGS 分析 (共 {len(samples)} 個樣本)")
+        logger.info(tr("開始 NGS 分析 (共 {count} 個樣本)", count=len(samples)))
         steps: list[tuple[str, Callable[[SampleFiles], None]]] = [
-            ("修剪 Primers", self._trim_primers),
-            ("合併配對序列", self._merge_pairs),
-            ("品質控制", self._quality_control),
-            ("過濾長度", self._filter_length),
-            ("序列去重", self._cluster),
-            ("建立 ZOTU", self._create_otu),
-            ("建立 OTU 表格", self._create_otu_table),
-            ("BLAST 比對", self._run_blast),
-            ("整理結果", self._write_result),
+            (N_("修剪 Primers"), self._trim_primers),
+            (N_("合併配對序列"), self._merge_pairs),
+            (N_("品質控制"), self._quality_control),
+            (N_("過濾長度"), self._filter_length),
+            (N_("序列去重"), self._cluster),
+            (N_("建立 ZOTU"), self._create_otu),
+            (N_("建立 OTU 表格"), self._create_otu_table),
+            (N_("BLAST 比對"), self._run_blast),
+            (N_("整理結果"), self._write_result),
         ]
         self.ref_table, ref_notes = load_ref_table(self.config.ref_path)
         warnings_: list[str] = list(ref_notes)
         active = [SampleFiles.plan(sample, self.folders) for sample in samples]
         stopped: dict[str, SampleOutcome] = {}
 
-        for number, (label, step) in enumerate(steps, 1):
-            logger.info(f"步驟 {number}/{len(steps)}: {label} (共 {len(active)} 個樣本)")
+        for number, (marked_label, step) in enumerate(steps, 1):
+            label = tr(marked_label)
+            logger.info(
+                tr(
+                    "步驟 {number}/{total}: {label} (共 {count} 個樣本)",
+                    number=number,
+                    total=len(steps),
+                    label=label,
+                    count=len(active),
+                )
+            )
             step_started = time.perf_counter()
             step_samples = list(active)
             for position, files in enumerate(step_samples):
@@ -1566,7 +1618,16 @@ class NGSProcessor:
                 if report is not None:
                     # 每個步驟視為等長 (實際上 BLAST 與修剪最久), 只用來讓使用者看到有在前進
                     fraction = (number - 1 + position / len(step_samples)) / len(steps)
-                    report(f"步驟 {number}/{len(steps)} {label}: {name}", fraction)
+                    report(
+                        tr(
+                            "步驟 {number}/{total} {label}: {name}",
+                            number=number,
+                            total=len(steps),
+                            label=label,
+                            name=name,
+                        ),
+                        fraction,
+                    )
                 try:
                     step(files)
                 except EmptyResultError as e:
@@ -1575,20 +1636,28 @@ class NGSProcessor:
                     active.remove(files)
                 except Exception as e:
                     # 完整的錯誤與 stack 寫進 log; 總結裡只放一行原因
-                    logger.exception(f"{name}: 步驟「{label}」失敗")
+                    logger.exception(tr("{name}: 步驟「{label}」失敗", name=name, label=label))
                     stopped[name] = SampleOutcome(
-                        name, SampleStatus.FAILED, f"步驟「{label}」: {describe_error(e)}"
+                        name,
+                        SampleStatus.FAILED,
+                        tr("步驟「{label}」: {error}", label=label, error=describe_error(e)),
                     )
                     active.remove(files)
             logger.info(
-                f"步驟 {number}/{len(steps)}: {label} 耗時 {time.perf_counter() - step_started:.1f} 秒"
+                tr(
+                    "步驟 {number}/{total}: {label} 耗時 {elapsed:.1f} 秒",
+                    number=number,
+                    total=len(steps),
+                    label=label,
+                    elapsed=time.perf_counter() - step_started,
+                )
             )
 
         outcomes = tuple(
             stopped.get(sample.name, SampleOutcome(sample.name, SampleStatus.OK))
             for sample in samples
         )
-        logger.info("NGS 分析流程結束")
+        logger.info(tr("NGS 分析流程結束"))
         return AnalysisReport(
             outcomes=outcomes,
             warnings=tuple(warnings_),
@@ -1640,7 +1709,8 @@ class NGSProcessor:
         run_command(trimming_cmd)
         self._log_trimming_counts(files.sample.name, files.trim_report)
         self._require_output(
-            files.trimmed_r1, "修剪後沒有任何 read: 找不到引子, 請確認引子設定與樣本是否相符"
+            files.trimmed_r1,
+            tr("修剪後沒有任何 read: 找不到引子, 請確認引子設定與樣本是否相符"),
         )
 
     def _log_trimming_counts(self, sample_name: str, json_report: Path) -> None:
@@ -1662,11 +1732,24 @@ class NGSProcessor:
             too_short = counts["filtered"]["too_short"]
             untrimmed = counts["filtered"]["discard_untrimmed"]
         except (OSError, ValueError, KeyError) as e:
-            logger.warning(f"無法讀取 cutadapt 報告, 未取得丟棄數量: {json_report} ({e})")
+            logger.warning(
+                tr(
+                    "無法讀取 cutadapt 報告, 未取得丟棄數量: {path} ({error})",
+                    path=json_report,
+                    error=e,
+                )
+            )
             return
         logger.info(
-            f"{sample_name} cutadapt: 輸入 {total} 對, 保留 {kept} 對; "
-            f"丟棄 {too_short} 對 (修剪後長度為 0), {untrimmed} 對 (找不到 primer)"
+            tr(
+                "{sample} cutadapt: 輸入 {total} 對, 保留 {kept} 對; "
+                "丟棄 {too_short} 對 (修剪後長度為 0), {untrimmed} 對 (找不到 primer)",
+                sample=sample_name,
+                total=total,
+                kept=kept,
+                too_short=too_short,
+                untrimmed=untrimmed,
+            )
         )
 
     def _merge_pairs(self, files: SampleFiles) -> None:
@@ -1683,7 +1766,7 @@ class NGSProcessor:
                 *VSEARCH_MERGE_OPTIONS,
             ]
         )
-        self._require_output(files.merged, "沒有任何 read 對合併成功")
+        self._require_output(files.merged, tr("沒有任何 read 對合併成功"))
 
     def _quality_control(self, files: SampleFiles) -> None:
         """品質控制: 在第一個品質低於門檻的鹼基截斷 (原本的 usearch -fastq_filter -fastq_truncqual)"""
@@ -1698,7 +1781,7 @@ class NGSProcessor:
                 str(files.quality),
             ]
         )
-        self._require_output(files.quality, "品質截尾後沒有任何序列")
+        self._require_output(files.quality, tr("品質截尾後沒有任何序列"))
 
     def _filter_length(self, files: SampleFiles) -> None:
         """過濾長度 (原本的 usearch -fastq_filter -fastq_minlen)"""
@@ -1716,7 +1799,8 @@ class NGSProcessor:
             ]
         )
         self._require_output(
-            files.length, f"沒有任何序列的長度達到 {self.config.length_threshold} bp"
+            files.length,
+            tr("沒有任何序列的長度達到 {length} bp", length=self.config.length_threshold),
         )
 
     def _cluster(self, files: SampleFiles) -> None:
@@ -1735,7 +1819,7 @@ class NGSProcessor:
                 "0",
             ]
         )
-        self._require_output(files.uniques, "去重後沒有任何序列")
+        self._require_output(files.uniques, tr("去重後沒有任何序列"))
 
     def _create_otu(self, files: SampleFiles) -> None:
         """建立 ZOTU (原本的 usearch -unoise3 → vsearch --cluster_unoise + --uchime3_denovo)
@@ -1765,7 +1849,11 @@ class NGSProcessor:
                 ]
             )
             self._require_output(
-                denoised, f"沒有任何 ZOTU: 沒有序列重複出現達 {UNOISE_MINSIZE} 次 (讀數太少)"
+                denoised,
+                tr(
+                    "沒有任何 ZOTU: 沒有序列重複出現達 {minsize} 次 (讀數太少)",
+                    minsize=UNOISE_MINSIZE,
+                ),
             )
             run_command(
                 [
@@ -1781,7 +1869,7 @@ class NGSProcessor:
                     "0",
                 ]
             )
-        self._require_output(files.zotus, "去除嵌合體後沒有任何 ZOTU")
+        self._require_output(files.zotus, tr("去除嵌合體後沒有任何 ZOTU"))
 
     def _create_otu_table(self, files: SampleFiles) -> None:
         """建立 OTU 表格 (原本的 usearch -otutab → vsearch --usearch_global --otutabout)
@@ -1807,10 +1895,10 @@ class NGSProcessor:
                 "query+target",
             ]
         )
-        self._require_output(files.otu_table, "沒有任何 read 對應到 ZOTU")
+        self._require_output(files.otu_table, tr("沒有任何 read 對應到 ZOTU"))
         # 沒有任何 read 對應到時 vsearch 仍會寫出只有標題列的表格, 檔案大小不是 0
         if read_otu_table(files.otu_table).empty:
-            raise EmptyResultError("沒有任何 read 對應到 ZOTU")
+            raise EmptyResultError(tr("沒有任何 read 對應到 ZOTU"))
 
     def _run_blast(self, files: SampleFiles) -> None:
         """執行 BLAST
@@ -1857,4 +1945,4 @@ class NGSProcessor:
                 table_zh.style.apply(highlight_row, axis=1).to_excel(
                     writer, index=False, sheet_name="Sheet1"
                 )
-        logger.info(f"已輸出結果: {files.xlsx.name}")
+        logger.info(tr("已輸出結果: {name}", name=files.xlsx.name))

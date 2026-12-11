@@ -5,6 +5,7 @@ Path-related utility functions.
 
 from pathlib import Path
 
+from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 
 logger = get_logger(__name__)
@@ -66,10 +67,10 @@ def find_latest_ref_file() -> str:
 
     if ref_files:
         ref_files.sort(key=lambda x: x[1], reverse=True)
-        logger.info(f"找到最新的 ref 檔案: {ref_files[0][0]}")
+        logger.info(tr("找到最新的 ref 檔案: {path}", path=ref_files[0][0]))
         return str(ref_files[0][0])
 
-    logger.warning("未找到任何 ref 檔案")
+    logger.warning(tr("未找到任何 ref 檔案"))
     return ""
 
 
