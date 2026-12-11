@@ -26,7 +26,7 @@ from src.utils.tools import (
     load_registry,
 )
 from src.utils.ui_config import COLORS, FONTS, LAYOUT
-from src.utils.ui_helpers import show_error, show_warning
+from src.utils.ui_helpers import apply_window_icon, show_error, show_warning
 from src.utils.ui_state import apply_saved_language, save_language
 
 # 初始化根 Logger(僅在應用程式啟動時執行一次)
@@ -77,6 +77,7 @@ class App(customtkinter.CTk):
         self.toplevel_window: customtkinter.CTkToplevel | None = None
 
         self._setup_ui()
+        apply_window_icon(self)
         # 等主視窗畫出來再檢查, 對話框才會疊在視窗上而不是單獨跳出
         self.after(200, self._startup_check)
 
@@ -225,6 +226,7 @@ class App(customtkinter.CTk):
         """
         if self.toplevel_window is None or not self.toplevel_window.winfo_exists():
             self.toplevel_window = window_class(self)
+            apply_window_icon(self.toplevel_window)
         window = self.toplevel_window
 
         def bring_to_front() -> None:

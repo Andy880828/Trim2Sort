@@ -15,7 +15,7 @@ import customtkinter
 
 from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import get_project_root
+from src.utils.path_utils import get_project_root, get_window_icon_path
 from src.utils.tools import (
     ToolRegistryError,
     append_version,
@@ -120,6 +120,7 @@ def show_document(parent: tk.Misc, title: str, path: Path) -> None:
     textbox.pack(fill="both", expand=True, padx=12, pady=12)
     textbox.insert("1.0", text)
     textbox.configure(state="disabled")
+    apply_window_icon(window)
     window.after(100, window.lift)
 
 
@@ -165,3 +166,23 @@ def add_header_links(frame: tk.Misc) -> None:
                 font=(FONTS.FAMILY, 10, FONTS.STYLE_BOLD),
             )
             separator.grid(row=1, column=column + 1, padx=10)
+
+
+# customtkinter 的視窗建立後約 200 毫秒會設定它自己的預設圖示, 要晚於它再設定才不會被蓋掉
+WINDOW_ICON_DELAY_MS = 300
+
+
+def apply_window_icon(window: tk.Tk | tk.Toplevel) -> None:
+    """把視窗左上角與工作列的圖示換成 Trim2Sort 的標誌; 設不成只寫 log (圖示不影響功能)
+
+    Use the Trim2Sort logo as the window / taskbar icon.
+    """
+
+    def apply() -> None:
+        try:
+            if window.winfo_exists():
+                window.iconbitmap(str(get_window_icon_path()))
+        except tk.TclError as e:
+            logger.warning(tr("無法設定視窗圖示: {error}", error=e))
+
+    window.after(WINDOW_ICON_DELAY_MS, apply)

@@ -1,6 +1,7 @@
 """英文翻譯: src/sanger.py、src/main.py、src/utils/ui_*.py、src/utils/background.py"""
 
 UI: dict[str, str] = {
+    "無法設定視窗圖示: {error}": "Could not set the window icon: {error}",
     "分析進行中": "Analysis in progress",
     "分析進行中不能切換語言, 請等分析結束後再切換。": (
         "The language cannot be changed while an analysis is running. Please switch after it finishes."

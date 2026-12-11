@@ -45,6 +45,17 @@ def get_icon_path() -> Path:
     return get_project_root() / "static" / "Trim2Sort_icon.png"
 
 
+def get_window_icon_path() -> Path:
+    """取得視窗圖示 (.ico) 路徑
+
+    Get the window icon (.ico) path.
+
+    Returns:
+        Path: 視窗圖示路徑 / Window icon path.
+    """
+    return get_project_root() / "static" / "Trim2Sort.ico"
+
+
 def find_latest_ref_file() -> str:
     """尋找最新的 ref_ 開頭的 xlsx 檔案
 
