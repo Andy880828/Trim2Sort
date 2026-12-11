@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from src.utils.background import BackgroundTask, TaskCancelled
+from src.utils.background import BackgroundTask, ProgressReporter, TaskCancelled
 from src.utils.excel_utils import (
     STAT_DUPE,
     STAT_FILTERED,
@@ -973,7 +973,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
         self.task = BackgroundTask(
             self,
             work=lambda report, cancel: processor.run_analysis(samples, report, cancel),
-            on_progress=self.instruction.set,
+            on_progress=lambda text, _fraction: self.instruction.set(text),
             on_done=self._on_analysis_done,
             on_error=self._on_analysis_error,
             on_cancelled=self._on_analysis_cancelled,
@@ -1444,7 +1444,7 @@ class NGSProcessor:
     def run_analysis(
         self,
         samples: Sequence[Sample],
-        report: Callable[[str], None] | None = None,
+        report: ProgressReporter | None = None,
         cancel: threading.Event | None = None,
     ) -> AnalysisReport:
         """執行完整分析流程
@@ -1456,7 +1456,7 @@ class NGSProcessor:
 
         Args:
             samples (Sequence[Sample]): pair_samples() 配好的樣本 / Paired samples.
-            report (Callable[[str], None] | None): 進度回報 / Progress callback.
+            report (ProgressReporter | None): 進度回報 (文字與完成比例) / Progress callback.
             cancel (threading.Event | None): 被 set 時在下一個步驟前停止 / Cancellation flag.
 
         Returns:
@@ -1485,12 +1485,15 @@ class NGSProcessor:
         for number, (label, step) in enumerate(steps, 1):
             logger.info(f"步驟 {number}/{len(steps)}: {label} (共 {len(active)} 個樣本)")
             step_started = time.perf_counter()
-            for files in list(active):
+            step_samples = list(active)
+            for position, files in enumerate(step_samples):
                 if cancel is not None and cancel.is_set():
                     raise TaskCancelled
                 name = files.sample.name
                 if report is not None:
-                    report(f"步驟 {number}/{len(steps)} {label}: {name}")
+                    # 每個步驟視為等長 (實際上 BLAST 與修剪最久), 只用來讓使用者看到有在前進
+                    fraction = (number - 1 + position / len(step_samples)) / len(steps)
+                    report(f"步驟 {number}/{len(steps)} {label}: {name}", fraction)
                 try:
                     step(files)
                 except EmptyResultError as e:

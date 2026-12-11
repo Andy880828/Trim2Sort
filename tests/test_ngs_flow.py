@@ -326,7 +326,7 @@ def _run_task(root: tk.Tk, work) -> dict[str, list]:
     task = BackgroundTask(
         root,
         work=work,
-        on_progress=events["progress"].append,
+        on_progress=lambda text, fraction: events["progress"].append((text, fraction)),
         on_done=events["done"].append,
         on_error=events["error"].append,
         on_cancelled=lambda: events["cancelled"].append(True),
@@ -344,12 +344,12 @@ def _run_task(root: tk.Tk, work) -> dict[str, list]:
 
 def test_background_task_reports_progress_and_result(tk_root: tk.Tk) -> None:
     def work(report, _cancel):
-        report("步驟 1")
+        report("步驟 1", 0.0)
         report("步驟 2")
         return 42
 
     events = _run_task(tk_root, work)
-    assert events["progress"] == ["步驟 1", "步驟 2"]
+    assert events["progress"] == [("步驟 1", 0.0), ("步驟 2", None)]
     assert events["done"] == [42]
     assert not events["error"] and not events["cancelled"]
 
@@ -375,7 +375,7 @@ def test_background_task_stops_when_its_window_is_closed(tk_root: tk.Tk) -> None
     task = BackgroundTask(
         window,
         work=work,
-        on_progress=lambda _text: called.append("progress"),
+        on_progress=lambda _text, _fraction: called.append("progress"),
         on_done=lambda _result: called.append("done"),
         on_error=lambda _error: called.append("error"),
         on_cancelled=lambda: called.append("cancelled"),

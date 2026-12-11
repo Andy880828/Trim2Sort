@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import queue
 import threading
 import tkinter as tk
+from typing import Protocol
 
 from src.utils.logger_utils import get_logger
 
@@ -21,9 +22,16 @@ logger = get_logger(__name__)
 POLL_INTERVAL_MS = 100
 
 
+class ProgressReporter(Protocol):
+    """回報進度的函式: 文字說明, 以及完成比例 (0 到 1; None 表示這一步無法估計)"""
+
+    def __call__(self, text: str, fraction: float | None = None) -> None: ...
+
+
 @dataclass(frozen=True)
 class _Progress:
     text: str
+    fraction: float | None
 
 
 @dataclass(frozen=True)
@@ -53,7 +61,7 @@ class BackgroundTask[T]:
     """一次性的背景工作
 
     work 會在背景執行緒被呼叫, 收到兩個參數:
-        report(text): 回報目前進度 (可從背景執行緒安全呼叫)
+        report(text, fraction=None): 回報目前進度與完成比例 (可從背景執行緒安全呼叫)
         cancel_event: 使用者按下取消後會被 set; work 應在適當時機檢查並丟出 TaskCancelled
     四個 on_* callback 都在 Tk 主執行緒執行, 可以直接操作元件或跳對話框。
     """
@@ -61,8 +69,8 @@ class BackgroundTask[T]:
     def __init__(
         self,
         widget: tk.Misc,
-        work: Callable[[Callable[[str], None], threading.Event], T],
-        on_progress: Callable[[str], None],
+        work: Callable[[ProgressReporter, threading.Event], T],
+        on_progress: Callable[[str, float | None], None],
         on_done: Callable[[T], None],
         on_error: Callable[[BaseException], None],
         on_cancelled: Callable[[], None],
@@ -100,10 +108,11 @@ class BackgroundTask[T]:
         self._cancel_event.set()
 
     def _run(self) -> None:
+        def report(text: str, fraction: float | None = None) -> None:
+            self._messages.put(_Progress(text, fraction))
+
         try:
-            result = self._work(
-                lambda text: self._messages.put(_Progress(text)), self._cancel_event
-            )
+            result = self._work(report, self._cancel_event)
         except TaskCancelled:
             self._messages.put(_Cancelled())
         except BaseException as e:
@@ -134,7 +143,7 @@ class BackgroundTask[T]:
             except queue.Empty:
                 break
             if isinstance(message, _Progress):
-                self._on_progress(message.text)
+                self._on_progress(message.text, message.fraction)
                 continue
             self.running = False
             if isinstance(message, _Done):

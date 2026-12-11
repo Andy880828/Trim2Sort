@@ -3,7 +3,7 @@
 Sanger sequencing analysis module.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +15,7 @@ import customtkinter
 import pandas as pd
 from PIL import Image
 
-from src.utils.background import BackgroundTask
+from src.utils.background import BackgroundTask, ProgressReporter
 from src.utils.excel_utils import load_ref_table
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
@@ -33,6 +33,9 @@ logger = get_logger(__name__)
 
 # Sanger 流程需要的外部工具 (名稱對應 dependencies/tools.toml); 啟動前檢查與版本記錄都以此為準
 SANGER_TOOLS = ("cutadapt", "blastn")
+
+# run_sanger_analysis() 回報進度時的步驟總數
+SANGER_STEPS = 4
 
 # 兩端低品質鹼基的修剪門檻 (Phred 分數)
 SANGER_QUALITY_CUTOFF = 30
@@ -320,7 +323,7 @@ def run_sanger_analysis(
     db_dir: Path,
     output_prefix: Path,
     tools: dict[str, Path],
-    report: Callable[[str], None] | None = None,
+    report: ProgressReporter | None = None,
 ) -> SangerReport:
     """執行 Sanger 分析流程 (不碰 GUI, 可在背景執行緒執行)
 
@@ -332,16 +335,17 @@ def run_sanger_analysis(
         db_dir (Path): check_sanger_database() 回傳的資料夾 / Database folder.
         output_prefix (Path): choose_output_prefix() 的結果 / Common prefix of the output files.
         tools (dict[str, Path]): 啟動前檢查通過的工具路徑 / Tool paths from the preflight check.
-        report (Callable[[str], None] | None): 進度回報 / Progress callback.
+        report (ProgressReporter | None): 進度回報 (文字與完成比例) / Progress callback.
 
     Returns:
         SangerReport: 分析結果 / Analysis report.
     """
 
-    def progress(text: str) -> None:
-        logger.info(text)
+    def progress(step: int, text: str) -> None:
+        message = f"步驟 {step}/{SANGER_STEPS} {text}"
+        logger.info(message)
         if report is not None:
-            report(text)
+            report(message, (step - 1) / SANGER_STEPS)
 
     merged_fastq = Path(f"{output_prefix}_merged.fastq")
     trimmed_fastq = Path(f"{output_prefix}_trimmed.fastq")
@@ -350,10 +354,10 @@ def run_sanger_analysis(
     result_file = Path(f"{output_prefix}.xlsx")
     zh_file = Path(f"{output_prefix}_zh.xlsx")
 
-    progress(f"步驟 1/4 讀取 {len(ab1_files)} 個 ab1 檔")
+    progress(1, f"讀取 {len(ab1_files)} 個 ab1 檔")
     merge_ab1_to_fastq(ab1_files, merged_fastq)
 
-    progress("步驟 2/4 修剪 primer 與低品質端")
+    progress(2, "修剪 primer 與低品質端")
     trim_with_cutadapt(
         tools["cutadapt"],
         merged_fastq,
@@ -363,14 +367,14 @@ def run_sanger_analysis(
     )
     convert_fastq_to_fasta(trimmed_fastq, trimmed_fasta)
 
-    progress("步驟 3/4 BLAST 比對")
+    progress(3, "BLAST 比對")
     if trimmed_fasta.stat().st_size == 0:
         # 所有序列都在修剪時被丟棄: blastn 收到空的查詢會報錯, 直接當成沒有任何比對
         blasted_txt.write_text("")
     else:
         run_sanger_blast(tools["blastn"], trimmed_fasta, blasted_txt, db_dir, database.name)
 
-    progress("步驟 4/4 整理結果")
+    progress(4, "整理結果")
     table, unmatched = build_sanger_result(blasted_txt, [sanger_sample_id(f) for f in ab1_files])
     table.to_excel(result_file, engine="openpyxl", index=False)
 
@@ -743,7 +747,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
             work=lambda report, _cancel: run_sanger_analysis(
                 ab1_files, database, db_dir, output_prefix, tools, report
             ),
-            on_progress=self.instruction.set,
+            on_progress=lambda text, _fraction: self.instruction.set(text),
             on_done=self._on_analysis_done,
             on_error=self._on_analysis_error,
             on_cancelled=lambda: self._reset_after_analysis("分析已取消"),
