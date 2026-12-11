@@ -1,0 +1,17 @@
+"""中文原文 → 英文的對照表
+
+Chinese source string → English translation.
+
+依來源分成幾個模組, 這裡合併成 EN。同一句話出現在多個模組時翻譯必須相同
+(tests/test_i18n.py 會檢查)。
+"""
+
+from src.utils.translations.core import CORE
+from src.utils.translations.ngs import NGS
+from src.utils.translations.ui import UI
+
+MODULES: dict[str, dict[str, str]] = {"core": CORE, "ngs": NGS, "ui": UI}
+
+EN: dict[str, str] = {}
+for _table in MODULES.values():
+    EN.update(_table)

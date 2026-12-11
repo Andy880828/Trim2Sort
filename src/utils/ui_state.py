@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 
+from src.utils.i18n import DEFAULT_LANGUAGE, LANGUAGES, set_language
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import get_project_root
 
@@ -26,6 +27,8 @@ NGS_TEXT_KEYS = ("database_selector",)
 SANGER_SECTION = "sanger"
 SANGER_FOLDER_KEYS = ("samples_path", "outputs_path")
 SANGER_TEXT_KEYS = ("database",)
+# 語言是整個程式共用的設定, 直接放在最上層
+LANGUAGE_KEY = "language"
 
 
 def _read_all() -> dict[str, object]:
@@ -83,6 +86,11 @@ def save_state(section: str, values: Mapping[str, str]) -> None:
     """
     data = _read_all()
     data[section] = dict(values)
+    _write_all(data)
+
+
+def _write_all(data: Mapping[str, object]) -> None:
+    """寫回整個狀態檔 (先寫暫存檔再取代, 避免留下寫到一半的檔案); 失敗只寫 log"""
     temp_file = STATE_FILE.with_name(STATE_FILE.name + ".tmp")
     try:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -90,3 +98,35 @@ def save_state(section: str, values: Mapping[str, str]) -> None:
         os.replace(temp_file, STATE_FILE)
     except OSError as e:
         logger.warning(f"無法儲存介面記錄 {STATE_FILE}: {e}")
+
+
+def load_language() -> str:
+    """讀取上次選的語言; 沒有記錄或值不認得時回傳預設語言
+
+    Load the saved language, falling back to the default.
+    """
+    value = _read_all().get(LANGUAGE_KEY)
+    return value if isinstance(value, str) and value in LANGUAGES else DEFAULT_LANGUAGE
+
+
+def save_language(language: str) -> None:
+    """儲存語言選擇 (其他記錄保留)
+
+    Save the language choice, keeping the other records.
+    """
+    data = _read_all()
+    data[LANGUAGE_KEY] = language
+    _write_all(data)
+
+
+def apply_saved_language() -> str:
+    """把語言設成上次選的那一個, 並回傳它
+
+    Switch to the saved language and return it.
+
+    主程式、工具檢查 (python -m src.utils.tools) 與建庫腳本啟動時都先呼叫,
+    主控台輸出才會跟著使用者在介面上選的語言。
+    """
+    language = load_language()
+    set_language(language)
+    return language
