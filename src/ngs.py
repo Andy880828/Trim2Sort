@@ -25,7 +25,13 @@ import pandas as pd
 from PIL import Image
 
 from src.utils.background import BackgroundTask, TaskCancelled
-from src.utils.excel_utils import STAT_DUPE, STAT_FILTERED, STAT_NO_HIT, highlight_row
+from src.utils.excel_utils import (
+    STAT_DUPE,
+    STAT_FILTERED,
+    STAT_NO_HIT,
+    highlight_row,
+    load_ref_table,
+)
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import find_latest_ref_file, get_icon_path
 from src.utils.sequence_utils import reverse_complement
@@ -1436,7 +1442,8 @@ class NGSProcessor:
             ("BLAST 比對", self._run_blast),
             ("整理結果", self._write_result),
         ]
-        warnings_: list[str] = self._load_ref_table()
+        self.ref_table, ref_notes = load_ref_table(self.config.ref_path)
+        warnings_: list[str] = list(ref_notes)
         active = [SampleFiles.plan(sample, self.folders) for sample in samples]
         stopped: dict[str, SampleOutcome] = {}
 
@@ -1474,34 +1481,6 @@ class NGSProcessor:
             warnings=tuple(warnings_),
             result_dir=self.folders["I_sorted_blasts"],
         )
-
-    def _load_ref_table(self) -> list[str]:
-        """讀取中文名對照表; 讀不到時回傳要告知使用者的說明 (分析仍會進行, 只是沒有中文名版本)"""
-        self.ref_table = None
-        ref_path = self.config.ref_path
-        if not ref_path:
-            return ["沒有設定中文名對照表 (ref), 這次不會產生 _zh_added.xlsx"]
-        try:
-            ref = pd.read_excel(ref_path, engine="openpyxl")
-        except Exception as e:
-            logger.exception(f"讀取中文名對照表失敗: {ref_path}")
-            return [f"中文名對照表讀取失敗, 這次不會產生 _zh_added.xlsx: {ref_path} ({e})"]
-        if "Scientific_name" not in ref.columns:
-            return [
-                f"中文名對照表沒有 Scientific_name 欄位, 這次不會產生 _zh_added.xlsx: {ref_path}"
-            ]
-
-        notes: list[str] = []
-        ref["Scientific_name"] = ref["Scientific_name"].astype(str)
-        duplicated = int(ref["Scientific_name"].duplicated().sum())
-        if duplicated:
-            # 重複的學名會讓合併後同一列結果出現多次, 讀數看起來被重複計算
-            ref = ref.drop_duplicates(subset=["Scientific_name"], keep="first")
-            notes.append(
-                f"中文名對照表有 {duplicated} 筆重複的 Scientific_name, 只採用各自的第一筆"
-            )
-        self.ref_table = ref
-        return notes
 
     @staticmethod
     def _require_output(path: Path, what: str) -> None:

@@ -13,7 +13,7 @@ import pytest
 
 from src import ngs
 from src.utils.background import BackgroundTask, TaskCancelled
-from src.utils.excel_utils import STAT_DUPE, STAT_FILTERED, STAT_NO_HIT
+from src.utils.excel_utils import STAT_DUPE, STAT_FILTERED, STAT_NO_HIT, load_ref_table
 
 
 def _paths(*names: str) -> list[Path]:
@@ -201,7 +201,7 @@ def test_missing_ref_is_reported_not_silently_skipped(
         monkeypatch.setattr(processor, label, lambda _files: None)
     report = processor.run_analysis([ngs.Sample("s", Path("s_R1.fastq"), Path("s_R2.fastq"))])
     assert report.outcomes[0].status is ngs.SampleStatus.OK
-    assert any("_zh_added.xlsx" in warning for warning in report.warnings)
+    assert any("不會產生含中文名的版本" in warning for warning in report.warnings)
     assert not report.all_ok
 
 
@@ -221,12 +221,17 @@ def test_ref_with_duplicate_names_does_not_duplicate_rows(tmp_path: Path) -> Non
     pd.DataFrame(
         {"Scientific_name": ["Aus bus", "Aus bus", "Cus dus"], "Chinese_name": ["甲", "甲二", "丙"]}
     ).to_excel(ref, index=False)
-    processor = _processor(tmp_path)
-    processor.config.ref_path = str(ref)
-    notes = processor._load_ref_table()
-    assert processor.ref_table is not None
-    assert list(processor.ref_table["Chinese_name"]) == ["甲", "丙"]
+    table, notes = load_ref_table(ref)
+    assert table is not None
+    assert list(table["Chinese_name"]) == ["甲", "丙"]
     assert any("1 筆重複" in note for note in notes)
+
+
+def test_unreadable_ref_returns_note_instead_of_raising(tmp_path: Path) -> None:
+    broken = tmp_path / "ref.xlsx"
+    broken.write_text("not an excel file")
+    table, notes = load_ref_table(broken)
+    assert table is None and len(notes) == 1 and "讀取失敗" in notes[0]
 
 
 # ---------- 結果表 ----------

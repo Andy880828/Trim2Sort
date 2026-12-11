@@ -3,7 +3,8 @@
 Sanger sequencing analysis module.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
@@ -14,6 +15,8 @@ import customtkinter
 import pandas as pd
 from PIL import Image
 
+from src.utils.background import BackgroundTask
+from src.utils.excel_utils import load_ref_table
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
     find_latest_ref_file,
@@ -121,10 +124,9 @@ def merge_ab1_to_fastq(ab1_files: Sequence[Path], output_fastq: Path) -> None:
     """
     with output_fastq.open("w") as output_handle:
         for ab1_file in ab1_files:
-            records = SeqIO.parse(ab1_file, "abi")
-            filename = ab1_file.stem
-            for record in records:
-                record.id = f"{filename} {record.id}"
+            for record in SeqIO.parse(ab1_file, "abi"):
+                record.id = sanger_sample_id(ab1_file)
+                record.description = ""
                 SeqIO.write(record, output_handle, "fastq")
 
 
@@ -175,6 +177,213 @@ def run_sanger_blast(
         "1",
     ]
     run_command(blast_cmd, cwd=db_dir)
+
+
+@dataclass(frozen=True)
+class SangerDatabase:
+    """Sanger 流程的一組資料庫設定 (GUI 下拉選單的一個選項)"""
+
+    primer_file: str  # static/primers/ 內的 primer 檔名
+    folder: str  # 專案根目錄下的資料庫資料夾
+    name: str  # 資料庫名稱 (blastn -db)
+
+
+# GUI 選項 → primer 與資料庫的唯一對照表。資料庫資料夾需自行放在專案根目錄 (不進 git)。
+SANGER_DATABASES = {
+    "Teleostei-12S": SangerDatabase("MiFish.fa", "db-12S", "12S_Osteichthyes_db"),
+    "Teleostei-COI": SangerDatabase("COIF1R1.fa", "db-CO1", "CO1_Osteichthyes_db"),
+}
+
+
+class SangerInputError(ValueError):
+    """輸入有問題而無法開始分析, 訊息為可直接顯示給使用者的中文"""
+
+
+@dataclass(frozen=True)
+class SangerReport:
+    """一次 Sanger 分析的結果"""
+
+    total: int  # ab1 檔數
+    matched: int  # 有 BLAST 比對結果的樣本數
+    unmatched: tuple[str, ...]  # 沒有結果的樣本 (修剪後被丟棄或沒有任何比對)
+    result_file: Path
+    zh_file: Path | None  # None 表示沒有產生含中文名的版本, 原因在 warnings
+    warnings: tuple[str, ...]
+
+    @property
+    def all_ok(self) -> bool:
+        """是否每個樣本都有結果且沒有任何注意事項"""
+        return not self.unmatched and not self.warnings
+
+    def summary(self) -> str:
+        """給使用者看的中文總結"""
+        lines = [
+            f"共 {self.total} 個樣本: 有比對結果 {self.matched}, 沒有結果 {len(self.unmatched)}"
+        ]
+        if self.unmatched:
+            shown = ", ".join(self.unmatched[:10])
+            more = f" … 等 {len(self.unmatched)} 個" if len(self.unmatched) > 10 else ""
+            lines.append(f"● 沒有結果 (修剪後沒有剩下序列, 或 BLAST 沒有比對): {shown}{more}")
+        lines.extend(f"※ {warning}" for warning in self.warnings)
+        lines.append(f"結果檔: {self.result_file}")
+        return "\n".join(lines)
+
+
+def sanger_sample_id(ab1_file: Path) -> str:
+    """由 ab1 檔名取得樣本編號 (FASTQ 的 read 名稱、BLAST 的 qseqid 與結果表的 No 都用它)
+
+    去掉定序公司加上的 `_Primer-Added`; 空白換成底線, 因為 read 名稱遇到空白就會被截斷,
+    BLAST 結果會對不回原本的樣本。
+    """
+    return "_".join(ab1_file.stem.replace("_Primer-Added", "").split())
+
+
+def list_ab1_files(input_folder: Path) -> list[Path]:
+    """列出資料夾內的 ab1 檔 (依樣本編號排序)
+
+    Raises:
+        SangerInputError: 沒有 ab1 檔, 或有多個檔案的樣本編號相同 / No files or duplicate sample ids.
+    """
+    files = sorted(input_folder.glob("*.ab1"), key=sanger_sample_id)
+    if not files:
+        raise SangerInputError(f"資料夾內沒有 .ab1 檔:\n{input_folder}")
+    ids = [sanger_sample_id(f) for f in files]
+    duplicated = sorted({i for i in ids if ids.count(i) > 1})
+    if duplicated:
+        raise SangerInputError(
+            "以下樣本編號對應到多個 ab1 檔, 結果會分不出是哪一個, 請修改檔名:\n"
+            + "\n".join(duplicated)
+        )
+    return files
+
+
+def check_sanger_database(database: SangerDatabase) -> Path:
+    """確認資料庫存在並回傳其資料夾
+
+    Raises:
+        SangerInputError: 找不到資料庫 / Database not found.
+    """
+    db_dir = get_project_root() / database.folder
+    if not any((db_dir / f"{database.name}{ext}").is_file() for ext in (".nal", ".ndb", ".nsq")):
+        raise SangerInputError(
+            f"找不到資料庫 {database.name}。\n"
+            f"Sanger 分析的資料庫需放在專案資料夾下的 {database.folder}\\ :\n{db_dir}"
+        )
+    return db_dir
+
+
+def choose_output_prefix(output_folder: Path, sample_count: int, now: datetime) -> Path:
+    """決定這次輸出檔的共同前綴 (月.日_N=樣本數)
+
+    同一天、同樣本數再跑一次時加上時間, 避免蓋掉前一次的結果。
+    """
+    base = f"{now.month}.{now.day}_N={sample_count}"
+    if any(output_folder.glob(f"{base}*")):
+        base = f"{base}_{now:%H%M%S}"
+    return output_folder / base
+
+
+def build_sanger_result(
+    blast_txt: Path, sample_ids: Sequence[str]
+) -> tuple[pd.DataFrame, list[str]]:
+    """把 BLAST 結果整理成結果表, 沒有結果的樣本列在最前面 (只有 No 欄)
+
+    Returns:
+        tuple[pd.DataFrame, list[str]]: (結果表, 沒有結果的樣本編號)
+    """
+    if blast_txt.stat().st_size == 0:
+        hits = pd.DataFrame(columns=list(SANGER_BLAST_COLUMNS))
+    else:
+        # keep_default_na=False: BLAST 查不到物種名時輸出的 "N/A" 要原樣保留
+        hits = pd.read_csv(
+            blast_txt,
+            header=None,
+            sep="\t",
+            names=list(SANGER_BLAST_COLUMNS),
+            keep_default_na=False,
+        )
+    found = set(hits["No"].astype(str))
+    unmatched = [sample_id for sample_id in sample_ids if sample_id not in found]
+    table = pd.concat([pd.DataFrame({"No": unmatched}), hits], ignore_index=True)
+    return table, unmatched
+
+
+def run_sanger_analysis(
+    ab1_files: Sequence[Path],
+    database: SangerDatabase,
+    db_dir: Path,
+    output_prefix: Path,
+    tools: dict[str, Path],
+    report: Callable[[str], None] | None = None,
+) -> SangerReport:
+    """執行 Sanger 分析流程 (不碰 GUI, 可在背景執行緒執行)
+
+    Run the Sanger workflow (GUI-free, safe to run in a background thread).
+
+    Args:
+        ab1_files (Sequence[Path]): list_ab1_files() 的結果 / ab1 files.
+        database (SangerDatabase): 選擇的資料庫設定 / Selected database.
+        db_dir (Path): check_sanger_database() 回傳的資料夾 / Database folder.
+        output_prefix (Path): choose_output_prefix() 的結果 / Common prefix of the output files.
+        tools (dict[str, Path]): 啟動前檢查通過的工具路徑 / Tool paths from the preflight check.
+        report (Callable[[str], None] | None): 進度回報 / Progress callback.
+
+    Returns:
+        SangerReport: 分析結果 / Analysis report.
+    """
+
+    def progress(text: str) -> None:
+        logger.info(text)
+        if report is not None:
+            report(text)
+
+    merged_fastq = Path(f"{output_prefix}_merged.fastq")
+    trimmed_fastq = Path(f"{output_prefix}_trimmed.fastq")
+    trimmed_fasta = Path(f"{output_prefix}_trimmed.fasta")
+    blasted_txt = Path(f"{output_prefix}_blasted.txt")
+    result_file = Path(f"{output_prefix}.xlsx")
+    zh_file = Path(f"{output_prefix}_zh.xlsx")
+
+    progress(f"步驟 1/4 讀取 {len(ab1_files)} 個 ab1 檔")
+    merge_ab1_to_fastq(ab1_files, merged_fastq)
+
+    progress("步驟 2/4 修剪 primer 與低品質端")
+    trim_with_cutadapt(
+        tools["cutadapt"],
+        merged_fastq,
+        trimmed_fastq,
+        Path(f"{output_prefix}_cutadapt.json"),
+        get_primer_path(database.primer_file),
+    )
+    convert_fastq_to_fasta(trimmed_fastq, trimmed_fasta)
+
+    progress("步驟 3/4 BLAST 比對")
+    if trimmed_fasta.stat().st_size == 0:
+        # 所有序列都在修剪時被丟棄: blastn 收到空的查詢會報錯, 直接當成沒有任何比對
+        blasted_txt.write_text("")
+    else:
+        run_sanger_blast(tools["blastn"], trimmed_fasta, blasted_txt, db_dir, database.name)
+
+    progress("步驟 4/4 整理結果")
+    table, unmatched = build_sanger_result(blasted_txt, [sanger_sample_id(f) for f in ab1_files])
+    table.to_excel(result_file, engine="openpyxl", index=False)
+
+    ref_table, warnings_ = load_ref_table(find_latest_ref_file())
+    if ref_table is None:
+        zh_path: Path | None = None
+    else:
+        table_zh = table.merge(ref_table, how="left", on="Scientific_name").sort_values(by="No")
+        table_zh.to_excel(zh_file, engine="openpyxl", index=False)
+        zh_path = zh_file
+
+    return SangerReport(
+        total=len(ab1_files),
+        matched=len(ab1_files) - len(unmatched),
+        unmatched=tuple(unmatched),
+        result_file=result_file,
+        zh_file=zh_path,
+        warnings=tuple(warnings_),
+    )
 
 
 class Sanger(customtkinter.CTkToplevel):
@@ -280,6 +489,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
 
         self.samples_path = tk.StringVar()
         self.outputs_path = tk.StringVar()
+        self.task: BackgroundTask[SangerReport] | None = None
 
         self._setup_ui()
 
@@ -291,7 +501,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
         database_info = tk.StringVar(value="Step1: Select the folder directory of Database")
         samples_info = tk.StringVar(value="Step2: Select the folder directory of Samples")
         outputs_info = tk.StringVar(value="Step3: Select the folder directory of Outputs")
-        instruction = tk.StringVar(value="Start the app after everthing above is selected")
+        self.instruction = tk.StringVar(value="Start the app after everthing above is selected")
 
         database_info_label = customtkinter.CTkLabel(
             self,
@@ -303,7 +513,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
 
         self.database_combobox = customtkinter.CTkOptionMenu(
             self,
-            values=["Teleostei-12S", "Teleostei-COI"],
+            values=list(SANGER_DATABASES),
             width=370,
             height=LAYOUT.ENTRY_HEIGHT,
             corner_radius=LAYOUT.CORNER_RADIUS,
@@ -392,7 +602,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
 
         instruction_label = customtkinter.CTkLabel(
             self,
-            textvariable=instruction,
+            textvariable=self.instruction,
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -431,9 +641,11 @@ class SangerContentFrame(customtkinter.CTkFrame):
 
         Check if all required fields are filled.
         """
-        database_choice = self.database_combobox.get()
+        if self.task is not None and self.task.running:
+            return  # 分析進行中按鈕維持停用, 不可被欄位變動重新啟用
+
         all_filled = (
-            database_choice != "Database"
+            self.database_combobox.get() in SANGER_DATABASES
             and bool(self.samples_path.get())
             and bool(self.outputs_path.get())
         )
@@ -467,35 +679,31 @@ class SangerContentFrame(customtkinter.CTkFrame):
         """執行 Sanger 分析
 
         Execute Sanger analysis.
+
+        會擋下分析的檢查都先在這裡做完並以對話框說明, 通過後才把流程交給背景執行緒
+        (原本檢查沒過只寫 log 就返回, 畫面上沒有任何反應)。
         """
+        if self.task is not None and self.task.running:
+            return
+
         input_folder = Path(self.samples_path.get())
         output_folder = Path(self.outputs_path.get())
-
-        if not input_folder.exists() or not output_folder.exists():
+        if not input_folder.is_dir() or not output_folder.is_dir():
             logger.error("輸入或輸出資料夾不存在")
+            messagebox.showerror("資料夾不存在", "樣本或輸出資料夾不存在, 請重新選擇。")
             return
 
-        sample_files = sorted(
-            input_folder.glob("*.ab1"), key=lambda x: x.stem.split("_Primer-Added")[0]
-        )
-        sample_size = len(sample_files)
-
-        if sample_size == 0:
-            logger.error("未找到任何 .ab1 檔案")
+        database = SANGER_DATABASES.get(self.database_combobox.get())
+        if database is None:
+            messagebox.showerror("未選擇資料庫", "請先在 Step1 選擇資料庫。")
             return
 
-        now = datetime.now()
-        output_name = output_folder / f"{now.month}.{now.day}_N={sample_size}"
-
-        merged_fastq = Path(f"{output_name}merged.fastq")
-        trimmed_fastq = Path(f"{output_name}_trimmed.fastq")
-        trimmed_fasta = Path(f"{output_name}_trimmed.fasta")
-        blasted_txt = Path(f"{output_name}_blasted.txt")
-        trim_report = Path(f"{output_name}_cutadapt.json")
-
-        primer = self._get_primer_file()
-        if not primer:
-            logger.error("未選擇資料庫")
+        try:
+            ab1_files = list_ab1_files(input_folder)
+            db_dir = check_sanger_database(database)
+        except SangerInputError as e:
+            logger.error(str(e))
+            messagebox.showerror("無法開始分析", str(e))
             return
 
         tool_statuses = check_tools(SANGER_TOOLS)
@@ -503,168 +711,54 @@ class SangerContentFrame(customtkinter.CTkFrame):
         if problems:
             messagebox.showerror("工具檢查失敗", problems)
             return
-        write_versions_file(Path(f"{output_name}_versions.txt"), tool_statuses)
+
+        output_prefix = choose_output_prefix(output_folder, len(ab1_files), datetime.now())
+        write_versions_file(
+            Path(f"{output_prefix}_versions.txt"),
+            tool_statuses,
+            parameters={
+                "樣本數": len(ab1_files),
+                "Primer 檔": database.primer_file,
+                "品質修剪門檻": SANGER_QUALITY_CUTOFF,
+                "資料庫": f"{database.name} ({db_dir})",
+                "中文名對照表 (ref)": find_latest_ref_file() or "未設定",
+            },
+        )
         tools = tool_paths(tool_statuses)
 
-        try:
-            merge_ab1_to_fastq(sample_files, merged_fastq)
-            self._trim_sequences(merged_fastq, trimmed_fastq, trim_report, primer, tools)
-            convert_fastq_to_fasta(trimmed_fastq, trimmed_fasta)
-            self._run_blast(trimmed_fasta, blasted_txt, tools["blastn"])
-            self._process_blast_results(blasted_txt, sample_files, output_name)
-        except Exception as e:
-            # 原本失敗只寫進 log, 視窗上沒有任何反應, 使用者會以為還在跑
-            logger.exception("Sanger 分析過程發生錯誤")
-            messagebox.showerror(
-                "分析失敗", f"Sanger 分析失敗, 詳細內容請看 logs/trim2sort.log\n\n{e}"
-            )
-            return
-
-        logger.info("分析完成")
-
-    def _get_primer_file(self) -> str | None:
-        """取得 Primer 檔案名稱
-
-        Get primer file name.
-
-        Returns:
-            str | None: Primer 檔案名稱或 None / Primer file name or None.
-        """
-        database_choice = self.database_combobox.get()
-
-        match database_choice:
-            case "Teleostei-12S":
-                return "MiFish.fa"
-            case "Teleostei-COI":
-                return "COIF1R1.fa"
-            case _:
-                return None
-
-    def _trim_sequences(
-        self,
-        input_fastq: Path,
-        output_fastq: Path,
-        report_json: Path,
-        primer: str,
-        tools: dict[str, Path],
-    ) -> None:
-        """修剪 primer 與低品質端
-
-        Trim primers and low-quality ends.
-
-        Args:
-            input_fastq (Path): 輸入 FASTQ 檔案路徑 / Input FASTQ file path.
-            output_fastq (Path): 輸出 FASTQ 檔案路徑 / Output FASTQ file path.
-            report_json (Path): cutadapt JSON 報告路徑 / cutadapt JSON report path.
-            primer (str): Primer 檔案名稱 / Primer file name.
-            tools (dict[str, Path]): 啟動前檢查通過的工具路徑 / Tool paths from the preflight check.
-        """
-        trim_with_cutadapt(
-            tools["cutadapt"], input_fastq, output_fastq, report_json, get_primer_path(primer)
+        self.task = BackgroundTask(
+            self,
+            work=lambda report, _cancel: run_sanger_analysis(
+                ab1_files, database, db_dir, output_prefix, tools, report
+            ),
+            on_progress=self.instruction.set,
+            on_done=self._on_analysis_done,
+            on_error=self._on_analysis_error,
+            on_cancelled=lambda: self._reset_after_analysis("分析已取消"),
         )
+        self.analyse_button.configure(state="disabled")
+        self.instruction.set(f"開始分析 {len(ab1_files)} 個樣本")
+        self.task.start()
 
-    def _run_blast(self, query_fasta: Path, output_txt: Path, blastn_exe: Path) -> None:
-        """依選擇的資料庫執行 BLASTN 比對
+    def _reset_after_analysis(self, text: str) -> None:
+        """分析結束後把按鈕與提示文字復原"""
+        self.analyse_button.configure(state="normal")
+        self.instruction.set(text)
 
-        Run BLASTN against the selected database.
+    def _on_analysis_done(self, report: SangerReport) -> None:
+        """分析完成: 顯示總結 (原本成功時畫面沒有任何提示)"""
+        self._reset_after_analysis("分析結束")
+        summary = report.summary()
+        logger.info(f"分析結束:\n{summary}")
+        if report.all_ok:
+            messagebox.showinfo("分析完成", summary)
+        else:
+            messagebox.showwarning("分析結束, 但有需要注意的項目", summary)
 
-        Args:
-            query_fasta (Path): 查詢 FASTA 檔案路徑 / Query FASTA file path.
-            output_txt (Path): 輸出文字檔案路徑 / Output text file path.
-            blastn_exe (Path): blastn 執行檔路徑 / blastn executable path.
-        """
-        database_choice = self.database_combobox.get()
-        root_dir = get_project_root()
-
-        match database_choice:
-            case "Teleostei-12S":
-                db_dir = root_dir / "db-12S"
-                db_name = "12S_Osteichthyes_db"
-            case "Teleostei-COI":
-                db_dir = root_dir / "db-CO1"
-                db_name = "CO1_Osteichthyes_db"
-            case _:
-                logger.error("未知的資料庫類型")
-                return
-
-        run_sanger_blast(blastn_exe, query_fasta, output_txt, db_dir, db_name)
-
-    def _process_blast_results(
-        self, blast_txt: Path, sample_files: Sequence[Path], output_name: Path
-    ) -> None:
-        """處理 BLAST 結果並產生 Excel 檔案
-
-        Process BLAST results and generate Excel files.
-
-        Args:
-            blast_txt (Path): BLAST 結果文字檔案路徑 / BLAST result text file path.
-            sample_files (Sequence[Path]): 樣本檔案列表 / List of sample files.
-            output_name (Path): 輸出檔案名稱前綴 / Output file name prefix.
-        """
-        lines = blast_txt.read_text().splitlines()
-        processed_lines = []
-
-        for line in lines:
-            parts = line.split("\t")
-            parts[0] = parts[0].replace("_Primer-Added", "")
-            processed_lines.append("\t".join(parts))
-
-        blast_txt.write_text("\n".join(processed_lines))
-
-        blast_set = set()
-        for line in processed_lines:
-            blast_set.add(line.split()[0])
-
-        in_name_set = {sample_file.stem.split("_Primer-Added")[0] for sample_file in sample_files}
-        fail_lists = in_name_set.difference(blast_set)
-
-        dataset = pd.DataFrame(list(fail_lists), columns=["No"])
-        blastresult = pd.read_csv(
-            blast_txt,
-            header=None,
-            sep="\t",
-            names=list(SANGER_BLAST_COLUMNS),
+    def _on_analysis_error(self, error: BaseException) -> None:
+        """分析流程出錯"""
+        self._reset_after_analysis("分析失敗")
+        logger.error(f"Sanger 分析過程發生錯誤: {error}")
+        messagebox.showerror(
+            "分析失敗", f"Sanger 分析失敗, 詳細內容請看 logs/trim2sort.log\n\n{error}"
         )
-        concat_result = pd.concat([dataset, blastresult], ignore_index=True)
-
-        result_file = Path(f"{output_name}_result.xlsx")
-        concat_result.to_excel(result_file, engine="openpyxl", index=False)
-
-        parts = result_file.stem.split("_")
-        new_file_name = result_file.parent / f"{parts[0]}_{parts[1]}.xlsx"
-        result_file.rename(new_file_name)
-
-        self._add_chinese_names(new_file_name)
-
-    def _add_chinese_names(self, input_file: Path) -> None:
-        """添加中文名稱到結果檔案
-
-        Add Chinese names to result file.
-
-        Args:
-            input_file (Path): 輸入 Excel 檔案路徑 / Input Excel file path.
-        """
-        ref_path = find_latest_ref_file()
-        if not ref_path:
-            logger.warning("未找到參考檔案, 無法添加中文名稱")
-            return
-
-        try:
-            df_ref = pd.read_excel(ref_path, engine="openpyxl")
-            df_ref.set_index("Scientific_name", inplace=True)
-
-            df_input = pd.read_excel(input_file, engine="openpyxl")
-            df_input.set_index("Scientific_name", inplace=True)
-
-            df_ref_merged = pd.merge(
-                df_input, df_ref, left_index=True, right_index=True, how="left"
-            )
-            df_ref_merged.insert(3, "Scientific_name", df_ref_merged.index)
-            df_ref_merged = df_ref_merged.sort_values(by="No")
-
-            output_file_path = Path(str(input_file).replace(".xlsx", "_zh.xlsx"))
-            df_ref_merged.to_excel(output_file_path, engine="openpyxl", index=False)
-
-            logger.info(f"已添加中文名稱: {output_file_path}")
-        except Exception as e:
-            logger.error(f"添加中文名稱失敗: {e}")
