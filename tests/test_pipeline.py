@@ -171,34 +171,93 @@ def _load_helper():
     return module
 
 
-def test_makeblastdb_helper_flags_ids_makeblastdb_rejects(tmp_path: Path) -> None:
-    """MitoFish 式標頭 (多個 accession 以 ; 連接) 要在建庫前就被找出來
+def test_makeblastdb_helper_scans_headers(tmp_path: Path) -> None:
+    """MitoFish 式標頭 (多個 accession 以 ; 連接) 與過長的單一 ID 要在建庫前就被找出來
 
-    實際事故: 這種標頭讓 makeblastdb 在載入 taxid 對照表十幾分鐘後才失敗,
+    實際事故: 152 字元的多重 accession 標頭讓 makeblastdb 在載入 taxid 對照表十幾分鐘後才失敗,
     而且當時錯誤原因沒有進到 log。
     """
     helper = _load_helper()
-    long_id = ";".join(f"OM9343{i:02d}" for i in range(17))
+    long_multi = ";".join(f"OM9343{i:02d}" for i in range(17))
+    long_single = "X" * (helper.MAX_LOCAL_ID_LENGTH + 1)
     fasta = tmp_path / "db.fa"
-    fasta.write_text(f">MN473720\nACGT\n>KF929850;HQ987855\nACGT\n>{long_id}\nACGT\n")
+    fasta.write_text(
+        f">MN473720\nACGT\n>KF929850.1;HQ987855\nACGT\n>{long_multi}\nACGT\n>{long_single}\nACGT\n"
+    )
 
-    total, too_long, multi_accession, first_too_long = helper.scan_fasta_ids(fasta)
+    scan = helper.scan_fasta_ids(fasta)
 
-    assert (total, too_long, multi_accession) == (3, 1, 2)
-    assert first_too_long == long_id
-    assert len(long_id) > helper.MAX_LOCAL_ID_LENGTH
+    assert (scan.total, scan.multi_headers, scan.too_long) == (4, 2, 1)
+    assert scan.first_too_long == long_single
+    assert scan.single_ids == {"MN473720", long_single}
+    # 多重標頭涉及的 accession 以不含版本號的形式收集, 才對得上 accession2taxid 的第一欄
+    assert {"KF929850", "HQ987855", "OM934300", "OM934316"} <= scan.multi_accessions
 
 
-def test_sanger_cutadapt_rejects_empty_primer_file(tmp_path: Path, cutadapt: Path) -> None:
-    """primer 檔是空的時候不可照常執行: cutadapt 不會報錯, 序列會帶著 primer 進 BLAST"""
-    empty = tmp_path / "empty.fa"
-    empty.write_text("")
-    input_fastq = tmp_path / "in.fastq"
-    _write_fastq(input_fastq, [("r", "ACGT" * 20, 40)])
-    with pytest.raises(ValueError, match="沒有任何序列"):
-        trim_with_cutadapt(
-            cutadapt, input_fastq, tmp_path / "out.fastq", tmp_path / "r.json", empty
-        )
+def test_makeblastdb_helper_normalizes_multi_accession_headers(tmp_path: Path) -> None:
+    helper = _load_helper()
+    fasta = tmp_path / "db.fa"
+    fasta.write_text(
+        ">SINGLE1\nAAAA\n"
+        ">A1;A2\nCCCC\n"  # 同一物種
+        ">B1;B2;B3\nGGGG\nGGGG\n"  # 跨兩個物種, 第一個沒有 taxid
+        ">SINGLE1;C2\nTTTT\n"  # 第一個 accession 已被別的序列使用
+        ">D1;D2\nACGT\n"  # 全部查不到
+    )
+    taxids = {"A1": "10", "A2": "10", "B2": "20", "B3": "30", "C2": "40"}
+    out = tmp_path / "normalized.fa"
+
+    result = helper.normalize_multi_accession_fasta(fasta, out, taxids, frozenset({"SINGLE1"}))
+
+    assert out.read_text().splitlines() == [
+        ">SINGLE1",
+        "AAAA",
+        ">A1",
+        "CCCC",
+        ">B2",
+        "GGGG",
+        "GGGG",
+        ">C2",
+        "TTTT",
+        ">D1",
+        "ACGT",
+    ]
+    assert (result.normalized, result.not_first, result.unmapped) == (4, 2, 1)
+    # 只有真正跨多個 taxid 的才進清單
+    assert [(r.representative, r.accessions, r.taxids) for r in result.multi_taxid] == [
+        ("B2", ("B1", "B2", "B3"), ("", "20", "30"))
+    ]
+
+
+def test_makeblastdb_helper_multi_taxid_report(tmp_path: Path) -> None:
+    import struct
+
+    helper = _load_helper()
+    # 依 NCBI taxdb 的格式做一份只有兩筆的 taxdb
+    names = {20: "Aus bus\tcommon\tfishes\tEukaryota", 30: "Cus dus\tcommon\tfishes\tEukaryota"}
+    data, index = b"", struct.pack(">II4i", 0x8739, len(names), 0, 0, 0, 0)
+    for taxid, text in names.items():
+        index += struct.pack(">ii", taxid, len(data))
+        data += text.encode()
+    (tmp_path / "taxdb.bti").write_bytes(index)
+    (tmp_path / "taxdb.btd").write_bytes(data)
+
+    found = helper.read_taxdb_names(tmp_path, {"20", "30", "999"})
+    assert found == {"20": "Aus bus", "30": "Cus dus"}
+
+    record = helper.MultiTaxidRecord("B2", ("B1", "B2", "B3"), ("", "20", "30"))
+    report = tmp_path / "multi.tsv"
+    helper.write_multi_taxid_report(report, (record,), found)
+    rows = [line.split("\t") for line in report.read_text(encoding="utf-8-sig").splitlines()]
+    assert rows[1] == [
+        "B2",
+        "Aus bus (20)",
+        "2",
+        "B1;B2;B3",
+        "查不到 taxid; Aus bus (20); Cus dus (30)",
+    ]
+    # taxdb 不存在時不可讓建庫失敗, 只是沒有名稱
+    assert helper.read_taxdb_names(tmp_path / "nope", {"20"}) == {}
 
 
 def _capture_vsearch_commands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]:
@@ -263,3 +322,52 @@ def test_vsearch_otu_table_also_writes_map_file(
     otutab = next(cmd for cmd in commands if "--usearch_global" in cmd)
     assert otutab[otutab.index("--otutabout") + 1].endswith("_ZOTU.fasta_table.txt")
     assert otutab[otutab.index("--userout") + 1].endswith("_ZOTU.fasta_map.txt")
+
+
+def test_sanger_cutadapt_rejects_empty_primer_file(tmp_path: Path, cutadapt: Path) -> None:
+    """primer 檔是空的時候不可照常執行: cutadapt 不會報錯, 序列會帶著 primer 進 BLAST"""
+    empty = tmp_path / "empty.fa"
+    empty.write_text("")
+    input_fastq = tmp_path / "in.fastq"
+    _write_fastq(input_fastq, [("r", "ACGT" * 20, 40)])
+    with pytest.raises(ValueError, match="沒有任何序列"):
+        trim_with_cutadapt(
+            cutadapt, input_fastq, tmp_path / "out.fastq", tmp_path / "r.json", empty
+        )
+
+
+def test_ngs_primer_trimming_accepts_gzipped_input(tmp_path: Path, cutadapt: Path) -> None:
+    """.fastq.gz 的樣本可以直接分析 (只有修剪這一步讀原始檔, 輸出一律是未壓縮的 fastq)"""
+    import gzip
+
+    config = NGSConfig()
+    rng = random.Random(4)
+    insert = _random_dna(rng, 60)
+    amplicon = config.forward_primer + insert + config.reverse_primer
+    samples_dir = tmp_path / "samples"
+    samples_dir.mkdir()
+    for mate, seq in (("R1", amplicon), ("R2", reverse_complement(amplicon))):
+        plain = tmp_path / f"{mate}.fastq"
+        _write_fastq(plain, [("read", seq, 40)])
+        with gzip.open(samples_dir / f"site.1_{mate}.fastq.gz", "wb") as f:
+            f.write(plain.read_bytes())
+
+    folders = {name: tmp_path / "out" / name for name in OUTPUT_FOLDERS}
+    for folder in folders.values():
+        folder.mkdir(parents=True)
+    (sample,) = pair_samples(list_sequence_files(samples_dir))
+    files = SampleFiles.plan(sample, folders)
+    processor = NGSProcessor(
+        cutadapt_path=str(cutadapt),
+        vsearch_path="",
+        blastn_path="",
+        database_path="",
+        database_selector="",
+        config=config,
+        folders=folders,
+    )
+    processor._trim_primers(files)
+
+    assert sample.name == "site.1"
+    assert files.trimmed_r1.read_bytes()[:1] == b"@"  # 未壓縮
+    assert _read_fastq(files.trimmed_r1) == {"read": insert}

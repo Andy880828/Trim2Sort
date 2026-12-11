@@ -361,3 +361,56 @@ def test_background_task_delivers_errors_and_cancellation(tk_root: tk.Tk) -> Non
 
     events = _run_task(tk_root, cancelled)
     assert events["cancelled"] == [True] and not events["done"] and not events["error"]
+
+
+# ---------- 設定值與序列工具 ----------
+
+
+def test_reverse_complement_handles_degenerate_bases() -> None:
+    from src.utils.sequence_utils import reverse_complement
+
+    assert reverse_complement("GTCGGTAAAACTCGTGCCAGC") == "GCTGGCACGAGTTTTACCGAC"
+    # 簡併鹼基要取互補 (R↔Y、K↔M、B↔V、D↔H), 原本會原樣保留而得到錯的序列
+    assert reverse_complement("ACRYKMBDHVN") == "NBDHVKMRYGT"
+    assert reverse_complement("acgt") == "ACGT"
+    with pytest.raises(ValueError, match="無法辨識"):
+        reverse_complement("ACGTX")
+
+
+def test_config_values_are_validated_not_silently_defaulted() -> None:
+    assert ngs.validate_config_values(" gtcg gta ", "CAAR", "25", " 120 ") == (
+        "GTCGGTA",
+        "CAAR",
+        25,
+        120,
+    )
+    for bad in (
+        ("GTCG", "CAAA", "二十", "150"),  # 原本會悄悄改回 20
+        ("GTCG", "CAAA", "20", "1.5e2"),
+        ("GTCG", "CAAA", "-1", "150"),
+        ("GTCG", "CA-AA", "20", "150"),
+        ("", "CAAA", "20", "150"),
+    ):
+        with pytest.raises(ValueError):
+            ngs.validate_config_values(*bad)
+
+
+def test_log_file_is_rotated(tmp_path: Path) -> None:
+    import logging
+    from logging.handlers import RotatingFileHandler
+
+    from src.utils import logger_utils
+
+    root = logging.getLogger()
+    previous = list(root.handlers), root.level
+    try:
+        logger_utils.init_logger(log_file=tmp_path / "app.log", use_color=False)
+        rotating = [h for h in root.handlers if isinstance(h, RotatingFileHandler)]
+        assert len(rotating) == 1
+        assert rotating[0].maxBytes == logger_utils.LOG_MAX_BYTES > 0
+        assert rotating[0].backupCount == logger_utils.LOG_BACKUP_COUNT > 0
+    finally:
+        for handler in root.handlers:
+            handler.close()
+        root.handlers[:] = previous[0]
+        root.setLevel(previous[1])

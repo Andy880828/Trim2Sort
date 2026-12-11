@@ -34,7 +34,7 @@ from src.utils.excel_utils import (
 )
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import find_latest_ref_file, get_icon_path
-from src.utils.sequence_utils import reverse_complement
+from src.utils.sequence_utils import IUPAC_BASES, reverse_complement
 from src.utils.subprocess_utils import run_command
 from src.utils.tools import (
     check_tools,
@@ -80,6 +80,38 @@ class NGSConfig:
         self.quality_threshold: int = 20
         self.length_threshold: int = 150
         self.ref_path: str = find_latest_ref_file()
+
+
+def validate_config_values(
+    forward_primer: str, reverse_primer: str, quality_text: str, length_text: str
+) -> tuple[str, str, int, int]:
+    """檢查設定視窗輸入的值, 回傳整理後的 (forward, reverse, 品質門檻, 長度門檻)
+
+    Validate the values entered in the config window.
+
+    Raises:
+        ValueError: 有欄位無效, 訊息為可直接顯示給使用者的中文 / Invalid input.
+    """
+    primers = []
+    for label, text in (("Forward primer", forward_primer), ("Reverse primer", reverse_primer)):
+        primer = "".join(text.split()).upper()
+        invalid = sorted(set(primer) - IUPAC_BASES)
+        if not primer:
+            raise ValueError(f"{label} 不可空白。")
+        if invalid:
+            raise ValueError(f"{label} 含有不是核苷酸代碼的字元: {' '.join(invalid)}")
+        primers.append(primer)
+
+    numbers = []
+    for label, text in (("品質門檻", quality_text), ("長度門檻", length_text)):
+        try:
+            value = int(str(text).strip())
+        except ValueError:
+            raise ValueError(f"{label} 必須是整數, 目前輸入的是: {text!r}") from None
+        if value < 0:
+            raise ValueError(f"{label} 不可為負數: {value}")
+        numbers.append(value)
+    return primers[0], primers[1], numbers[0], numbers[1]
 
 
 class ConfigWindow(customtkinter.CTkToplevel):
@@ -336,22 +368,23 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         Save configuration and close window.
         """
+        try:
+            forward, reverse, quality, length = validate_config_values(
+                self.forward_primer.get(),
+                self.reverse_primer.get(),
+                self.quality_threshold.get(),
+                self.length_threshold.get(),
+            )
+        except ValueError as e:
+            # 原本輸入無效時會悄悄改回預設值並關閉視窗, 使用者以為自己的設定生效了
+            messagebox.showerror("設定有誤", str(e), parent=self)
+            return
+
         self.parent.config.primer_mode = self.primer_mode.get()
-        self.parent.config.forward_primer = self.forward_primer.get()
-        self.parent.config.reverse_primer = self.reverse_primer.get()
-
-        try:
-            self.parent.config.quality_threshold = int(self.quality_threshold.get())
-        except ValueError:
-            self.parent.config.quality_threshold = 20
-            logger.warning("品質閾值設定無效, 使用預設值 20")
-
-        try:
-            self.parent.config.length_threshold = int(self.length_threshold.get())
-        except ValueError:
-            self.parent.config.length_threshold = 150
-            logger.warning("長度閾值設定無效, 使用預設值 150")
-
+        self.parent.config.forward_primer = forward
+        self.parent.config.reverse_primer = reverse
+        self.parent.config.quality_threshold = quality
+        self.parent.config.length_threshold = length
         self.parent.config.ref_path = self.ref_path.get()
         self.destroy()
 

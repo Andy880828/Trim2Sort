@@ -17,9 +17,14 @@ File paths must be ASCII only.
 """
 
 import argparse
+import bisect
+from collections.abc import Mapping
+import csv
+from dataclasses import dataclass
 import gzip
 from pathlib import Path
 import shutil
+import struct
 import sys
 import tarfile
 
@@ -80,19 +85,29 @@ def extract_tar_gz_file(tar_gz_path: Path, output_dir: Path) -> None:
     logger.info(f"解壓縮完成, 檔案已解壓到: {output_dir}")
 
 
-def parse_accession2taxid(accession2taxid_path: Path, output_path: Path) -> None:
-    """解析 accession2taxid 檔案
+def parse_accession2taxid(
+    accession2taxid_path: Path, output_path: Path, wanted: frozenset[str] = frozenset()
+) -> dict[str, str]:
+    """解析 accession2taxid 檔案, 並順便取出指定 accession 的 taxid
 
     Parse accession2taxid file (equivalent to: sed '1d' | awk '{print $2" "$3}').
+
+    這個檔案有數億行, 只掃一遍: 寫出 makeblastdb 用的對照表時, 同時把 wanted 裡的 accession
+    (多重 accession 標頭需要用來挑代表與判斷是否跨物種) 記下來。
 
     Args:
         accession2taxid_path (Path): accession2taxid 檔案路徑 / Accession2taxid file path.
         output_path (Path): 輸出檔案路徑 / Output file path.
+        wanted (frozenset[str]): 要查 taxid 的 accession (不含版本號) / Accessions to look up.
+
+    Returns:
+        dict[str, str]: wanted 中查得到的 accession → taxid / Found accession → taxid.
     """
     logger.info(f"解析 accession2taxid 檔案: {accession2taxid_path}")
 
     buffer_size = 10000  # 一次寫 1 萬行
     buffer = []
+    found: dict[str, str] = {}
 
     with (
         open(accession2taxid_path, encoding="utf-8") as f_in,
@@ -104,6 +119,8 @@ def parse_accession2taxid(accession2taxid_path: Path, output_path: Path) -> None
             parts = line.rstrip("\n").split("\t")
             if len(parts) >= 3:
                 buffer.append(f"{parts[1]} {parts[2]}\n")
+                if wanted and parts[0] in wanted:
+                    found[parts[0]] = parts[2]
 
             if len(buffer) >= buffer_size:
                 f_out.writelines(buffer)
@@ -113,6 +130,7 @@ def parse_accession2taxid(accession2taxid_path: Path, output_path: Path) -> None
         if buffer:
             f_out.writelines(buffer)
     logger.info(f"解析完成, 輸出到: {output_path}")
+    return found
 
 
 def check_database_files(output_path: Path) -> bool:
@@ -139,24 +157,62 @@ def check_database_files(output_path: Path) -> bool:
         return False
 
 
-def scan_fasta_ids(fasta_path: Path) -> tuple[int, int, int, str]:
-    """建庫前先掃過 FASTA 標頭, 找出 makeblastdb 會拒絕或對不到 taxid 的 ID
+@dataclass(frozen=True)
+class FastaScan:
+    """FASTA 標頭的掃描結果"""
 
-    Scan FASTA headers before building, to catch IDs makeblastdb rejects or cannot map.
+    total: int  # 序列總數
+    multi_headers: int  # ID 是多個 accession 以 ; 連接的序列數
+    too_long: int  # 單一 ID 卻超過長度上限的序列數 (無法自動處理)
+    first_too_long: str
+    single_ids: frozenset[str]  # 所有單一 ID (挑代表 accession 時用來避免撞名)
+    multi_accessions: frozenset[str]  # 多重標頭涉及的所有 accession (不含版本號)
+
+
+@dataclass(frozen=True)
+class MultiTaxidRecord:
+    """一條「同一序列對應多個 taxid」的記錄"""
+
+    representative: str
+    accessions: tuple[str, ...]
+    taxids: tuple[str, ...]  # 與 accessions 對應; 查不到的是空字串
+
+
+@dataclass(frozen=True)
+class NormalizeResult:
+    """多重 accession 標頭正規化的結果"""
+
+    normalized: int  # 改寫的標頭數
+    not_first: int  # 第一個 accession 不能用 (沒有 taxid 或已被使用) 而改用後面的
+    unmapped: int  # 所有 accession 都查不到 taxid
+    multi_taxid: tuple[MultiTaxidRecord, ...]
+
+
+def _strip_version(accession: str) -> str:
+    """去掉 accession 的版本號 (MN473720.1 → MN473720); accession2taxid 第一欄不含版本號"""
+    return accession.split(".")[0]
+
+
+def scan_fasta_ids(fasta_path: Path) -> FastaScan:
+    """建庫前先掃過 FASTA 標頭, 找出需要處理或 makeblastdb 會拒絕的 ID
+
+    Scan FASTA headers before building, to catch IDs that need handling or that makeblastdb rejects.
 
     makeblastdb 要先花十幾分鐘載入 taxid 對照表才會讀到 FASTA, 標頭有問題時等於白等;
-    這裡幾秒鐘就能先擋下來。
+    這裡幾秒鐘就能先知道。
 
     Args:
         fasta_path (Path): 序列 FASTA 檔案路徑 / Sequence FASTA file path.
 
     Returns:
-        tuple[int, int, int, str]: (序列總數, ID 過長的筆數, ID 含多個 accession 的筆數, 第一筆過長的 ID)
+        FastaScan: 掃描結果 / Scan result.
     """
     total = 0
+    multi_headers = 0
     too_long = 0
-    multi_accession = 0
     first_too_long = ""
+    single_ids: set[str] = set()
+    multi_accessions: set[str] = set()
     with fasta_path.open("rb") as f:
         for line in f:
             if not line.startswith(b">"):
@@ -165,12 +221,157 @@ def scan_fasta_ids(fasta_path: Path) -> tuple[int, int, int, str]:
             fields = line[1:].split()
             seq_id = fields[0].decode("utf-8", errors="replace") if fields else ""
             if ";" in seq_id:
-                multi_accession += 1
+                multi_headers += 1
+                multi_accessions.update(_strip_version(a) for a in seq_id.split(";") if a)
+                continue
+            single_ids.add(seq_id)
             if len(seq_id) > MAX_LOCAL_ID_LENGTH:
                 too_long += 1
                 if not first_too_long:
                     first_too_long = seq_id
-    return total, too_long, multi_accession, first_too_long
+    return FastaScan(
+        total=total,
+        multi_headers=multi_headers,
+        too_long=too_long,
+        first_too_long=first_too_long,
+        single_ids=frozenset(single_ids),
+        multi_accessions=frozenset(multi_accessions),
+    )
+
+
+def normalize_multi_accession_fasta(
+    fasta_path: Path,
+    output_path: Path,
+    taxids: Mapping[str, str],
+    used_ids: frozenset[str],
+) -> NormalizeResult:
+    """把多重 accession 標頭改成單一 accession, 寫出新的 FASTA
+
+    Rewrite multi-accession headers to a single accession.
+
+    MitoFish 這類資料庫會把完全相同的序列合併成一筆, 標頭列出所有來源 accession
+    (`>KF929850;HQ987855`)。makeblastdb 把整串當成一個 ID: 超過 50 字元會拒絕建庫,
+    沒超過也對不到 taxid。這裡改以其中一個 accession 當 ID:
+    依序取第一個「查得到 taxid 且尚未被其他序列使用」的; 都沒有就用第一個尚未被使用的。
+    同一條序列若對應多個 taxid (不同物種的序列完全相同), 回傳清單讓使用者知道
+    BLAST 報出的物種只是其中之一。
+
+    Args:
+        fasta_path (Path): 原始 FASTA / Original FASTA.
+        output_path (Path): 正規化後的 FASTA / Normalized FASTA.
+        taxids (Mapping[str, str]): accession (不含版本號) → taxid / Accession → taxid.
+        used_ids (frozenset[str]): FASTA 中既有的單一 ID / Existing single IDs.
+
+    Returns:
+        NormalizeResult: 處理數量與跨 taxid 的清單 / Counts and the multi-taxid list.
+
+    Raises:
+        ValueError: 某條序列的所有 accession 都已被其他序列使用 / Every accession is already taken.
+    """
+    used = set(used_ids)
+    normalized = not_first = unmapped = 0
+    multi_taxid: list[MultiTaxidRecord] = []
+    with fasta_path.open("rb") as f_in, output_path.open("wb") as f_out:
+        for line in f_in:
+            if not line.startswith(b">"):
+                f_out.write(line)
+                continue
+            fields = line[1:].split()
+            seq_id = fields[0].decode("utf-8", errors="replace") if fields else ""
+            if ";" not in seq_id:
+                f_out.write(line)
+                continue
+
+            accessions = tuple(a for a in seq_id.split(";") if a)
+            found = tuple(taxids.get(_strip_version(a), "") for a in accessions)
+            available = [i for i, a in enumerate(accessions) if a not in used]
+            if not available:
+                raise ValueError(
+                    f"標頭 {seq_id[:80]} 的所有 accession 都已被其他序列使用, 無法挑出代表 ID"
+                )
+            chosen = next((i for i in available if found[i]), available[0])
+            representative = accessions[chosen]
+            used.add(representative)
+            f_out.write(f">{representative}\n".encode())
+
+            normalized += 1
+            if chosen != 0:
+                not_first += 1
+            distinct = {t for t in found if t}
+            if not distinct:
+                unmapped += 1
+            elif len(distinct) > 1:
+                multi_taxid.append(MultiTaxidRecord(representative, accessions, found))
+    return NormalizeResult(normalized, not_first, unmapped, tuple(multi_taxid))
+
+
+def read_taxdb_names(db_dir: Path, taxids: set[str]) -> dict[str, str]:
+    """從 NCBI taxdb (taxdb.bti / taxdb.btd) 查 taxid 的學名
+
+    Look up scientific names of taxids in the NCBI taxdb files.
+
+    taxdb.bti: 24 bytes 標頭 (magic 0x8739、筆數、保留欄位), 之後每筆 8 bytes (taxid、offset),
+    依 taxid 排序; taxdb.btd: 每筆為「學名\t俗名\tBLAST 名\t界」, 範圍由相鄰兩個 offset 決定。
+    查不到或檔案格式不符時回傳能查到的部分 (可能是空的), 名稱只是輔助資訊, 不應讓建庫失敗。
+    """
+    bti_path, btd_path = db_dir / "taxdb.bti", db_dir / "taxdb.btd"
+    try:
+        index = bti_path.read_bytes()
+        magic, count = struct.unpack(">II", index[:8])
+        if magic != 0x8739 or len(index) < 24 + count * 8:
+            logger.warning(f"taxdb.bti 格式不符, 清單中不會有物種名: {bti_path}")
+            return {}
+        records = list(struct.iter_unpack(">ii", index[24 : 24 + count * 8]))
+        keys = [taxid for taxid, _ in records]
+        names: dict[str, str] = {}
+        btd_size = btd_path.stat().st_size
+        with btd_path.open("rb") as f:
+            for text in taxids:
+                position = bisect.bisect_left(keys, int(text))
+                if position == len(keys) or keys[position] != int(text):
+                    continue
+                start = records[position][1]
+                end = records[position + 1][1] if position + 1 < len(records) else btd_size
+                f.seek(start)
+                names[text] = f.read(end - start).decode("utf-8", errors="replace").split("\t")[0]
+        return names
+    except (OSError, ValueError, struct.error) as e:
+        logger.warning(f"讀取 taxdb 失敗, 清單中不會有物種名: {e}")
+        return {}
+
+
+def write_multi_taxid_report(
+    output_file: Path, records: tuple[MultiTaxidRecord, ...], names: Mapping[str, str]
+) -> None:
+    """輸出「同一條序列對應多個物種」的清單 (Excel 可直接開啟的 TSV)"""
+
+    def label(taxid: str) -> str:
+        if not taxid:
+            return "查不到 taxid"
+        return f"{names.get(taxid, '查不到名稱')} ({taxid})"
+
+    with output_file.open("w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f, delimiter="\t")
+        writer.writerow(
+            [
+                "資料庫中的 ID",
+                "BLAST 會報出的物種",
+                "不同物種數",
+                "所有 accession",
+                "各 accession 的物種",
+            ]
+        )
+        for record in records:
+            chosen = record.taxids[record.accessions.index(record.representative)]
+            writer.writerow(
+                [
+                    record.representative,
+                    label(chosen),
+                    len({t for t in record.taxids if t}),
+                    ";".join(record.accessions),
+                    "; ".join(dict.fromkeys(label(t) for t in record.taxids)),
+                ]
+            )
 
 
 def _ask(value: str | None, prompt: str) -> str:
@@ -241,19 +442,19 @@ def main() -> int:
     logger.info(f"makeblastdb: {makeblastdb_exe} ({origin})")
 
     logger.info("=== 步驟 0: 檢查 FASTA 標頭 ===")
-    total, too_long, multi_accession, first_too_long = scan_fasta_ids(sequence_fasta_path)
-    logger.info(f"FASTA 共 {total} 條序列")
-    if multi_accession:
-        logger.warning(
-            f"{multi_accession} 條序列的標頭含多個 accession (以 ; 連接), "
-            f"這些序列對不到 taxid, BLAST 結果的物種名會是 N/A"
-        )
-    if too_long:
+    scan = scan_fasta_ids(sequence_fasta_path)
+    logger.info(f"FASTA 共 {scan.total} 條序列")
+    if scan.too_long:
         logger.error(
-            f"{too_long} 條序列的 ID 超過 {MAX_LOCAL_ID_LENGTH} 字元, makeblastdb -parse_seqids 會拒絕建庫。"
-            f"第一筆: {first_too_long[:80]}... 請先把標頭改成單一 accession 再建庫。"
+            f"{scan.too_long} 條序列的 ID 超過 {MAX_LOCAL_ID_LENGTH} 字元, makeblastdb -parse_seqids 會拒絕建庫。"
+            f"第一筆: {scan.first_too_long[:80]}... 請先把標頭改成單一 accession 再建庫。"
         )
         return 1
+    if scan.multi_headers:
+        logger.info(
+            f"{scan.multi_headers} 條序列的標頭含多個 accession (以 ; 連接), "
+            f"建庫時會改以其中一個 accession 為 ID"
+        )
 
     # 建立輸出目錄
     output_path.mkdir(parents=True, exist_ok=True)
@@ -292,7 +493,32 @@ def main() -> int:
         # 步驟 2: Parsing
         logger.info("=== 步驟 2: Parsing ===")
         taxidmapfile_path = temp_dir / "taxidmapfile.txt"
-        parse_accession2taxid(nucl_accession2taxid_path, taxidmapfile_path)
+        taxids = parse_accession2taxid(
+            nucl_accession2taxid_path, taxidmapfile_path, scan.multi_accessions
+        )
+
+        if scan.multi_headers:
+            logger.info("=== 步驟 2b: 整理多重 accession 標頭 ===")
+            normalized_fasta = temp_dir / "normalized.fasta"
+            result = normalize_multi_accession_fasta(
+                sequence_fasta_path, normalized_fasta, taxids, scan.single_ids
+            )
+            sequence_fasta_path = normalized_fasta
+            logger.info(
+                f"已改寫 {result.normalized} 條標頭: 其中 {result.not_first} 條的第一個 accession 不能用 "
+                f"(沒有 taxid 或已被使用) 而改用後面的, {result.unmapped} 條所有 accession 都查不到 taxid "
+                f"(物種名會是 N/A)"
+            )
+            if result.multi_taxid:
+                report_path = output_path / f"{title}_multi_taxid.tsv"
+                names = read_taxdb_names(
+                    output_path, {t for r in result.multi_taxid for t in r.taxids if t}
+                )
+                write_multi_taxid_report(report_path, result.multi_taxid, names)
+                logger.warning(
+                    f"{len(result.multi_taxid)} 條序列對應到多個物種 (不同物種的序列完全相同), "
+                    f"BLAST 只會報出其中一個; 清單見 {report_path}"
+                )
 
         # 步驟 3: 建立資料庫
         logger.info("=== 步驟 3: 建立資料庫 ===")

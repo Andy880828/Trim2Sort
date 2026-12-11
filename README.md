@@ -72,8 +72,12 @@ uv run python scripts/make_blastndb_helper.py
 也可以直接用參數指定（`--fasta`、`--accession2taxid`、`--taxdb`、`--title`、`--output`）。
 **不需要也不要修改腳本內容**——修改受 git 追蹤的檔案會讓 `.bat` 的自動更新被擋下。
 
-建庫前會先檢查 FASTA 標頭：ID 超過 50 字元時 `makeblastdb -parse_seqids` 會拒絕建庫，
-標頭含多個 accession（以 `;` 連接，例如 MitoFish 的去重複序列）則對不到 taxid、物種名會是 N/A。
+建庫前會先檢查 FASTA 標頭：
+
+- 標頭含多個 accession（以 `;` 連接，例如 MitoFish 把相同序列合併成一筆）時，會自動改以其中一個 accession 為 ID
+  （第一個查得到 taxid 的）。同一條序列若對應多個物種，清單會寫在輸出資料夾的 `[資料庫名稱]_multi_taxid.tsv`——
+  這些序列 BLAST 只會報出其中一個物種。
+- 單一 ID 超過 50 字元時 `makeblastdb -parse_seqids` 會拒絕建庫，腳本會先擋下並說明。
 
 ### 開發用指令
 
@@ -123,6 +127,7 @@ uv run pytest                # 測試
 
 - `*DUPE*`：標記為重複序列（藍色背景）
 - `*FILTERED*`：標記為過濾序列（綠色背景，Identity < 97%）
+- `*NO HIT*`：有讀數但 BLAST 沒有任何比對結果的 ZOTU（灰色背景）；列出來是為了讓各列 Ratio 加總為 1
 
 ## Sanger 分析流程說明
 
@@ -139,7 +144,6 @@ Trim2Sort/
 │   ├── main.py             # 主程式入口
 │   ├── ngs.py              # NGS 分析模組
 │   ├── sanger.py           # Sanger 分析模組
-│   ├── zh_adder.py         # 中文名稱添加工具
 │   └── utils/tools.py      # 外部工具查找、下載、檢查、版本記錄
 ├── scripts/                # 建庫腳本
 ├── tests/                  # 測試
@@ -167,7 +171,9 @@ Trim2Sort/
 ## 注意事項
 
 1. **檔案格式**：NGS 分析需要配對端 FASTQ 檔案（R1 與 R2）
-2. **檔案命名**：樣本檔案應成對命名（例如：`sample1_R1.fastq` 與 `sample1_R2.fastq`）
+2. **檔案命名**：樣本檔案以檔名配對，R1 與 R2 的檔名除了 `R1`／`R2`（或結尾的 `_1`／`_2`）之外必須完全相同，
+   例如 `sample1_R1.fastq` 與 `sample1_R2.fastq`。樣本名稱取 `R1` 之前的部分（`sample1`）。
+   資料夾內有配不上的序列檔時會拒絕分析並列出檔名；支援 `.fastq`、`.fq` 與其 `.gz`。
 3. **資料庫設定**：使用前請確認 BLAST 資料庫已正確建立
 4. **路徑設定**：路徑不可含中文(尤其是 BLAST 資料庫的路徑，blastn 一遇到中文就會報錯)，並且建議使用絕對路徑以避免路徑相關問題。
 

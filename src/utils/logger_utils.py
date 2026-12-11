@@ -4,9 +4,14 @@ Logger utility module.
 """
 
 import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
 from typing import ClassVar, Literal
+
+# log 檔輪替設定: 一次 NGS 分析約寫入數十 KB, 6 個 5 MB 的檔足以回溯數百次分析
+LOG_MAX_BYTES = 5 * 1024 * 1024
+LOG_BACKUP_COUNT = 5
 
 
 class ColoredFormatter(logging.Formatter):
@@ -83,7 +88,14 @@ def init_logger(
     if log_file:
         log_path = Path(log_file)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.FileHandler(log_path, encoding="utf-8", mode="a")
+        # 輪替: 單檔 5 MB、保留 5 份舊檔; 原本無上限地一直附加在同一個檔案
+        file_handler = RotatingFileHandler(
+            log_path,
+            encoding="utf-8",
+            mode="a",
+            maxBytes=LOG_MAX_BYTES,
+            backupCount=LOG_BACKUP_COUNT,
+        )
         file_handler.setLevel(getattr(logging, level))
         file_formatter = logging.Formatter(simple_format, datefmt=date_format)
         file_handler.setFormatter(file_formatter)
