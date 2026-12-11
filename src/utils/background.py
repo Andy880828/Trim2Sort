@@ -1,0 +1,97 @@
+"""在背景執行緒執行耗時工作, 讓 Tk 視窗保持回應
+
+Run long work in a background thread so the Tk window stays responsive.
+
+分析流程會連續呼叫外部工具好幾分鐘; 直接在按鈕的 callback 裡執行會讓視窗顯示「沒有回應」,
+使用者看不到進度也無法取消。Tk 的元件只能在主執行緒操作, 所以背景執行緒只把訊息放進 queue,
+由主執行緒以 after() 定時取出並呼叫 callback。
+"""
+
+from collections.abc import Callable
+import queue
+import threading
+import tkinter as tk
+
+from src.utils.logger_utils import get_logger
+
+logger = get_logger(__name__)
+
+# 主執行緒檢查背景訊息的間隔 (毫秒): 夠短讓進度看起來即時, 又不至於佔用 CPU
+POLL_INTERVAL_MS = 100
+
+
+class TaskCancelled(Exception):
+    """工作被使用者取消"""
+
+
+class BackgroundTask[T]:
+    """一次性的背景工作
+
+    work 會在背景執行緒被呼叫, 收到兩個參數:
+        report(text): 回報目前進度 (可從背景執行緒安全呼叫)
+        cancel_event: 使用者按下取消後會被 set; work 應在適當時機檢查並丟出 TaskCancelled
+    四個 on_* callback 都在 Tk 主執行緒執行, 可以直接操作元件或跳對話框。
+    """
+
+    def __init__(
+        self,
+        widget: tk.Misc,
+        work: Callable[[Callable[[str], None], threading.Event], T],
+        on_progress: Callable[[str], None],
+        on_done: Callable[[T], None],
+        on_error: Callable[[BaseException], None],
+        on_cancelled: Callable[[], None],
+    ) -> None:
+        self._widget = widget
+        self._work = work
+        self._on_progress = on_progress
+        self._on_done = on_done
+        self._on_error = on_error
+        self._on_cancelled = on_cancelled
+        self._messages: queue.Queue[tuple[str, object]] = queue.Queue()
+        self._cancel_event = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self.running = False
+
+    def start(self) -> None:
+        """啟動背景工作 (只能呼叫一次)"""
+        self.running = True
+        self._thread.start()
+        self._widget.after(POLL_INTERVAL_MS, self._poll)
+
+    def cancel(self) -> None:
+        """要求取消; 實際停止的時間點由 work 何時檢查 cancel_event 決定"""
+        self._cancel_event.set()
+
+    def _run(self) -> None:
+        try:
+            result = self._work(
+                lambda text: self._messages.put(("progress", text)), self._cancel_event
+            )
+        except TaskCancelled:
+            self._messages.put(("cancelled", None))
+        except BaseException as e:
+            # 背景執行緒的例外不會自己出現在畫面上: 先完整寫進 log, 再交給主執行緒顯示
+            logger.exception("背景工作發生未預期的錯誤")
+            self._messages.put(("error", e))
+        else:
+            self._messages.put(("done", result))
+
+    def _poll(self) -> None:
+        while True:
+            try:
+                kind, payload = self._messages.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "progress":
+                self._on_progress(str(payload))
+                continue
+            self.running = False
+            if kind == "done":
+                self._on_done(payload)  # type: ignore[arg-type]
+            elif kind == "cancelled":
+                self._on_cancelled()
+            else:
+                self._on_error(payload)  # type: ignore[arg-type]
+            return
+        self._widget.after(POLL_INTERVAL_MS, self._poll)

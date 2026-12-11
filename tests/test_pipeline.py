@@ -9,7 +9,14 @@ import random
 
 import pytest
 
-from src.ngs import NGSConfig, NGSProcessor
+from src.ngs import (
+    OUTPUT_FOLDERS,
+    NGSConfig,
+    NGSProcessor,
+    SampleFiles,
+    list_sequence_files,
+    pair_samples,
+)
 from src.sanger import read_primers, trim_with_cutadapt
 from src.utils.path_utils import get_primer_path, get_project_root
 from src.utils.sequence_utils import reverse_complement
@@ -59,8 +66,11 @@ def test_ngs_primer_trimming_drops_zero_length_reads(tmp_path: Path, cutadapt: P
         [("good", reverse_complement(amplicon), 40), ("dimer", reverse_complement(dimer), 40)],
     )
 
-    out_dir = tmp_path / "A_primer_trimming"
-    out_dir.mkdir()
+    folders = {name: tmp_path / "out" / name for name in OUTPUT_FOLDERS}
+    for folder in folders.values():
+        folder.mkdir(parents=True)
+    (sample,) = pair_samples(list_sequence_files(samples_dir))
+    files = SampleFiles.plan(sample, folders)
     processor = NGSProcessor(
         cutadapt_path=str(cutadapt),
         vsearch_path="",
@@ -68,12 +78,12 @@ def test_ngs_primer_trimming_drops_zero_length_reads(tmp_path: Path, cutadapt: P
         database_path="",
         database_selector="",
         config=config,
-        folders={"A_primer_trimming": out_dir},
+        folders=folders,
     )
-    processor._trim_primers(samples_dir, "s_R1.fastq", "s_R2.fastq")
+    processor._trim_primers(files)
 
-    r1 = _read_fastq(out_dir / "s_R1.fastq_TRIMMED_R1.fastq")
-    r2 = _read_fastq(out_dir / "s_R2.fastq_TRIMMED_R2.fastq")
+    r1 = _read_fastq(files.trimmed_r1)
+    r2 = _read_fastq(files.trimmed_r2)
     assert r1 == {"good": insert}
     assert r2 == {"good": reverse_complement(insert)}
     assert all(len(seq) > 0 for seq in [*r1.values(), *r2.values()])
@@ -197,11 +207,12 @@ def _capture_vsearch_commands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
 
     commands: list[list[str]] = []
     monkeypatch.setattr(ngs, "run_command", lambda cmd, **_kwargs: commands.append(list(cmd)))
-    folders = {
-        name: tmp_path / name
-        for name in ("A_primer_trimming", "B_merged", "C_quality", "D_length", "E_uniques")
-    }
-    folders |= {"F_OTUs": tmp_path / "F_OTUs", "G_OTUtable": tmp_path / "G_OTUtable"}
+    monkeypatch.setattr(
+        ngs.NGSProcessor, "_require_output", staticmethod(lambda _path, _what: None)
+    )
+    folders = {name: tmp_path / name for name in ngs.OUTPUT_FOLDERS}
+    sample = ngs.Sample("s", tmp_path / "s_R1.fastq", tmp_path / "s_R2.fastq")
+    files = ngs.SampleFiles.plan(sample, folders)
     processor = ngs.NGSProcessor(
         cutadapt_path="cutadapt",
         vsearch_path="vsearch",
@@ -211,9 +222,9 @@ def _capture_vsearch_commands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
         config=ngs.NGSConfig(),
         folders=folders,
     )
-    processor._merge_pairs("r1.fastq", "r2.fastq")
-    processor._create_otu("uniq.fasta")
-    processor._create_otu_table("merged.fastq", "zotu.fasta")
+    processor._merge_pairs(files)
+    processor._create_otu(files)
+    processor._create_otu_table(files)
     return commands
 
 
@@ -247,8 +258,8 @@ def test_vsearch_merge_does_not_truncate_at_first_low_quality_base(
 def test_vsearch_otu_table_also_writes_map_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """後續步驟以 _map.txt / _table.txt 成對出現來取檔, 少了 map 檔會取錯表格"""
+    """OTU 表格與 read → ZOTU 對照表都要輸出"""
     commands = _capture_vsearch_commands(monkeypatch, tmp_path)
     otutab = next(cmd for cmd in commands if "--usearch_global" in cmd)
-    assert otutab[otutab.index("--otutabout") + 1].endswith("zotu.fasta_table.txt")
-    assert otutab[otutab.index("--userout") + 1].endswith("zotu.fasta_map.txt")
+    assert otutab[otutab.index("--otutabout") + 1].endswith("_ZOTU.fasta_table.txt")
+    assert otutab[otutab.index("--userout") + 1].endswith("_ZOTU.fasta_map.txt")

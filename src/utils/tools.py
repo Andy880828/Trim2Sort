@@ -783,7 +783,11 @@ def format_outdated_warning(app: AppVersion) -> str:
     return "\n".join(lines)
 
 
-def write_versions_file(output_file: Path, statuses: Iterable[ToolStatus]) -> Path:
+def write_versions_file(
+    output_file: Path,
+    statuses: Iterable[ToolStatus],
+    parameters: Mapping[str, object] | None = None,
+) -> Path:
     """把本次分析使用的程式與工具版本寫成文字檔
 
     Write the program and tool versions used for this analysis.
@@ -791,6 +795,7 @@ def write_versions_file(output_file: Path, statuses: Iterable[ToolStatus]) -> Pa
     Args:
         output_file (Path): 輸出檔路徑 / Output file path.
         statuses (Iterable[ToolStatus]): check_tools() 的結果 / Result of check_tools().
+        parameters (Mapping[str, object] | None): 這次分析的參數 (引子、門檻、資料庫等) / Analysis parameters.
 
     Returns:
         Path: 寫入的檔案路徑 / The written file path.
@@ -816,6 +821,9 @@ def write_versions_file(output_file: Path, statuses: Iterable[ToolStatus]) -> Pa
         lines.append(f"    路徑: {status.path or '找不到'}")
         if status.problem:
             lines.append(f"    問題: {status.problem.splitlines()[0]}")
+    if parameters:
+        lines += ["", "[分析參數]"]
+        lines.extend(f"{key}: {value}" for key, value in parameters.items())
     output_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     logger.info(f"已寫入版本記錄: {output_file}")
     return output_file

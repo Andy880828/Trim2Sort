@@ -3,13 +3,17 @@
 NGS (Next Generation Sequencing) analysis module.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+import copy
+from dataclasses import dataclass
+from enum import StrEnum
 import gc
 import json
 from pathlib import Path
 import re
 import shutil
 import tempfile
+import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import warnings
@@ -20,12 +24,19 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from src.utils.excel_utils import highlight_row
+from src.utils.background import BackgroundTask, TaskCancelled
+from src.utils.excel_utils import STAT_DUPE, STAT_FILTERED, STAT_NO_HIT, highlight_row
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import find_latest_ref_file, get_icon_path
 from src.utils.sequence_utils import reverse_complement
 from src.utils.subprocess_utils import run_command
-from src.utils.tools import check_tools, find_tool, format_problems, write_versions_file
+from src.utils.tools import (
+    check_tools,
+    find_tool,
+    format_problems,
+    tool_paths,
+    write_versions_file,
+)
 from src.utils.ui_config import COLORS, FONTS, LAYOUT
 
 logger = get_logger(__name__)
@@ -456,6 +467,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
         self.outputs_path = tk.StringVar()
 
         self.config = NGSConfig()
+        self.task: BackgroundTask[AnalysisReport] | None = None
 
         self._setup_ui()
         self._auto_detect_tools()
@@ -490,7 +502,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
         database_info = tk.StringVar(value="Step4: Select the folder directory of Database")
         samples_info = tk.StringVar(value="Step5: Select the folder directory of Samples")
         outputs_info = tk.StringVar(value="Step6: Select the folder directory of Outputs")
-        instruction = tk.StringVar(value="Start the app after everthing above is selected")
+        self.instruction = tk.StringVar(value="Start the app after everthing above is selected")
 
         row = 0
         entries = [
@@ -652,7 +664,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         instruction_label = customtkinter.CTkLabel(
             self,
-            textvariable=instruction,
+            textvariable=self.instruction,
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -713,6 +725,9 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         Check if all required fields are filled.
         """
+        if self.task is not None and self.task.running:
+            return  # 分析進行中按鈕是 CANCEL, 不可被欄位變動停用
+
         all_filled = (
             bool(self.cutadapt_path.get())
             and bool(self.vsearch_path.get())
@@ -827,29 +842,33 @@ class NGSContentFrame(customtkinter.CTkFrame):
         self._check_fields()
 
     def analyse(self) -> None:
-        """執行 NGS 分析
+        """開始 NGS 分析; 分析進行中再按一次則要求取消
 
-        Execute NGS analysis.
+        Start the NGS analysis; pressing again while it runs requests cancellation.
+
+        所有會擋下分析的檢查 (樣本配對、工具、資料庫、輸出資料夾) 都在這裡先做完,
+        通過後才把耗時的流程交給背景執行緒。
         """
+        if self.task is not None and self.task.running:
+            self.task.cancel()
+            self.analyse_button.configure(state="disabled")
+            self.instruction.set("取消中: 目前這個步驟結束後就會停止")
+            return
+
         samples_dir = Path(self.samples_path.get())
         outputs_dir = Path(self.outputs_path.get())
-
-        if not samples_dir.exists() or not outputs_dir.exists():
+        if not samples_dir.is_dir() or not outputs_dir.is_dir():
             logger.error("樣本或輸出資料夾不存在")
-            messagebox.showerror("Error", "Samples or outputs folder does not exist")
+            messagebox.showerror("資料夾不存在", "樣本或輸出資料夾不存在, 請重新選擇。")
             return
 
-        input_files = natsort.natsorted(
-            [f for f in samples_dir.iterdir() if f.is_file() and f.suffix.lower() == ".fastq"]
-        )
-        sample_size = len(input_files) // 2
-
-        if sample_size == 0:
-            logger.error("未找到任何樣本檔案")
-            messagebox.showerror("Error", "No sample files found")
+        try:
+            samples = pair_samples(list_sequence_files(samples_dir))
+        except SamplePairingError as e:
+            logger.error(f"樣本檔案無法配對: {e}")
+            messagebox.showerror("樣本檔案無法配對", str(e))
             return
 
-        # 啟動前檢查放在清空輸出資料夾之前: 工具有問題時不應該先刪掉上一次的結果
         tool_statuses = check_tools(
             NGS_TOOLS,
             explicit={
@@ -862,57 +881,93 @@ class NGSContentFrame(customtkinter.CTkFrame):
         if problems:
             messagebox.showerror("工具檢查失敗", problems)
             return
-        write_versions_file(outputs_dir / "versions.txt", tool_statuses)
 
-        gc.collect()
+        database_dir = Path(self.database_path.get())
+        database_name = get_database_name(self.database_selector.get())
+        if not any((database_dir / f"{database_name}{ext}").is_file() for ext in (".nal", ".ndb")):
+            message = f"在資料庫資料夾中找不到 {database_name}:\n{database_dir}\n請重新選擇資料庫。"
+            logger.error(message)
+            messagebox.showerror("找不到資料庫", message)
+            return
 
-        folder_names = [
-            "A_primer_trimming",
-            "B_merged",
-            "C_quality",
-            "D_length",
-            "E_uniques",
-            "F_OTUs",
-            "G_OTUtable",
-            "H_blasts",
-            "I_sorted_blasts",
-        ]
+        # 清空輸出資料夾放在所有檢查之後: 前面任何一項沒過, 都不應該先刪掉上一次的結果
+        try:
+            folders = prepare_output_folders(outputs_dir)
+        except OutputFolderError as e:
+            logger.error(str(e))
+            messagebox.showerror("無法清空輸出資料夾", str(e))
+            return
 
-        folders: dict[str, Path] = {}
-        for folder_name in folder_names:
-            folder_path = outputs_dir / folder_name
-            if folder_path.exists():
-                try:
-                    shutil.rmtree(folder_path)
-                except PermissionError:
-                    for item in folder_path.iterdir():
-                        try:
-                            if item.is_dir():
-                                shutil.rmtree(item, ignore_errors=True)
-                            else:
-                                item.unlink()
-                        except Exception:
-                            pass
-            folder_path.mkdir(parents=True, exist_ok=True)
-            folders[folder_name] = folder_path
-
-        processor = NGSProcessor(
-            cutadapt_path=self.cutadapt_path.get(),
-            vsearch_path=self.vsearch_path.get(),
-            blastn_path=self.blastn_path.get(),
-            database_path=self.database_path.get(),
-            database_selector=self.database_selector.get(),
-            config=self.config,
-            folders=folders,
+        # 複製一份設定: 分析在背景執行期間, 使用者仍可能打開 CONFIG 視窗修改
+        config = copy.copy(self.config)
+        write_versions_file(
+            outputs_dir / "versions.txt",
+            tool_statuses,
+            parameters={
+                "樣本數": len(samples),
+                "Forward primer": config.forward_primer,
+                "Reverse primer": config.reverse_primer,
+                "品質截尾門檻": config.quality_threshold,
+                "最短長度": config.length_threshold,
+                "Identity 門檻 (%)": IDENTITY_THRESHOLD,
+                "資料庫": f"{database_name} ({database_dir})",
+                "中文名對照表 (ref)": config.ref_path or "未設定",
+            },
         )
 
-        try:
-            processor.run_analysis(samples_dir, input_files, sample_size)
-            logger.info("分析完成")
-            messagebox.showinfo("Success", "Analysis completed successfully")
-        except Exception as e:
-            logger.error(f"分析過程發生錯誤: {e}")
-            messagebox.showerror("Error", f"Analysis failed: {e}")
+        tools = tool_paths(tool_statuses)
+        processor = NGSProcessor(
+            cutadapt_path=str(tools["cutadapt"]),
+            vsearch_path=str(tools["vsearch"]),
+            blastn_path=str(tools["blastn"]),
+            database_path=str(database_dir),
+            database_selector=self.database_selector.get(),
+            config=config,
+            folders=folders,
+        )
+        self.task = BackgroundTask(
+            self,
+            work=lambda report, cancel: processor.run_analysis(samples, report, cancel),
+            on_progress=self.instruction.set,
+            on_done=self._on_analysis_done,
+            on_error=self._on_analysis_error,
+            on_cancelled=self._on_analysis_cancelled,
+        )
+        self.analyse_button.configure(text="CANCEL")
+        self.instruction.set(f"開始分析 {len(samples)} 個樣本")
+        self.task.start()
+
+    def _reset_after_analysis(self, text: str) -> None:
+        """分析結束 (不論成功、失敗或取消) 後把按鈕與提示文字復原"""
+        self.analyse_button.configure(text="ANALYSE", state="normal")
+        self.instruction.set(text)
+
+    def _on_analysis_done(self, report: "AnalysisReport") -> None:
+        """分析流程跑完: 依每個樣本的結果顯示總結
+
+        有任何樣本失敗、沒有結果, 或有全域警告時用警告對話框, 不可一律顯示成功。
+        """
+        self._reset_after_analysis("分析結束")
+        summary = report.summary()
+        logger.info(f"分析結束:\n{summary}")
+        if report.all_ok:
+            messagebox.showinfo("分析完成", summary)
+        else:
+            messagebox.showwarning("分析結束, 但有需要注意的項目", summary)
+
+    def _on_analysis_error(self, error: BaseException) -> None:
+        """分析流程本身出錯 (不是單一樣本的問題)"""
+        self._reset_after_analysis("分析失敗")
+        logger.error(f"分析過程發生錯誤: {error}")
+        messagebox.showerror(
+            "分析失敗", f"分析過程發生錯誤, 詳細內容請看 logs/trim2sort.log\n\n{error}"
+        )
+
+    def _on_analysis_cancelled(self) -> None:
+        """使用者取消分析"""
+        self._reset_after_analysis("分析已取消")
+        logger.warning("分析已由使用者取消")
+        messagebox.showwarning("分析已取消", "分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。")
 
 
 # 合併門檻沿用原流程 usearch 12 的 fastq_mergepairs 預設值 (vsearch 自己的預設較寬鬆),
@@ -935,6 +990,376 @@ UNOISE_MINSIZE = "8"
 UNOISE_ALPHA = "2.0"
 # 沿用 usearch -otutab 的預設相似度門檻
 OTUTAB_IDENTITY = "0.97"
+
+
+# 流程各步驟的輸出資料夾, 依執行順序 (唯一決定點)
+OUTPUT_FOLDERS = (
+    "A_primer_trimming",
+    "B_merged",
+    "C_quality",
+    "D_length",
+    "E_uniques",
+    "F_OTUs",
+    "G_OTUtable",
+    "H_blasts",
+    "I_sorted_blasts",
+)
+
+# 可當作樣本輸入的副檔名; 只有修剪 (cutadapt) 會讀原始檔, 它能直接讀 .gz
+SEQUENCE_SUFFIXES = (".fastq", ".fq", ".fastq.gz", ".fq.gz")
+
+# Identity 低於此值的比對標記為 *FILTERED*
+IDENTITY_THRESHOLD = 97
+
+BLAST_COLUMNS = ["OTU", "Identity", "Coverage", "Scientific_name", "Accession_number"]
+RESULT_COLUMNS = [
+    "OTU",
+    "Identity",
+    "Coverage",
+    "Scientific_name",
+    "Stat",
+    "Reads",
+    "Ratio",
+    "Accession_number",
+]
+
+# 檔名中標示 R1 / R2 的寫法: 前後不是英數字的 R1 / R2 (例: _R1.fastq, .R1.clean.fastq)
+_MATE_TOKEN = re.compile(r"(?<![A-Za-z0-9])R([12])(?![A-Za-z0-9])")
+# 另一種常見寫法: 檔名結尾的 _1 / _2 (例: sample_1.fastq)
+_MATE_SUFFIX = re.compile(r"(?<=[._-])([12])$")
+
+
+class SamplePairingError(ValueError):
+    """樣本檔案無法配成 R1 / R2, 訊息為可直接顯示給使用者的中文"""
+
+
+class OutputFolderError(OSError):
+    """輸出資料夾無法清空, 訊息為可直接顯示給使用者的中文"""
+
+
+class EmptyResultError(Exception):
+    """某個步驟之後沒有剩下任何序列 (不是程式錯誤, 是這個樣本沒有資料可往下做)"""
+
+
+@dataclass(frozen=True)
+class Sample:
+    """一個樣本的配對輸入檔"""
+
+    name: str
+    r1: Path
+    r2: Path
+
+
+class SampleStatus(StrEnum):
+    """樣本的分析結果, 分類依據是「使用者接下來該做什麼」"""
+
+    OK = "完成"  # 不用做任何事
+    EMPTY = "沒有結果"  # 流程沒出錯, 但這個樣本沒有資料: 檢查樣本或引子設定
+    FAILED = "失敗"  # 流程出錯: 看 log
+
+
+@dataclass(frozen=True)
+class SampleOutcome:
+    """單一樣本的結果與原因"""
+
+    sample: str
+    status: SampleStatus
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class AnalysisReport:
+    """整次分析的結果"""
+
+    outcomes: tuple[SampleOutcome, ...]
+    warnings: tuple[str, ...]  # 不屬於單一樣本的注意事項 (例如沒有產生中文名版本)
+    result_dir: Path
+
+    @property
+    def all_ok(self) -> bool:
+        """是否每個樣本都完成且沒有任何注意事項"""
+        return not self.warnings and all(o.status is SampleStatus.OK for o in self.outcomes)
+
+    def summary(self) -> str:
+        """給使用者看的中文總結"""
+        counts = dict.fromkeys(SampleStatus, 0)
+        for outcome in self.outcomes:
+            counts[outcome.status] += 1
+        lines = [
+            f"共 {len(self.outcomes)} 個樣本: "
+            + ", ".join(f"{status.value} {count}" for status, count in counts.items())
+        ]
+        for status in (SampleStatus.FAILED, SampleStatus.EMPTY):
+            for outcome in self.outcomes:
+                if outcome.status is status:
+                    lines.append(f"● {outcome.sample} {status.value}: {outcome.detail}")
+        lines.extend(f"※ {warning}" for warning in self.warnings)
+        if counts[SampleStatus.OK]:
+            lines.append(f"結果位於: {self.result_dir}")
+        if counts[SampleStatus.FAILED]:
+            lines.append("失敗的詳細原因請看 logs/trim2sort.log")
+        return "\n".join(lines)
+
+
+def list_sequence_files(samples_dir: Path) -> list[Path]:
+    """列出樣本資料夾內的序列檔 (依檔名自然排序)"""
+    return natsort.natsorted(
+        f
+        for f in samples_dir.iterdir()
+        if f.is_file() and f.name.lower().endswith(SEQUENCE_SUFFIXES)
+    )
+
+
+def _split_mate(file: Path) -> tuple[str, str, str] | None:
+    """把檔名拆成 (R1/R2 標記之前, "1" 或 "2", 標記之後); 找不到標記時回傳 None"""
+    name = file.name
+    stem = name
+    for suffix in SEQUENCE_SUFFIXES:
+        if name.lower().endswith(suffix):
+            stem = name[: -len(suffix)]
+            break
+    # 檔名中出現多個 R1 / R2 時以最後一個為準 (樣本名本身可能含 R1)
+    matches = list(_MATE_TOKEN.finditer(stem)) or list(_MATE_SUFFIX.finditer(stem))
+    if not matches:
+        return None
+    match = matches[-1]
+    return name[: match.start()], match.group(1), name[match.end() :]
+
+
+def pair_samples(files: Sequence[Path]) -> list[Sample]:
+    """依檔名把序列檔配成 R1 / R2
+
+    Pair sequence files into R1 / R2 by file name.
+
+    以「去掉 R1 / R2 標記後檔名完全相同」作為同一個樣本的依據, 不依賴檔案在資料夾中的排列順序;
+    任何檔案配不上都整批拒絕, 因為靜靜跳過或錯位會讓讀數算到別的樣本頭上。
+    樣本名稱取 R1 / R2 標記之前的部分 (例: `Site.1_R1.fastq` → `Site.1`)。
+
+    Args:
+        files (Sequence[Path]): 序列檔列表 / Sequence files.
+
+    Returns:
+        list[Sample]: 配對後的樣本 (依名稱自然排序) / Paired samples.
+
+    Raises:
+        SamplePairingError: 沒有檔案、有檔案配不上, 或樣本名稱重複 / Unpaired files or duplicate names.
+    """
+    if not files:
+        raise SamplePairingError(
+            f"資料夾內沒有序列檔 (支援的副檔名: {', '.join(SEQUENCE_SUFFIXES)})。"
+        )
+
+    problems: list[str] = []
+    groups: dict[tuple[str, str], dict[str, Path]] = {}
+    for file in files:
+        parts = _split_mate(file)
+        if parts is None:
+            problems.append(f"{file.name}: 檔名中找不到 R1 / R2 (或結尾的 _1 / _2)")
+            continue
+        prefix, mate, rest = parts
+        mates = groups.setdefault((prefix, rest), {})
+        if mate in mates:
+            problems.append(f"{file.name}: 與 {mates[mate].name} 重複")
+        mates[mate] = file
+
+    samples: list[Sample] = []
+    for (prefix, _rest), mates in groups.items():
+        if set(mates) != {"1", "2"}:
+            only = next(iter(mates.values()))
+            missing = "R2" if "1" in mates else "R1"
+            problems.append(f"{only.name}: 找不到對應的 {missing} 檔")
+            continue
+        name = prefix.rstrip("._- ")
+        if not name:
+            problems.append(f"{mates['1'].name}: R1 / R2 標記之前沒有樣本名稱")
+            continue
+        samples.append(Sample(name=name, r1=mates["1"], r2=mates["2"]))
+
+    names = [sample.name for sample in samples]
+    for name in sorted({n for n in names if names.count(n) > 1}):
+        problems.append(f"有多組檔案的樣本名稱都是「{name}」, 輸出會互相覆蓋")
+
+    if problems:
+        raise SamplePairingError(
+            "以下檔案無法配成 R1 / R2, 請修正檔名或移出樣本資料夾後再分析:\n\n"
+            + "\n".join(problems)
+        )
+    return natsort.natsorted(samples, key=lambda sample: sample.name)
+
+
+def prepare_output_folders(outputs_dir: Path) -> dict[str, Path]:
+    """清空並建立各步驟的輸出資料夾
+
+    Clear and create the per-step output folders.
+
+    清不掉 (最常見是上一次的 xlsx 還開在 Excel 裡) 就整個停下來:
+    殘留的舊檔會讓使用者把上一次的結果當成這一次的。
+
+    Raises:
+        OutputFolderError: 有檔案或資料夾刪不掉 / Something could not be removed.
+    """
+    failed: list[str] = []
+    folders: dict[str, Path] = {}
+    for name in OUTPUT_FOLDERS:
+        folder = outputs_dir / name
+        if folder.exists():
+            shutil.rmtree(folder, onerror=lambda _func, path, _exc: failed.append(str(path)))
+        folders[name] = folder
+    if failed:
+        raise OutputFolderError(
+            "以下檔案或資料夾刪不掉, 請關閉正在使用它們的程式 (例如 Excel) 後再試:\n\n"
+            + "\n".join(failed[:10])
+            + (f"\n… 另有 {len(failed) - 10} 個" if len(failed) > 10 else "")
+        )
+    for folder in folders.values():
+        folder.mkdir(parents=True, exist_ok=True)
+    return folders
+
+
+def get_database_name(selector: str) -> str:
+    """把 GUI 下拉選單顯示的名稱轉成實際的資料庫名稱 (去掉合併型資料庫的前綴)"""
+    return selector.removeprefix("(Combined) ")
+
+
+@dataclass(frozen=True)
+class SampleFiles:
+    """一個樣本在各步驟的輸入與輸出路徑
+
+    每個步驟要讀寫哪個檔案都在這裡由樣本決定, 不再靠「列舉資料夾後取第幾個」來對應。
+    """
+
+    sample: Sample
+    trim_report: Path
+    trimmed_r1: Path
+    trimmed_r2: Path
+    merged: Path
+    quality: Path
+    length: Path
+    uniques: Path
+    zotus: Path
+    otu_table: Path
+    otu_map: Path
+    blast: Path
+    xlsx: Path
+    xlsx_zh: Path
+
+    @classmethod
+    def plan(cls, sample: Sample, folders: dict[str, Path]) -> "SampleFiles":
+        """由樣本推導出各步驟的檔案路徑"""
+        trimmed_r1 = folders["A_primer_trimming"] / f"{sample.r1.name}_TRIMMED_R1.fastq"
+        merged = folders["B_merged"] / f"{trimmed_r1.name}_merged.fastq"
+        quality = folders["C_quality"] / f"{merged.name}_QUAL.fastq"
+        length = folders["D_length"] / f"{quality.name}_LENG.fasta"
+        uniques = folders["E_uniques"] / f"{length.name}_UNIQ.fasta"
+        zotus = folders["F_OTUs"] / f"{uniques.name}_ZOTU.fasta"
+        return cls(
+            sample=sample,
+            trim_report=folders["A_primer_trimming"] / "report" / f"{sample.name}.cutadapt.json",
+            trimmed_r1=trimmed_r1,
+            trimmed_r2=folders["A_primer_trimming"] / f"{sample.r2.name}_TRIMMED_R2.fastq",
+            merged=merged,
+            quality=quality,
+            length=length,
+            uniques=uniques,
+            zotus=zotus,
+            otu_table=folders["G_OTUtable"] / f"{zotus.name}_table.txt",
+            otu_map=folders["G_OTUtable"] / f"{zotus.name}_map.txt",
+            blast=folders["H_blasts"] / f"{zotus.name}_blasted.txt",
+            xlsx=folders["I_sorted_blasts"] / f"{sample.name}.xlsx",
+            xlsx_zh=folders["I_sorted_blasts"] / f"{sample.name}_zh_added.xlsx",
+        )
+
+
+def read_blast_table(path: Path) -> pd.DataFrame:
+    """讀取 blastn 的表格輸出; 沒有任何比對時回傳空表
+
+    keep_default_na=False: BLAST 查不到物種名時輸出的文字就是 "N/A",
+    讓 pandas 自動轉成缺值的話, Excel 裡會變成看不出原因的 "nan"。
+    """
+    if path.stat().st_size == 0:
+        return pd.DataFrame(columns=BLAST_COLUMNS).astype({"Identity": float, "Coverage": float})
+    return pd.read_csv(
+        path, sep="\t", header=None, names=BLAST_COLUMNS, encoding="utf-8", keep_default_na=False
+    )
+
+
+def read_otu_table(path: Path) -> pd.DataFrame:
+    """讀取 OTU 表格 (第一列是標題)"""
+    return pd.read_csv(
+        path, sep="\t", header=None, names=["OTU", "Reads"], skiprows=1, encoding="utf-8"
+    )
+
+
+def build_result_table(blast: pd.DataFrame, reads: pd.DataFrame) -> pd.DataFrame:
+    """把 BLAST 比對結果與 ZOTU 讀數整理成輸出表格
+
+    Combine BLAST hits and ZOTU read counts into the result table.
+
+    每條 ZOTU 最多有三筆比對 (blastn -max_target_seqs 3):
+    - Identity 達門檻的第一筆是代表列, 帶 Reads 與 Ratio; 其餘物種名不同的列標 *DUPE*。
+    - 沒有任何一筆達門檻的 ZOTU, 第一筆帶 Reads 並標 *FILTERED*。
+    - 有讀數但 BLAST 完全沒有比對的 ZOTU 標 *NO HIT* —— 它們的讀數本來就算在 Ratio 的分母裡,
+      不列出來的話, 各列 Ratio 加總不到 1, 使用者也不知道少掉的讀數去了哪裡。
+
+    Args:
+        blast (pd.DataFrame): read_blast_table() 的結果 / BLAST hits.
+        reads (pd.DataFrame): read_otu_table() 的結果 / ZOTU read counts.
+
+    Returns:
+        pd.DataFrame: 欄位為 RESULT_COLUMNS 的結果表 / Result table.
+    """
+    total_reads = float(reads.Reads.sum())
+
+    grouped_otu = blast[blast.Identity >= IDENTITY_THRESHOLD].reset_index(drop=True)
+    drop_filtered = blast[blast.Identity < IDENTITY_THRESHOLD].copy()
+    drop_filtered["Stat"] = STAT_FILTERED
+    drop_filtered = drop_filtered.drop_duplicates(subset=["OTU", "Scientific_name"], keep="first")
+
+    grouped_otu["Stat"] = np.where(grouped_otu["OTU"].duplicated(), STAT_DUPE, "")
+    drop_dupe = grouped_otu[grouped_otu.Stat == STAT_DUPE]
+    drop_dupe = drop_dupe.drop_duplicates(subset=["OTU", "Scientific_name"], keep="first")
+    clean_data = grouped_otu.drop_duplicates(subset=["OTU"], keep="first")
+
+    csv_data = pd.merge(clean_data, reads, on="OTU")
+    csv_data["Ratio"] = csv_data.Reads / total_reads
+
+    main_data = pd.concat([csv_data, drop_dupe], axis=0, ignore_index=True)
+    main_data = main_data.sort_values(["OTU", "Stat"], ignore_index=True)
+    if not main_data.empty:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=FutureWarning)
+            main_data = (
+                main_data.groupby("OTU")
+                .apply(lambda x: x.drop_duplicates(subset=["Scientific_name"], keep="first"))
+                .reset_index(drop=True)
+            )
+
+    otus_with_valid_data = set(main_data["OTU"].unique())
+    all_filtered_otus = set(drop_filtered["OTU"].unique()) - otus_with_valid_data
+
+    filtered_with_reads = drop_filtered[drop_filtered["OTU"].isin(all_filtered_otus)].copy()
+    filtered_with_reads = filtered_with_reads.drop_duplicates(subset=["OTU"], keep="first")
+    filtered_with_reads = pd.merge(filtered_with_reads, reads, on="OTU")
+    filtered_with_reads["Ratio"] = filtered_with_reads.Reads / total_reads
+
+    filtered_without_reads = drop_filtered[~drop_filtered["OTU"].isin(all_filtered_otus)].copy()
+    filtered_without_reads["Reads"] = np.nan
+    filtered_without_reads["Ratio"] = np.nan
+
+    no_hit = reads[~reads["OTU"].isin(set(blast["OTU"]))].copy()
+    no_hit["Stat"] = STAT_NO_HIT
+    no_hit["Ratio"] = no_hit.Reads / total_reads
+    no_hit["Scientific_name"] = ""
+    no_hit["Accession_number"] = ""
+
+    parts = [main_data, filtered_with_reads, filtered_without_reads, no_hit]
+    final = pd.concat([part for part in parts if not part.empty], axis=0, ignore_index=True)
+    final = final.reindex(columns=RESULT_COLUMNS)
+    # 穩定排序: 同一條 ZOTU 內維持「代表列 → *DUPE* → *FILTERED*」的順序
+    # (原本用預設的不穩定排序, 同一條 ZOTU 內各列的先後是隨機的)
+    final = final.sort_values("OTU", key=natsort.natsort_keygen(), kind="stable")
+    final["Scientific_name"] = final["Scientific_name"].astype(str)
+    return final
 
 
 class NGSProcessor:
@@ -973,113 +1398,130 @@ class NGSProcessor:
         self.database_selector = database_selector
         self.config = config
         self.folders = folders
+        self.ref_table: pd.DataFrame | None = None
 
     def run_analysis(
-        self, samples_dir: Path, input_files: Sequence[Path], sample_size: int
-    ) -> None:
+        self,
+        samples: Sequence[Sample],
+        report: Callable[[str], None] | None = None,
+        cancel: threading.Event | None = None,
+    ) -> AnalysisReport:
         """執行完整分析流程
 
         Execute complete analysis workflow.
 
+        一個樣本在某個步驟失敗或沒有剩下任何序列時, 只有那個樣本停下來並記錄原因,
+        其他樣本繼續; 最後回傳每個樣本的結果, 由呼叫端決定如何呈現。
+
         Args:
-            samples_dir (Path): 樣本資料夾路徑 / Samples directory path.
-            input_files (Sequence[Path]): 輸入檔案列表 / Input files list.
-            sample_size (int): 樣本數量 / Sample size.
+            samples (Sequence[Sample]): pair_samples() 配好的樣本 / Paired samples.
+            report (Callable[[str], None] | None): 進度回報 / Progress callback.
+            cancel (threading.Event | None): 被 set 時在下一個步驟前停止 / Cancellation flag.
+
+        Returns:
+            AnalysisReport: 每個樣本的結果與全域注意事項 / Per-sample outcomes and warnings.
+
+        Raises:
+            TaskCancelled: 使用者取消 / Cancelled by the user.
         """
-        logger.info("開始 NGS 分析")
+        logger.info(f"開始 NGS 分析 (共 {len(samples)} 個樣本)")
+        steps: list[tuple[str, Callable[[SampleFiles], None]]] = [
+            ("修剪 Primers", self._trim_primers),
+            ("合併配對序列", self._merge_pairs),
+            ("品質控制", self._quality_control),
+            ("過濾長度", self._filter_length),
+            ("序列去重", self._cluster),
+            ("建立 ZOTU", self._create_otu),
+            ("建立 OTU 表格", self._create_otu_table),
+            ("BLAST 比對", self._run_blast),
+            ("整理結果", self._write_result),
+        ]
+        warnings_: list[str] = self._load_ref_table()
+        active = [SampleFiles.plan(sample, self.folders) for sample in samples]
+        stopped: dict[str, SampleOutcome] = {}
 
-        logger.info(f"步驟 1/9: 修剪 Primers (共 {sample_size} 個樣本)")
-        for i in range(0, sample_size * 2, 2):
-            self._trim_primers(samples_dir, input_files[i].name, input_files[i + 1].name)
-        gc.collect()
+        for number, (label, step) in enumerate(steps, 1):
+            logger.info(f"步驟 {number}/{len(steps)}: {label} (共 {len(active)} 個樣本)")
+            for files in list(active):
+                if cancel is not None and cancel.is_set():
+                    raise TaskCancelled
+                name = files.sample.name
+                if report is not None:
+                    report(f"步驟 {number}/{len(steps)} {label}: {name}")
+                try:
+                    step(files)
+                except EmptyResultError as e:
+                    logger.warning(f"{name}: {e}")
+                    stopped[name] = SampleOutcome(name, SampleStatus.EMPTY, str(e))
+                    active.remove(files)
+                except Exception as e:
+                    # 完整的錯誤與 stack 寫進 log; 總結裡只放一行原因
+                    logger.exception(f"{name}: 步驟「{label}」失敗")
+                    reason = str(e).splitlines()[0][:200] if str(e) else type(e).__name__
+                    stopped[name] = SampleOutcome(
+                        name, SampleStatus.FAILED, f"步驟「{label}」: {reason}"
+                    )
+                    active.remove(files)
+            gc.collect()
 
-        primer_trimming_files = natsort.natsorted(
-            [f for f in self.folders["A_primer_trimming"].iterdir() if f.is_file()]
+        outcomes = tuple(
+            stopped.get(sample.name, SampleOutcome(sample.name, SampleStatus.OK))
+            for sample in samples
+        )
+        logger.info("NGS 分析流程結束")
+        return AnalysisReport(
+            outcomes=outcomes,
+            warnings=tuple(warnings_),
+            result_dir=self.folders["I_sorted_blasts"],
         )
 
-        logger.info(f"步驟 2/9: 合併配對序列 (共 {sample_size} 個樣本)")
-        for i in range(0, sample_size * 2, 2):
-            self._merge_pairs(primer_trimming_files[i].name, primer_trimming_files[i + 1].name)
-        gc.collect()
+    def _load_ref_table(self) -> list[str]:
+        """讀取中文名對照表; 讀不到時回傳要告知使用者的說明 (分析仍會進行, 只是沒有中文名版本)"""
+        self.ref_table = None
+        ref_path = self.config.ref_path
+        if not ref_path:
+            return ["沒有設定中文名對照表 (ref), 這次不會產生 _zh_added.xlsx"]
+        try:
+            ref = pd.read_excel(ref_path, engine="openpyxl")
+        except Exception as e:
+            logger.exception(f"讀取中文名對照表失敗: {ref_path}")
+            return [f"中文名對照表讀取失敗, 這次不會產生 _zh_added.xlsx: {ref_path} ({e})"]
+        if "Scientific_name" not in ref.columns:
+            return [
+                f"中文名對照表沒有 Scientific_name 欄位, 這次不會產生 _zh_added.xlsx: {ref_path}"
+            ]
 
-        merged_files = natsort.natsorted(list(self.folders["B_merged"].iterdir()))
+        notes: list[str] = []
+        ref["Scientific_name"] = ref["Scientific_name"].astype(str)
+        duplicated = int(ref["Scientific_name"].duplicated().sum())
+        if duplicated:
+            # 重複的學名會讓合併後同一列結果出現多次, 讀數看起來被重複計算
+            ref = ref.drop_duplicates(subset=["Scientific_name"], keep="first")
+            notes.append(
+                f"中文名對照表有 {duplicated} 筆重複的 Scientific_name, 只採用各自的第一筆"
+            )
+        self.ref_table = ref
+        return notes
 
-        logger.info(f"步驟 3/9: 品質控制 (共 {len(merged_files)} 個檔案)")
-        for merged_file in merged_files:
-            self._quality_control(merged_file.name)
-        gc.collect()
+    @staticmethod
+    def _require_output(path: Path, what: str) -> None:
+        """確認步驟的輸出不是空的; 空的就讓這個樣本停在這裡並說明原因"""
+        if not path.is_file() or path.stat().st_size == 0:
+            raise EmptyResultError(what)
 
-        qualified_files = natsort.natsorted(list(self.folders["C_quality"].iterdir()))
-
-        logger.info(f"步驟 4/9: 過濾長度 (共 {len(qualified_files)} 個檔案)")
-        for qualified_file in qualified_files:
-            self._filter_length(qualified_file.name)
-        gc.collect()
-
-        length_files = natsort.natsorted(list(self.folders["D_length"].iterdir()))
-        adjusted_sample_size = len(length_files)
-
-        logger.info(f"步驟 5/9: 聚類序列 (共 {adjusted_sample_size} 個檔案)")
-        for length_file in length_files:
-            self._cluster(length_file.name)
-        gc.collect()
-
-        uniques_files = natsort.natsorted(list(self.folders["E_uniques"].iterdir()))
-
-        logger.info(f"步驟 6/9: 建立 OTU (共 {len(uniques_files)} 個檔案)")
-        for uniques_file in uniques_files:
-            self._create_otu(uniques_file.name)
-        gc.collect()
-
-        otu_files = natsort.natsorted(list(self.folders["F_OTUs"].iterdir()))
-
-        logger.info(f"步驟 7/9: 建立 OTU 表格 (共 {len(otu_files)} 個檔案)")
-        for merged_file, otu_file in zip(merged_files, otu_files, strict=False):
-            self._create_otu_table(merged_file.name, otu_file.name)
-        gc.collect()
-
-        otu_table_files = natsort.natsorted(list(self.folders["G_OTUtable"].iterdir()))
-
-        logger.info(f"步驟 8/9: 重新命名 OTU 表格 (共 {len(otu_table_files) // 2} 個檔案)")
-        for i in range(1, adjusted_sample_size * 2 + 1, 2):
-            self._rename_otu_table(otu_table_files[i].name)
-        gc.collect()
-
-        otu_files = natsort.natsorted(list(self.folders["F_OTUs"].iterdir()))
-
-        logger.info(f"步驟 9/9: 執行 BLAST (共 {len(otu_files)} 個檔案)")
-        for otu_file in otu_files:
-            self._run_blast(otu_file.name)
-        gc.collect()
-
-        logger.info("合併 BLAST 結果")
-        self._combine_blast_results()
-        gc.collect()
-
-        logger.info("NGS 分析完成")
-
-    def _trim_primers(self, samples_dir: Path, r1: str, r2: str) -> None:
+    def _trim_primers(self, files: SampleFiles) -> None:
         """修剪 Primers
 
         Trim primers.
 
         Args:
-            samples_dir (Path): 樣本資料夾路徑 / Samples directory path.
-            r1 (str): R1 檔案名稱 / R1 file name.
-            r2 (str): R2 檔案名稱 / R2 file name.
+            files (SampleFiles): 樣本的檔案路徑 / File paths of the sample.
         """
-        logger.info(f"修剪 Primers: {r1} / {r2}")
         forward = self.config.forward_primer
         reverse = self.config.reverse_primer
         rev_comp_forward = reverse_complement(forward)
         rev_comp_reverse = reverse_complement(reverse)
-
-        primer_trimming_dir = self.folders["A_primer_trimming"]
-        report_dir = primer_trimming_dir / "report"
-        report_dir.mkdir(parents=True, exist_ok=True)
-
-        filename_base = Path(r1).stem
-        json_output = report_dir / f"{filename_base}.cutadapt.json"
+        files.trim_report.parent.mkdir(parents=True, exist_ok=True)
 
         trimming_cmd = [
             self.cutadapt_path,
@@ -1093,19 +1535,21 @@ class NGSProcessor:
             "--minimum-length",
             "1",
             "--json",
-            str(json_output),
+            str(files.trim_report),
             "-o",
-            str(primer_trimming_dir / f"{r1}_TRIMMED_R1.fastq"),
+            str(files.trimmed_r1),
             "-p",
-            str(primer_trimming_dir / f"{r2}_TRIMMED_R2.fastq"),
-            str(samples_dir / r1),
-            str(samples_dir / r2),
+            str(files.trimmed_r2),
+            str(files.sample.r1),
+            str(files.sample.r2),
         ]
         run_command(trimming_cmd)
-        self._log_trimming_counts(json_output)
-        logger.info(f"完成修剪 Primers: {r1} / {r2}")
+        self._log_trimming_counts(files.sample.name, files.trim_report)
+        self._require_output(
+            files.trimmed_r1, "修剪後沒有任何 read: 找不到引子, 請確認引子設定與樣本是否相符"
+        )
 
-    def _log_trimming_counts(self, json_report: Path) -> None:
+    def _log_trimming_counts(self, sample_name: str, json_report: Path) -> None:
         """把 cutadapt 丟棄的 read 數寫進 log
 
         Log how many read pairs cutadapt discarded.
@@ -1114,6 +1558,7 @@ class NGSProcessor:
         使用者看不出樣本是「本來就少」還是「被濾掉了」。
 
         Args:
+            sample_name (str): 樣本名稱 / Sample name.
             json_report (Path): cutadapt --json 報告路徑 / cutadapt JSON report path.
         """
         try:
@@ -1126,70 +1571,69 @@ class NGSProcessor:
             logger.warning(f"無法讀取 cutadapt 報告, 未取得丟棄數量: {json_report} ({e})")
             return
         logger.info(
-            f"cutadapt: 輸入 {total} 對, 保留 {kept} 對; "
+            f"{sample_name} cutadapt: 輸入 {total} 對, 保留 {kept} 對; "
             f"丟棄 {too_short} 對 (修剪後長度為 0), {untrimmed} 對 (找不到 primer)"
         )
 
-    def _merge_pairs(self, r1: str, r2: str) -> None:
-        """合併配對序列 (usearch -fastq_mergepairs → vsearch --fastq_mergepairs)"""
-        logger.info(f"合併配對序列: {r1} / {r2}")
-        primer_trimming_dir = self.folders["A_primer_trimming"]
-        merged_dir = self.folders["B_merged"]
+    def _merge_pairs(self, files: SampleFiles) -> None:
+        """合併配對序列 (原本的 usearch -fastq_mergepairs)"""
         run_command(
             [
                 self.vsearch_path,
                 "--fastq_mergepairs",
-                str(primer_trimming_dir / r1),
+                str(files.trimmed_r1),
                 "--reverse",
-                str(primer_trimming_dir / r2),
+                str(files.trimmed_r2),
                 "--fastqout",
-                str(merged_dir / f"{r1}_merged.fastq"),
+                str(files.merged),
                 *VSEARCH_MERGE_OPTIONS,
             ]
         )
+        self._require_output(files.merged, "沒有任何 read 對合併成功")
 
-    def _quality_control(self, file: str) -> None:
-        """品質控制 (usearch -fastq_filter -fastq_truncqual → vsearch 同名選項)"""
-        logger.info(f"品質控制: {file}")
+    def _quality_control(self, files: SampleFiles) -> None:
+        """品質控制: 在第一個品質低於門檻的鹼基截斷 (原本的 usearch -fastq_filter -fastq_truncqual)"""
         run_command(
             [
                 self.vsearch_path,
                 "--fastq_filter",
-                str(self.folders["B_merged"] / file),
+                str(files.merged),
                 "--fastq_truncqual",
                 str(self.config.quality_threshold),
                 "--fastqout",
-                str(self.folders["C_quality"] / f"{file}_QUAL.fastq"),
+                str(files.quality),
             ]
         )
+        self._require_output(files.quality, "品質截尾後沒有任何序列")
 
-    def _filter_length(self, file: str) -> None:
-        """過濾長度 (usearch -fastq_filter -fastq_minlen → vsearch 同名選項)"""
-        logger.info(f"過濾長度: {file}")
+    def _filter_length(self, files: SampleFiles) -> None:
+        """過濾長度 (原本的 usearch -fastq_filter -fastq_minlen)"""
         run_command(
             [
                 self.vsearch_path,
                 "--fastq_filter",
-                str(self.folders["C_quality"] / file),
+                str(files.quality),
                 "--fastq_minlen",
                 str(self.config.length_threshold),
                 "--fastaout",
-                str(self.folders["D_length"] / f"{file}_LENG.fasta"),
+                str(files.length),
                 "--fasta_width",
                 "0",
             ]
         )
+        self._require_output(
+            files.length, f"沒有任何序列的長度達到 {self.config.length_threshold} bp"
+        )
 
-    def _cluster(self, file: str) -> None:
-        """序列去重 (usearch -fastx_uniques → vsearch --fastx_uniques)"""
-        logger.info(f"聚類序列: {file}")
+    def _cluster(self, files: SampleFiles) -> None:
+        """序列去重 (原本的 usearch -fastx_uniques)"""
         run_command(
             [
                 self.vsearch_path,
                 "--fastx_uniques",
-                str(self.folders["D_length"] / file),
+                str(files.length),
                 "--fastaout",
-                str(self.folders["E_uniques"] / f"{file}_UNIQ.fasta"),
+                str(files.uniques),
                 "--sizeout",
                 "--relabel",
                 "Uniq",
@@ -1197,24 +1641,23 @@ class NGSProcessor:
                 "0",
             ]
         )
+        self._require_output(files.uniques, "去重後沒有任何序列")
 
-    def _create_otu(self, file: str) -> None:
-        """建立 ZOTU (usearch -unoise3 → vsearch --cluster_unoise + --uchime3_denovo)
+    def _create_otu(self, files: SampleFiles) -> None:
+        """建立 ZOTU (原本的 usearch -unoise3 → vsearch --cluster_unoise + --uchime3_denovo)
 
         usearch 的 unoise3 一個指令同時去噪與去嵌合體; vsearch 拆成兩步。
         兩步都必須加 --sizein: 少了它 vsearch 會把每條 unique 序列的豐度當成 1,
         去噪後的 size 變成「序列條數」而不是讀數, 依豐度比判斷的嵌合體偵測會完全失效
         (實測: 沒加時 0 個嵌合體, 加了之後 1 個, usearch 為 2 個)。
         """
-        logger.info(f"建立 OTU: {file}")
         with tempfile.TemporaryDirectory() as tmp:
-            # 中間檔放暫存資料夾: F_OTUs 之後會被整個列舉, 不能留下 ZOTU 以外的檔案
             denoised = Path(tmp) / "denoised.fasta"
             run_command(
                 [
                     self.vsearch_path,
                     "--cluster_unoise",
-                    str(self.folders["E_uniques"] / file),
+                    str(files.uniques),
                     "--sizein",
                     "--minsize",
                     UNOISE_MINSIZE,
@@ -1227,6 +1670,9 @@ class NGSProcessor:
                     "0",
                 ]
             )
+            self._require_output(
+                denoised, f"沒有任何 ZOTU: 沒有序列重複出現達 {UNOISE_MINSIZE} 次 (讀數太少)"
+            )
             run_command(
                 [
                     self.vsearch_path,
@@ -1234,263 +1680,82 @@ class NGSProcessor:
                     str(denoised),
                     "--sizein",
                     "--nonchimeras",
-                    str(self.folders["F_OTUs"] / f"{file}_ZOTU.fasta"),
+                    str(files.zotus),
                     "--relabel",
                     "Zotu",
                     "--fasta_width",
                     "0",
                 ]
             )
+        self._require_output(files.zotus, "去除嵌合體後沒有任何 ZOTU")
 
-    def _create_otu_table(self, merged_file: str, otu_file: str) -> None:
-        """建立 OTU 表格 (usearch -otutab → vsearch --usearch_global --otutabout)
+    def _create_otu_table(self, files: SampleFiles) -> None:
+        """建立 OTU 表格 (原本的 usearch -otutab → vsearch --usearch_global --otutabout)
 
-        vsearch 沒有 -mapout, 以 --userout query+target 產生相同內容的 read → ZOTU 對照表;
-        後續步驟靠 _map.txt / _table.txt 成對出現來取檔, 所以兩個檔都要輸出。
+        vsearch 沒有 -mapout, 以 --userout query+target 產生相同內容的 read → ZOTU 對照表。
         """
-        logger.info(f"建立 OTU 表格: {otu_file}")
-        otu_table_dir = self.folders["G_OTUtable"]
         run_command(
             [
                 self.vsearch_path,
                 "--usearch_global",
-                str(self.folders["B_merged"] / merged_file),
+                str(files.merged),
                 "--db",
-                str(self.folders["F_OTUs"] / otu_file),
+                str(files.zotus),
                 "--id",
                 OTUTAB_IDENTITY,
                 "--strand",
                 "plus",
                 "--otutabout",
-                str(otu_table_dir / f"{otu_file}_table.txt"),
+                str(files.otu_table),
                 "--userout",
-                str(otu_table_dir / f"{otu_file}_map.txt"),
+                str(files.otu_map),
                 "--userfields",
                 "query+target",
             ]
         )
+        self._require_output(files.otu_table, "沒有任何 read 對應到 ZOTU")
 
-    def _rename_otu_table(self, file: str) -> None:
-        """重新命名 OTU 表格
-
-        Rename OTU table.
-
-        Args:
-            file (str): 檔案名稱 / File name.
-        """
-        logger.info(f"重新命名 OTU 表格: {file}")
-        otu_table_dir = self.folders["G_OTUtable"]
-        old_file = otu_table_dir / file
-        new_name = otu_table_dir / f"{Path(file).stem}.txt"
-        old_file.rename(new_name)
-        logger.info(f"完成重新命名 OTU 表格: {file} -> {new_name.name}")
-
-    def _run_blast(self, file: str) -> None:
+    def _run_blast(self, files: SampleFiles) -> None:
         """執行 BLAST
 
         Run BLAST.
 
         Args:
-            file (str): 檔案名稱 / File name.
+            files (SampleFiles): 樣本的檔案路徑 / File paths of the sample.
         """
-        logger.info(f"執行 BLAST: {file}")
-        otu_dir = self.folders["F_OTUs"]
-        blast_dir = self.folders["H_blasts"]
-        db_display_name = self.database_selector
-        # 如果資料庫名稱以 "(Combined) " 開頭, 則去掉前綴以獲取實際資料庫名稱
-        if db_display_name.startswith("(Combined) "):
-            db_name = db_display_name.replace("(Combined) ", "", 1)
-        else:
-            db_name = db_display_name
-
         blast_cmd = [
             self.blastn_path,
             "-query",
-            str(otu_dir / file),
+            str(files.zotus),
             "-out",
-            str(blast_dir / f"{file}_blasted.txt"),
+            str(files.blast),
             "-db",
-            db_name,
+            get_database_name(self.database_selector),
             "-outfmt",
             "6 qseqid pident qcovs sscinames sacc",
             "-max_target_seqs",
             "3",
         ]
         run_command(blast_cmd, cwd=self.database_path)
-        logger.info(f"完成執行 BLAST: {file}")
 
-    def _combine_blast_results(self) -> None:
-        """合併 BLAST 結果
+    def _write_result(self, files: SampleFiles) -> None:
+        """整理 BLAST 結果與讀數, 輸出 Excel
 
-        Combine BLAST results.
-        """
-        logger.info("開始合併 BLAST 結果")
-        blast_dir = self.folders["H_blasts"]
-        otu_table_dir = self.folders["G_OTUtable"]
-        sorted_blasts_dir = self.folders["I_sorted_blasts"]
-
-        blast_files = sorted(blast_dir.glob("*.txt"))
-        otu_table_files = sorted(otu_table_dir.glob("*.txt"))
-
-        ref_path = self.config.ref_path
-        if not ref_path:
-            logger.warning("未找到參考檔案")
-            return
-
-        try:
-            df_ref = pd.read_excel(ref_path, engine="openpyxl")
-        except Exception as e:
-            logger.error(f"讀取參考檔案失敗: {e}")
-            return
-
-        logger.info(f"開始處理 {len(blast_files)} 個 BLAST 結果檔案")
-        for blast_file, otu_table_file in zip(blast_files, otu_table_files[1::2], strict=False):
-            self._process_single_blast_result(blast_file, otu_table_file, df_ref, sorted_blasts_dir)
-            gc.collect()
-        logger.info(f"完成合併 BLAST 結果 (共處理 {len(blast_files)} 個檔案)")
-        del df_ref
-        gc.collect()
-
-    def _process_single_blast_result(
-        self,
-        blast_file: Path,
-        otu_table_file: Path,
-        df_ref: pd.DataFrame,
-        sorted_blasts_dir: Path,
-    ) -> None:
-        """處理單一 BLAST 結果
-
-        Process single BLAST result.
+        Combine BLAST hits with read counts and write the Excel files.
 
         Args:
-            blast_file (Path): BLAST 檔案路徑 / BLAST file path.
-            otu_table_file (Path): OTU 表格檔案路徑 / OTU table file path.
-            df_ref (pd.DataFrame): 參考資料 DataFrame / Reference data DataFrame.
-            sorted_blasts_dir (Path): 排序後 BLAST 結果目錄 / Sorted BLAST results directory.
+            files (SampleFiles): 樣本的檔案路徑 / File paths of the sample.
         """
-        try:
-            original_data = pd.read_csv(
-                blast_file,
-                engine="python",
-                header=None,
-                sep="\t",
-                encoding="utf-8",
-                names=["OTU", "Identity", "Coverage", "Scientific_name", "Accession_number"],
+        table = build_result_table(read_blast_table(files.blast), read_otu_table(files.otu_table))
+        with pd.ExcelWriter(files.xlsx, engine="openpyxl") as writer:
+            table.style.apply(highlight_row, axis=1).to_excel(
+                writer, index=False, sheet_name="Sheet1"
             )
 
-            reads_data = pd.read_csv(
-                otu_table_file,
-                engine="python",
-                header=None,
-                sep="\t",
-                encoding="utf-8",
-                names=["OTU", "Reads"],
-                skiprows=1,
-            )
-            total_reads = reads_data.Reads.sum()
-
-            grouped_otu = original_data[original_data.Identity >= 97].reset_index(drop=True)
-            drop_filtered = original_data[original_data.Identity < 97].copy()
-            drop_filtered["Stat"] = "*FILTERED*"
-            drop_filtered = drop_filtered.drop_duplicates(
-                subset=["OTU", "Scientific_name"], keep="first"
-            )
-
-            grouped_otu["Stat"] = np.where(grouped_otu["OTU"].duplicated(), "*DUPE*", "")
-            drop_dupe = grouped_otu[grouped_otu.Stat == "*DUPE*"]
-            drop_dupe = drop_dupe.drop_duplicates(subset=["OTU", "Scientific_name"], keep="first")
-            clean_data = grouped_otu.drop_duplicates(subset=["OTU"], keep="first")
-
-            csv_data = pd.merge(clean_data, reads_data, on="OTU")
-            ratio = csv_data.Reads / float(total_reads)
-            csv_data.insert(7, column="Ratio", value=ratio)
-
-            main_data = pd.concat([csv_data, drop_dupe], axis=0, ignore_index=True)
-            main_data = main_data.sort_values(["OTU", "Stat"], ignore_index=True)
-
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore", category=FutureWarning)
-                main_data = (
-                    main_data.groupby("OTU")
-                    .apply(lambda x: x.drop_duplicates(subset=["Scientific_name"], keep="first"))
-                    .reset_index(drop=True)
+        if self.ref_table is not None:
+            table_zh = table.merge(self.ref_table, how="left", on="Scientific_name")
+            with pd.ExcelWriter(files.xlsx_zh, engine="openpyxl") as writer:
+                table_zh.style.apply(highlight_row, axis=1).to_excel(
+                    writer, index=False, sheet_name="Sheet1"
                 )
-
-            otus_with_valid_data = set(main_data["OTU"].unique())
-            all_filtered_otus = set(drop_filtered["OTU"].unique()) - otus_with_valid_data
-
-            filtered_with_reads = drop_filtered[drop_filtered["OTU"].isin(all_filtered_otus)].copy()
-            filtered_with_reads = filtered_with_reads.drop_duplicates(subset=["OTU"], keep="first")
-            filtered_with_reads = pd.merge(filtered_with_reads, reads_data, on="OTU")
-            ratio_filtered = filtered_with_reads.Reads / float(total_reads)
-            filtered_with_reads["Ratio"] = ratio_filtered
-
-            filtered_without_reads = drop_filtered[
-                ~drop_filtered["OTU"].isin(all_filtered_otus)
-            ].copy()
-            filtered_without_reads["Reads"] = np.nan
-            filtered_without_reads["Ratio"] = np.nan
-
-            all_filtered = pd.concat(
-                [filtered_with_reads, filtered_without_reads], axis=0, ignore_index=True
-            )
-
-            final_csv = pd.concat([main_data, all_filtered], axis=0, ignore_index=True)
-            final_csv = final_csv[
-                [
-                    "OTU",
-                    "Identity",
-                    "Coverage",
-                    "Scientific_name",
-                    "Stat",
-                    "Reads",
-                    "Ratio",
-                    "Accession_number",
-                ]
-            ]
-            final_csv = final_csv.sort_values("OTU", key=natsort.natsort_keygen())
-
-            final_csv["Scientific_name"] = final_csv["Scientific_name"].astype(str)
-            if "Scientific_name" in df_ref.columns:
-                df_ref["Scientific_name"] = df_ref["Scientific_name"].astype(str)
-
-            final_zh_csv = final_csv.merge(df_ref, how="left", on="Scientific_name")
-
-            final_csv_styled = final_csv.style.apply(highlight_row, axis=1)
-            final_zh_csv_styled = final_zh_csv.style.apply(highlight_row, axis=1)
-
-            # 使用 "." 分割檔案名稱, 取 [0] 作為樣本名稱
-            sample_name = otu_table_file.stem.split(".")[0]
-            excel_path1 = sorted_blasts_dir / f"{sample_name}.xlsx"
-            excel_path2 = sorted_blasts_dir / f"{sample_name}_zh_added.xlsx"
-
-            with pd.ExcelWriter(excel_path1, engine="openpyxl") as writer:
-                final_csv_styled.to_excel(writer, index=False, sheet_name="Sheet1")
-
-            with pd.ExcelWriter(excel_path2, engine="openpyxl") as writer:
-                final_zh_csv_styled.to_excel(writer, index=False, sheet_name="Sheet1")
-
-            del (
-                original_data,
-                reads_data,
-                grouped_otu,
-                drop_filtered,
-                drop_dupe,
-                clean_data,
-                csv_data,
-                main_data,
-                filtered_with_reads,
-                filtered_without_reads,
-                all_filtered,
-                final_csv,
-                final_zh_csv,
-                final_csv_styled,
-                final_zh_csv_styled,
-            )
-            gc.collect()
-
-            logger.info(f"已處理 BLAST 結果: {blast_file.name}")
-
-        except Exception as e:
-            logger.error(f"處理 BLAST 結果失敗 {blast_file.name}: {e}")
-            gc.collect()
+        logger.info(f"已輸出結果: {files.xlsx.name}")

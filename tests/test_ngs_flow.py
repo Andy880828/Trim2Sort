@@ -1,0 +1,358 @@
+"""NGS 流程中「不呼叫外部工具」的部分: 樣本配對、輸出資料夾、逐樣本結果、結果表
+
+這些都是結果會不會悄悄出錯的地方: 配錯樣本、殘留舊檔、失敗卻顯示成功、讀數憑空消失。
+"""
+
+from pathlib import Path
+import random
+import threading
+import tkinter as tk
+
+import pandas as pd
+import pytest
+
+from src import ngs
+from src.utils.background import BackgroundTask, TaskCancelled
+from src.utils.excel_utils import STAT_DUPE, STAT_FILTERED, STAT_NO_HIT
+
+
+def _paths(*names: str) -> list[Path]:
+    return [Path("samples") / name for name in names]
+
+
+# ---------- 樣本配對 ----------
+
+
+def test_pairing_uses_names_not_folder_order() -> None:
+    files = _paths(
+        "SXT-3aL-1_BXA66618-1231_L1_R2.fastq",
+        "3CH.R1.clean.fastq",
+        "ZB_1.fq.gz",
+        "SXT-3aL-1_BXA66618-1231_L1_R1.fastq",
+        "ZB_2.fq.gz",
+        "3CH.R2.clean.fastq",
+    )
+    random.Random(0).shuffle(files)
+    samples = ngs.pair_samples(files)
+
+    assert [(s.name, s.r1.name, s.r2.name) for s in samples] == [
+        ("3CH", "3CH.R1.clean.fastq", "3CH.R2.clean.fastq"),
+        (
+            "SXT-3aL-1_BXA66618-1231_L1",
+            "SXT-3aL-1_BXA66618-1231_L1_R1.fastq",
+            "SXT-3aL-1_BXA66618-1231_L1_R2.fastq",
+        ),
+        ("ZB", "ZB_1.fq.gz", "ZB_2.fq.gz"),
+    ]
+
+
+def test_sample_names_with_dots_stay_distinct() -> None:
+    """原本取第一個句點之前當樣本名, Site.1 與 Site.2 會寫成同一個 xlsx"""
+    samples = ngs.pair_samples(
+        _paths("Site.1_R1.fastq", "Site.1_R2.fastq", "Site.2_R1.fastq", "Site.2_R2.fastq")
+    )
+    assert [s.name for s in samples] == ["Site.1", "Site.2"]
+
+
+def test_unpaired_and_unrecognized_files_are_rejected() -> None:
+    """多一個檔案時不可照排序硬配: 原本會讓後面所有樣本的 R1 / R2 錯位"""
+    with pytest.raises(ngs.SamplePairingError) as error:
+        ngs.pair_samples(
+            _paths("A_R1.fastq", "A_R2.fastq", "B_R1.fastq", "Undetermined.fastq", "C_R2.fastq")
+        )
+    message = str(error.value)
+    assert "B_R1.fastq: 找不到對應的 R2 檔" in message
+    assert "C_R2.fastq: 找不到對應的 R1 檔" in message
+    assert "Undetermined.fastq" in message
+
+
+def test_duplicate_sample_names_are_rejected() -> None:
+    with pytest.raises(ngs.SamplePairingError, match="樣本名稱都是「3CH」"):
+        ngs.pair_samples(
+            _paths(
+                "3CH.R1.clean.fastq", "3CH.R2.clean.fastq", "3CH.R1.raw.fastq", "3CH.R2.raw.fastq"
+            )
+        )
+
+
+def test_empty_folder_is_rejected() -> None:
+    with pytest.raises(ngs.SamplePairingError, match="沒有序列檔"):
+        ngs.pair_samples([])
+
+
+def test_sample_files_are_derived_from_the_sample(tmp_path: Path) -> None:
+    folders = {name: tmp_path / name for name in ngs.OUTPUT_FOLDERS}
+    a, b = ngs.pair_samples(_paths("A_R1.fastq", "A_R2.fastq", "B_R1.fastq", "B_R2.fastq"))
+    files_a, files_b = ngs.SampleFiles.plan(a, folders), ngs.SampleFiles.plan(b, folders)
+    assert files_a.xlsx.name == "A.xlsx"
+    assert files_a.otu_table.name.startswith("A_R1.fastq")
+    assert files_a.blast.name.startswith("A_R1.fastq")
+    # 兩個樣本的任何一個輸出檔都不可相同
+    fields = [f for f in vars(files_a) if f != "sample"]
+    assert all(getattr(files_a, f) != getattr(files_b, f) for f in fields)
+
+
+# ---------- 輸出資料夾 ----------
+
+
+def test_prepare_output_folders_removes_previous_results(tmp_path: Path) -> None:
+    old = tmp_path / "I_sorted_blasts" / "old.xlsx"
+    old.parent.mkdir()
+    old.write_text("上一次的結果")
+    folders = ngs.prepare_output_folders(tmp_path)
+    assert not old.exists()
+    assert set(folders) == set(ngs.OUTPUT_FOLDERS)
+    assert all(folder.is_dir() for folder in folders.values())
+
+
+def test_prepare_output_folders_reports_files_it_cannot_remove(tmp_path: Path) -> None:
+    """舊結果刪不掉 (例如還開在 Excel 裡) 時要停下來說明, 不可吞掉錯誤繼續分析"""
+    locked = tmp_path / "I_sorted_blasts" / "open_in_excel.xlsx"
+    locked.parent.mkdir()
+    locked.write_text("x")
+    with locked.open("rb"), pytest.raises(ngs.OutputFolderError, match=r"open_in_excel\.xlsx"):
+        ngs.prepare_output_folders(tmp_path)
+
+
+# ---------- 逐樣本結果 ----------
+
+
+def _processor(tmp_path: Path) -> ngs.NGSProcessor:
+    config = ngs.NGSConfig()
+    config.ref_path = ""
+    return ngs.NGSProcessor(
+        cutadapt_path="",
+        vsearch_path="",
+        blastn_path="",
+        database_path="",
+        database_selector="db",
+        config=config,
+        folders={name: tmp_path / name for name in ngs.OUTPUT_FOLDERS},
+    )
+
+
+def test_one_bad_sample_does_not_stop_or_hide_behind_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一個樣本失敗、一個沒有資料、一個正常: 三種結果都要分別回報, 且只有正常的走完全程"""
+    processor = _processor(tmp_path)
+    calls: list[tuple[str, str]] = []
+
+    def step(label: str):
+        def run(files: ngs.SampleFiles) -> None:
+            name = files.sample.name
+            calls.append((label, name))
+            if label == "_merge_pairs" and name == "empty":
+                raise ngs.EmptyResultError("沒有任何 read 對合併成功")
+            if label == "_cluster" and name == "broken":
+                raise RuntimeError("vsearch 崩潰\n第二行不該出現在總結")
+
+        return run
+
+    for label in (
+        "_trim_primers",
+        "_merge_pairs",
+        "_quality_control",
+        "_filter_length",
+        "_cluster",
+        "_create_otu",
+        "_create_otu_table",
+        "_run_blast",
+        "_write_result",
+    ):
+        monkeypatch.setattr(processor, label, step(label))
+
+    samples = [
+        ngs.Sample(n, Path(f"{n}_R1.fastq"), Path(f"{n}_R2.fastq"))
+        for n in ("ok", "empty", "broken")
+    ]
+    report = processor.run_analysis(samples)
+
+    by_name = {o.sample: o for o in report.outcomes}
+    assert by_name["ok"].status is ngs.SampleStatus.OK
+    assert by_name["empty"].status is ngs.SampleStatus.EMPTY
+    assert by_name["broken"].status is ngs.SampleStatus.FAILED
+    assert "序列去重" in by_name["broken"].detail and "第二行" not in by_name["broken"].detail
+    assert not report.all_ok
+    summary = report.summary()
+    assert "完成 1" in summary and "沒有結果 1" in summary and "失敗 1" in summary
+    # 停下來的樣本不可再被後面的步驟處理
+    assert ("_quality_control", "empty") not in calls
+    assert ("_create_otu", "broken") not in calls
+    assert ("_write_result", "ok") in calls
+
+
+def test_missing_ref_is_reported_not_silently_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """沒有 ref 檔時原本整批不產生任何 Excel 卻顯示 Success; 現在照常分析並明講少了中文名版本"""
+    processor = _processor(tmp_path)
+    for label in (
+        "_trim_primers",
+        "_merge_pairs",
+        "_quality_control",
+        "_filter_length",
+        "_cluster",
+        "_create_otu",
+        "_create_otu_table",
+        "_run_blast",
+        "_write_result",
+    ):
+        monkeypatch.setattr(processor, label, lambda _files: None)
+    report = processor.run_analysis([ngs.Sample("s", Path("s_R1.fastq"), Path("s_R2.fastq"))])
+    assert report.outcomes[0].status is ngs.SampleStatus.OK
+    assert any("_zh_added.xlsx" in warning for warning in report.warnings)
+    assert not report.all_ok
+
+
+def test_cancel_stops_before_the_next_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    processor = _processor(tmp_path)
+    cancel = threading.Event()
+    monkeypatch.setattr(processor, "_trim_primers", lambda _files: cancel.set())
+    monkeypatch.setattr(processor, "_merge_pairs", lambda _files: pytest.fail("取消後不應再執行"))
+    with pytest.raises(TaskCancelled):
+        processor.run_analysis(
+            [ngs.Sample("s", Path("s_R1.fastq"), Path("s_R2.fastq"))], cancel=cancel
+        )
+
+
+def test_ref_with_duplicate_names_does_not_duplicate_rows(tmp_path: Path) -> None:
+    ref = tmp_path / "ref.xlsx"
+    pd.DataFrame(
+        {"Scientific_name": ["Aus bus", "Aus bus", "Cus dus"], "Chinese_name": ["甲", "甲二", "丙"]}
+    ).to_excel(ref, index=False)
+    processor = _processor(tmp_path)
+    processor.config.ref_path = str(ref)
+    notes = processor._load_ref_table()
+    assert processor.ref_table is not None
+    assert list(processor.ref_table["Chinese_name"]) == ["甲", "丙"]
+    assert any("1 筆重複" in note for note in notes)
+
+
+# ---------- 結果表 ----------
+
+
+def _blast_file(tmp_path: Path, rows: list[tuple[str, float, int, str, str]]) -> Path:
+    path = tmp_path / "blast.txt"
+    path.write_text("".join("\t".join(map(str, row)) + "\n" for row in rows), encoding="utf-8")
+    return path
+
+
+def _reads(counts: dict[str, int]) -> pd.DataFrame:
+    return pd.DataFrame({"OTU": list(counts), "Reads": list(counts.values())})
+
+
+def test_result_table_marks_dupe_filtered_and_no_hit(tmp_path: Path) -> None:
+    blast = ngs.read_blast_table(
+        _blast_file(
+            tmp_path,
+            [
+                ("Zotu1", 100.0, 100, "Aus bus", "AB1"),
+                ("Zotu1", 99.0, 100, "Aus cus", "AB2"),
+                ("Zotu1", 98.0, 100, "Aus bus", "AB3"),
+                ("Zotu1", 90.0, 95, "Gus hus", "AB7"),
+                ("Zotu2", 95.0, 100, "Cus dus", "AB4"),
+                ("Zotu2", 90.0, 98, "Eus fus", "AB5"),
+                ("Zotu4", 100.0, 100, "N/A", "AB6"),
+            ],
+        )
+    )
+    table = ngs.build_result_table(
+        blast, _reads({"Zotu1": 60, "Zotu2": 30, "Zotu3": 5, "Zotu4": 5})
+    )
+
+    assert list(table.columns) == ngs.RESULT_COLUMNS
+    rows = {(r.OTU, r.Scientific_name): r for r in table.itertuples()}
+    assert set(rows) == {
+        ("Zotu1", "Aus bus"),
+        ("Zotu1", "Aus cus"),
+        ("Zotu2", "Cus dus"),
+        ("Zotu1", "Gus hus"),
+        ("Zotu3", ""),
+        ("Zotu4", "N/A"),
+    }
+    assert rows["Zotu1", "Aus bus"].Reads == 60 and rows["Zotu1", "Aus bus"].Stat == ""
+    assert rows["Zotu1", "Aus cus"].Stat == STAT_DUPE and pd.isna(rows["Zotu1", "Aus cus"].Reads)
+    assert rows["Zotu2", "Cus dus"].Stat == STAT_FILTERED and rows["Zotu2", "Cus dus"].Reads == 30
+    # 已有達標比對的 ZOTU, 未達標的其他比對列為 *FILTERED* 但不帶讀數
+    assert rows["Zotu1", "Gus hus"].Stat == STAT_FILTERED
+    assert pd.isna(rows["Zotu1", "Gus hus"].Reads)
+    # 整條都未達標的 ZOTU 只保留第一筆比對 (Eus fus 不列出)
+    # 有讀數但沒有任何比對的 ZOTU 要列出來, 否則它的 5% 讀數會憑空消失
+    assert rows["Zotu3", ""].Stat == STAT_NO_HIT and rows["Zotu3", ""].Reads == 5
+    # BLAST 查不到物種名時的 "N/A" 要原樣保留, 不可變成 nan
+    assert rows["Zotu4", "N/A"].Reads == 5
+    assert table["Reads"].sum() == 100
+    assert table["Ratio"].sum() == pytest.approx(1.0)
+
+
+def test_result_table_when_blast_found_nothing(tmp_path: Path) -> None:
+    """BLAST 完全沒有比對時原本會因讀不到空檔而整個樣本沒有 Excel"""
+    empty = tmp_path / "blast.txt"
+    empty.write_text("")
+    table = ngs.build_result_table(ngs.read_blast_table(empty), _reads({"Zotu1": 7, "Zotu2": 3}))
+    assert list(table["Stat"]) == [STAT_NO_HIT, STAT_NO_HIT]
+    assert list(table["Reads"]) == [7, 3]
+    assert table["Ratio"].sum() == pytest.approx(1.0)
+
+
+# ---------- 背景工作 ----------
+
+
+# 整個模組共用一個 Tk: 同一個行程內反覆建立 / 銷毀 Tk 在 Windows 上會隨機失敗
+@pytest.fixture(scope="module")
+def tk_root():
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("沒有可用的顯示環境")
+    root.withdraw()
+    yield root
+    root.destroy()
+
+
+def _run_task(root: tk.Tk, work) -> dict[str, list]:
+    events: dict[str, list] = {"progress": [], "done": [], "error": [], "cancelled": []}
+    task = BackgroundTask(
+        root,
+        work=work,
+        on_progress=events["progress"].append,
+        on_done=events["done"].append,
+        on_error=events["error"].append,
+        on_cancelled=lambda: events["cancelled"].append(True),
+    )
+    task.start()
+    deadline = threading.Event()
+    timer = threading.Timer(10, deadline.set)
+    timer.start()
+    while task.running and not deadline.is_set():
+        root.update()
+    timer.cancel()
+    assert not task.running, "背景工作逾時未結束"
+    return events
+
+
+def test_background_task_reports_progress_and_result(tk_root: tk.Tk) -> None:
+    def work(report, _cancel):
+        report("步驟 1")
+        report("步驟 2")
+        return 42
+
+    events = _run_task(tk_root, work)
+    assert events["progress"] == ["步驟 1", "步驟 2"]
+    assert events["done"] == [42]
+    assert not events["error"] and not events["cancelled"]
+
+
+def test_background_task_delivers_errors_and_cancellation(tk_root: tk.Tk) -> None:
+    def failing(_report, _cancel):
+        raise RuntimeError("壞掉了")
+
+    events = _run_task(tk_root, failing)
+    assert [str(e) for e in events["error"]] == ["壞掉了"] and not events["done"]
+
+    def cancelled(_report, _cancel):
+        raise TaskCancelled
+
+    events = _run_task(tk_root, cancelled)
+    assert events["cancelled"] == [True] and not events["done"] and not events["error"]
