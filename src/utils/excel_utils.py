@@ -55,12 +55,24 @@ class Reference:
     species: 第一個工作表, 以 Scientific_name 對照中文名、科名等。
     genera: `genus` 工作表 (Genus / Family / Family_cn); 舊格式的對照表沒有這一張。
     generated_at: `about` 工作表記錄的產生時間; 舊格式沒有, 為 None (代表「不知道」, 不是「很新」)。
+    supplement_rows: 套用了幾筆使用者補充表的資料 (沒有補充表時為 0)。
     """
 
     path: Path
     species: pd.DataFrame
     genera: pd.DataFrame | None
     generated_at: datetime | None
+    supplement_rows: int = 0
+
+    def info_notes(self, today: datetime | None = None) -> list[str]:
+        """放進分析總結的提醒 (不是警告): 補充表套用筆數、對照表是否該更新"""
+        notes: list[str] = []
+        if self.supplement_rows:
+            notes.append(tr("補充表套用 {count} 筆", count=self.supplement_rows))
+        stale = self.staleness_note(today)
+        if stale:
+            notes.append(stale)
+        return notes
 
     def annotate(self, table: pd.DataFrame) -> pd.DataFrame:
         """把對照表的欄位併到結果表 (以 Scientific_name 對照)
@@ -90,19 +102,72 @@ class Reference:
         Explain why the table may be out of date, or None when no reminder is needed.
         """
         if self.generated_at is None:
-            return tr(
-                "這份中文名對照表沒有記錄產生日期 (舊格式), 無法判斷是否過期; "
-                "更新方式見使用說明的「中文名對照表」"
-            )
+            return tr("中文名對照表沒有產生日期 (舊格式), 無法判斷是否過期")
         age = ((today or datetime.now()) - self.generated_at).days
         if age <= REF_STALE_AFTER_DAYS:
             return None
         return tr(
-            "中文名對照表產生於 {date}, 已經 {days} 天沒有更新; 學名與中文名會隨分類修訂而過時, "
-            "更新方式見使用說明的「中文名對照表」",
+            "中文名對照表產生於 {date}, 已 {days} 天未更新; 更新方式見使用說明",
             date=self.generated_at.strftime("%Y-%m-%d"),
             days=age,
         )
+
+
+def apply_supplement(
+    species: pd.DataFrame, supplement_path: Path
+) -> tuple[pd.DataFrame, int, list[str]]:
+    """把使用者的補充表疊到內建的對照表上, 回傳 (結果, 套用筆數, 警告)
+
+    Overlay the user's supplement on the built-in table.
+
+    內建的表會被更新腳本重建, 使用者自己的修改放在補充表才不會被洗掉:
+    - 以 Scientific_name 對照; 補充表有填的格子蓋過內建的值, 留空的格子沿用內建的值。
+    - 內建沒有的學名整列加入。
+    - 補充表讀不到或格式不對時不套用, 並回報警告 (使用者以為自己的修改有生效, 不能默默略過)。
+    """
+    try:
+        extra = pd.read_excel(supplement_path, engine="openpyxl", dtype=str)
+    except Exception as e:
+        logger.exception(tr("讀取補充表失敗: {path}", path=supplement_path))
+        return (
+            species,
+            0,
+            [tr("補充表讀取失敗, 這次沒有套用: {path} ({error})", path=supplement_path, error=e)],
+        )
+    if "Scientific_name" not in extra.columns:
+        return (
+            species,
+            0,
+            [tr("補充表沒有 Scientific_name 欄位, 這次沒有套用: {path}", path=supplement_path)],
+        )
+
+    warnings_: list[str] = []
+    extra = extra.apply(lambda column: column.str.strip())
+    extra = extra[extra["Scientific_name"].notna() & (extra["Scientific_name"] != "")]
+    duplicated = int(extra["Scientific_name"].duplicated().sum())
+    if duplicated:
+        extra = extra.drop_duplicates(subset=["Scientific_name"], keep="first")
+        warnings_.append(
+            tr("補充表有 {count} 筆重複的 Scientific_name, 只採用各自的第一筆", count=duplicated)
+        )
+    unknown = [column for column in extra.columns if column not in species.columns]
+    if unknown:
+        warnings_.append(
+            tr("補充表有對照表沒有的欄位, 已略過: {columns}", columns=", ".join(unknown))
+        )
+        extra = extra.drop(columns=unknown)
+    if extra.empty:
+        return species, 0, warnings_
+
+    merged = species.set_index("Scientific_name")
+    overlay = extra.set_index("Scientific_name")
+    new_names = overlay.index.difference(merged.index)
+    merged = merged.reindex(merged.index.append(new_names))
+    for column in overlay.columns:
+        values = overlay[column].replace("", pd.NA).dropna()
+        merged[column] = merged[column].astype(object)
+        merged.loc[values.index, column] = values
+    return merged.reset_index(), len(overlay), warnings_
 
 
 def _read_generated_at(sheets: dict[str, pd.DataFrame]) -> datetime | None:
@@ -120,7 +185,9 @@ def _read_generated_at(sheets: dict[str, pd.DataFrame]) -> datetime | None:
         return None
 
 
-def load_reference(ref_path: str | Path | None) -> tuple[Reference | None, list[str]]:
+def load_reference(
+    ref_path: str | Path | None, supplement_path: Path | None = None
+) -> tuple[Reference | None, list[str]]:
     """讀取中文名對照表 (ref), NGS 與 Sanger 共用
 
     Load the Chinese-name reference table shared by the NGS and Sanger workflows.
@@ -130,6 +197,7 @@ def load_reference(ref_path: str | Path | None) -> tuple[Reference | None, list[
 
     Args:
         ref_path (str | Path | None): ref 檔路徑, 空值表示未設定 / Reference file path.
+        supplement_path (Path | None): 使用者的補充表; None 或檔案不存在時不套用 / User supplement.
 
     Returns:
         tuple[Reference | None, list[str]]: (對照表或 None, 要告知使用者的說明)
@@ -172,10 +240,15 @@ def load_reference(ref_path: str | Path | None) -> tuple[Reference | None, list[
     if genera is not None and not {"Genus", "Family", "Family_cn"} <= set(genera.columns):
         notes.append(tr("中文名對照表的 genus 工作表欄位不完整, 這次不使用屬對科的對照"))
         genera = None
+    supplement_rows = 0
+    if supplement_path is not None and supplement_path.is_file():
+        ref, supplement_rows, supplement_warnings = apply_supplement(ref, supplement_path)
+        notes.extend(supplement_warnings)
     reference = Reference(
         path=Path(ref_path),
         species=ref,
         genera=genera,
         generated_at=_read_generated_at(sheets),
+        supplement_rows=supplement_rows,
     )
     return reference, notes

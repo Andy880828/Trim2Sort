@@ -85,6 +85,17 @@ def find_latest_ref_file() -> str:
     return ""
 
 
+def get_user_ref_path() -> Path:
+    """使用者自己的補充表 (docs/custom_ref.xlsx)
+
+    The user's own supplement to the reference table.
+
+    檔名刻意不以 ref_ 開頭: find_latest_ref_file 與更新腳本都只認 ref_*.xlsx,
+    補充表不能被當成內建的對照表, 也不進 git (程式更新時才不會被蓋掉或擋住更新)。
+    """
+    return get_project_root() / "docs" / "custom_ref.xlsx"
+
+
 def get_primer_path(primer_name: str) -> Path:
     """取得 Primer 檔案路徑
 

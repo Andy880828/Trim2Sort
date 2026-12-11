@@ -19,6 +19,7 @@ from src.utils.excel_utils import (
     STAT_FILTERED,
     STAT_NO_HIT,
     Reference,
+    apply_supplement,
     load_reference,
 )
 
@@ -564,7 +565,7 @@ def test_staleness_note_distinguishes_fresh_old_and_unknown() -> None:
     fresh = _reference(today - timedelta(days=REF_STALE_AFTER_DAYS))
     old = _reference(today - timedelta(days=REF_STALE_AFTER_DAYS + 1))
     assert fresh.staleness_note(today) is None
-    assert "沒有更新" in (old.staleness_note(today) or "")
+    assert "天未更新" in (old.staleness_note(today) or "")
     assert "無法判斷是否過期" in (_reference(None).staleness_note(today) or "")
 
 
@@ -594,3 +595,72 @@ def test_stale_reference_is_a_note_not_a_warning(tmp_path: Path) -> None:
     )
     assert report.all_ok
     assert "對照表該更新了" in report.summary()
+
+
+# ---------- 使用者的補充表 ----------
+
+
+def _write_supplement(path: Path, rows: dict[str, list[str | None]]) -> Path:
+    pd.DataFrame(rows).to_excel(path, index=False)
+    return path
+
+
+def test_supplement_overrides_filled_cells_and_adds_new_species(tmp_path: Path) -> None:
+    """補充表有填的格子蓋過內建的值; 留空的沿用內建; 內建沒有的學名整列加入"""
+    supplement = _write_supplement(
+        tmp_path / "custom_ref.xlsx",
+        {
+            "Scientific_name": [" Seriola rivoliana ", "Gadus morhua"],
+            "Scientific_name_cn": ["我的名字", "大西洋鱈"],
+            "Family_cn": [None, "鱈科"],
+        },
+    )
+    species, applied, warnings_ = apply_supplement(_reference().species, supplement)
+    rows = species.set_index("Scientific_name")
+    assert applied == 2 and not warnings_
+    assert rows.loc["Seriola rivoliana", "Scientific_name_cn"] == "我的名字"
+    assert rows.loc["Seriola rivoliana", "Family_cn"] == "鰺科"  # 留空: 沿用內建
+    assert rows.loc["Gadus morhua", "Scientific_name_cn"] == "大西洋鱈"
+    assert pd.isna(rows.loc["Gadus morhua", "Family"])
+    assert not species["Scientific_name"].duplicated().any()
+
+
+def test_broken_supplement_is_reported_not_silently_skipped(tmp_path: Path) -> None:
+    """使用者以為自己的修改有生效: 讀不到或格式不對都要講出來"""
+    built_in = _reference().species
+    no_key = _write_supplement(tmp_path / "a.xlsx", {"Chinese": ["甲"]})
+    species, applied, warnings_ = apply_supplement(built_in, no_key)
+    assert applied == 0 and "Scientific_name" in warnings_[0] and species.equals(built_in)
+
+    garbage = tmp_path / "b.xlsx"
+    garbage.write_text("not an xlsx", encoding="utf-8")
+    species, applied, warnings_ = apply_supplement(built_in, garbage)
+    assert applied == 0 and "讀取失敗" in warnings_[0] and species.equals(built_in)
+
+    extra = _write_supplement(
+        tmp_path / "c.xlsx",
+        {"Scientific_name": ["A b", "A b"], "Scientific_name_cn": ["一", "二"], "Note": ["x", "y"]},
+    )
+    species, applied, warnings_ = apply_supplement(built_in, extra)
+    assert applied == 1 and len(warnings_) == 2  # 重複、多餘欄位各一則
+    assert species.set_index("Scientific_name").loc["A b", "Scientific_name_cn"] == "一"
+    assert "Note" not in species.columns
+
+
+def test_load_reference_applies_supplement_and_reports_it(tmp_path: Path) -> None:
+    ref = tmp_path / "ref.xlsx"
+    _reference().species.to_excel(ref, index=False)
+    supplement = _write_supplement(
+        tmp_path / "custom_ref.xlsx",
+        {"Scientific_name": ["Seriola rivoliana"], "Scientific_name_cn": ["我的名字"]},
+    )
+    reference, notes = load_reference(ref, supplement)
+    assert reference is not None and not notes
+    assert reference.supplement_rows == 1
+    assert "補充表套用 1 筆" in reference.info_notes()
+    table = reference.annotate(pd.DataFrame({"Scientific_name": ["Seriola rivoliana"]}))
+    assert table.loc[0, "Scientific_name_cn"] == "我的名字"
+
+    # 沒有補充表 (檔案不存在) 時不套用, 也不提醒
+    plain, notes = load_reference(ref, tmp_path / "missing.xlsx")
+    assert plain is not None and plain.supplement_rows == 0 and not notes

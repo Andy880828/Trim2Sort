@@ -34,7 +34,7 @@ from src.utils.excel_utils import (
 )
 from src.utils.i18n import N_, tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import find_latest_ref_file, get_icon_path
+from src.utils.path_utils import find_latest_ref_file, get_icon_path, get_user_ref_path
 from src.utils.sequence_utils import IUPAC_BASES, reverse_complement
 from src.utils.subprocess_utils import WORKER_THREADS, describe_error, run_command
 from src.utils.tools import (
@@ -1597,9 +1597,9 @@ class NGSProcessor:
             (N_("BLAST 比對"), self._run_blast),
             (N_("整理結果"), self._write_result),
         ]
-        self.reference, ref_notes = load_reference(self.config.ref_path)
+        self.reference, ref_notes = load_reference(self.config.ref_path, get_user_ref_path())
         warnings_: list[str] = list(ref_notes)
-        stale = self.reference.staleness_note() if self.reference is not None else None
+        info = self.reference.info_notes() if self.reference is not None else []
         active = [SampleFiles.plan(sample, self.folders) for sample in samples]
         stopped: dict[str, SampleOutcome] = {}
 
@@ -1666,7 +1666,7 @@ class NGSProcessor:
         return AnalysisReport(
             outcomes=outcomes,
             warnings=tuple(warnings_),
-            notes=(stale,) if stale else (),
+            notes=tuple(info),
             result_dir=self.folders["I_sorted_blasts"],
         )
 

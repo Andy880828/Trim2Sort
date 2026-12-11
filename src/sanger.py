@@ -24,6 +24,7 @@ from src.utils.path_utils import (
     get_icon_path,
     get_primer_path,
     get_project_root,
+    get_user_ref_path,
 )
 from src.utils.sequence_utils import reverse_complement
 from src.utils.subprocess_utils import WORKER_THREADS, describe_error, run_command
@@ -422,8 +423,8 @@ def run_sanger_analysis(
     table, unmatched = build_sanger_result(blasted_txt, [sanger_sample_id(f) for f in ab1_files])
     table.to_excel(result_file, engine="openpyxl", index=False)
 
-    reference, warnings_ = load_reference(find_latest_ref_file())
-    stale = reference.staleness_note() if reference is not None else None
+    reference, warnings_ = load_reference(find_latest_ref_file(), get_user_ref_path())
+    info = reference.info_notes() if reference is not None else []
     if reference is None:
         zh_path: Path | None = None
     else:
@@ -438,7 +439,7 @@ def run_sanger_analysis(
         result_file=result_file,
         zh_file=zh_path,
         warnings=tuple(warnings_),
-        notes=(stale,) if stale else (),
+        notes=tuple(info),
     )
 
 

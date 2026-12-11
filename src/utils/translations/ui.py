@@ -1,14 +1,25 @@
 """英文翻譯: src/sanger.py、src/main.py、src/utils/ui_*.py、src/utils/background.py"""
 
 UI: dict[str, str] = {
-    "這份中文名對照表沒有記錄產生日期 (舊格式), 無法判斷是否過期; 更新方式見使用說明的「中文名對照表」": (
-        "This Chinese name table has no generation date (old format), so its age is unknown; "
-        'see "Chinese name table" in the guide for how to update it'
+    "中文名對照表沒有產生日期 (舊格式), 無法判斷是否過期": (
+        "The Chinese name table has no generation date (old format); its age is unknown"
     ),
-    "中文名對照表產生於 {date}, 已經 {days} 天沒有更新; 學名與中文名會隨分類修訂而過時, 更新方式見使用說明的「中文名對照表」": (
-        "The Chinese name table was generated on {date} and has not been updated for {days} days; "
-        "scientific and Chinese names go out of date as taxonomy is revised - "
-        'see "Chinese name table" in the guide for how to update it'
+    "中文名對照表產生於 {date}, 已 {days} 天未更新; 更新方式見使用說明": (
+        "The Chinese name table was generated on {date}, {days} days ago; see the guide for how to update it"
+    ),
+    "補充表套用 {count} 筆": "Supplement table: {count} rows applied",
+    "讀取補充表失敗: {path}": "Failed to read the supplement table: {path}",
+    "補充表讀取失敗, 這次沒有套用: {path} ({error})": (
+        "The supplement table could not be read and was not applied: {path} ({error})"
+    ),
+    "補充表沒有 Scientific_name 欄位, 這次沒有套用: {path}": (
+        "The supplement table has no Scientific_name column and was not applied: {path}"
+    ),
+    "補充表有 {count} 筆重複的 Scientific_name, 只採用各自的第一筆": (
+        "The supplement table has {count} duplicated Scientific_name rows; only the first of each is used"
+    ),
+    "補充表有對照表沒有的欄位, 已略過: {columns}": (
+        "Columns in the supplement table that the reference table does not have were ignored: {columns}"
     ),
     "中文名對照表的產生日期無法辨識: {value}": "Unrecognized generation date in the Chinese name table: {value}",
     "中文名對照表的 genus 工作表欄位不完整, 這次不使用屬對科的對照": (

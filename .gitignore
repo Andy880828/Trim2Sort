@@ -41,3 +41,6 @@ dependencies/**/*.bak
 # 外部執行檔由 src/utils/tools.py 依 dependencies/tools.toml 下載, 不進 git
 dependencies/vsearch/
 dependencies/blast+/
+
+# 使用者自己的中文名補充表 (見 src/utils/path_utils.py 的 get_user_ref_path)
+docs/custom_ref.xlsx
