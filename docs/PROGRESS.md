@@ -5,7 +5,7 @@
 ## §0 接手速覽
 
 - **分支**：`feat/tool-management`（由 `main@d668480` 分出，未 push、未合併回 main）。
-- **驗證基準**：`uv run pytest` 76 passed；`uv run ruff check .` 與 `uv run ruff format --check .` 皆通過。
+- **驗證基準**：`uv run pytest` 81 passed；`uv run ruff check .` 與 `uv run ruff format --check .` 皆通過。
 - **現況**：外部工具只剩 cutadapt（uv）、vsearch、BLAST+（自動下載）；git 裡只追蹤 `dependencies/tools.toml`。
 - **動手前只要讀**：本檔的進度表與「已知未覆蓋」；工具相關改動先讀 `dependencies/tools.toml` 開頭的註解。
 
@@ -37,7 +37,7 @@
 | ✅ 完成並驗證 | 結果表列出無比對的 ZOTU | `*NO HIT*` 列；`N/A` 原樣保留；同一 ZOTU 內列順序固定 | 3 個真實樣本與改寫前輸出比對：扣掉 NO HIT 列後內容相同，Ratio 加總由 0.99／0.78／0.17 變為 1 |
 | ✅ 完成並驗證 | Sanger 輸出與提示 | 檔名不覆蓋、成功有總結、分析前檢查資料庫與樣本編號 | `pytest tests/test_sanger_flow.py`；公開 ab1 範例經 GUI 路徑實跑兩次 |
 | ✅ 完成並驗證 | 雜項 | versions.txt 記參數、LOG 輪替、刪除 `zh_adder.py` 與空操作步驟、簡併鹼基反向互補、設定值驗證、`.gz` 輸入 | `pytest -k "degenerate or config_values or rotated or gzipped"` |
-| 🔄 進行中 | MitoFish 建庫 | 多重 accession 標頭改以第一個查得到 taxid 的為 ID；跨物種清單輸出 `_multi_taxid.tsv` | `pytest -k makeblastdb` 3 passed；mitofishdb.fa 完整建庫結果待補 |
+| ✅ 完成並驗證 | MitoFish 建庫 | 多重 accession 標頭改以第一個查得到 taxid 的為 ID；跨物種清單輸出 `_multi_taxid.tsv` | `pytest -k makeblastdb` 3 passed；mitofishdb.fa 完整建庫成功（22 分鐘）：556,636 條序列全部入庫，改寫 85,503 條標頭（4 條改用非第一個、50 條查不到 taxid），清單 8,287 筆；抽查 KF929850→*Epinephelus guttatus*、KM360366→*Petrochromis famula* |
 
 ## 採用 VSEARCH 前的比對結果
 
