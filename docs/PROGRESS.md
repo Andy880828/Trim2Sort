@@ -4,6 +4,24 @@
 
 ## §0 接手速覽（交接於 2026-12-12）
 
+**中斷點（2026-12-12 凌晨，用量上限，三個子 agent 被主線中途停止）**
+
+分支 `feat/ref-layers`，最後一筆 commit 是「新增使用者補充表, 版本 4.5.0」。**工作樹裡有三包做到一半、未驗收、未提交的改動，接手時逐包判斷要續做還是 `git checkout` 還原：**
+
+1. 對照表規則（`scripts/update_ref.py`、`tests/test_update_ref.py`、`translations/core.py`、可能含 `docs/ref_20261212.xlsx`）：
+   使用者決定「中文名一律以 TaiCOL 為準；有效名以國際名錄為準（WoRMS，查不到用 GBIF）」，另加 NCBI 異名補列、`about` 寫各欄來源。
+   停止時子 agent 正在等自己的背景工作（應是對 WoRMS／GBIF 的查詢），**結果沒有回報、沒有驗收**。快取在 `logs/ref_update/`。
+   驗收方法照第五輪：舊學名 0 遺失、`Habitat`／`Distribution` 0 改動、重跑輸出相同、以資料庫學名算涵蓋率、抽查。
+2. 流程與介面分離（`src/ngs.py`、`src/sanger.py`、`src/utils/background.py`、`excel_utils.py` 與三個測試檔）：剛開工就被停，可能只改了一部分。
+   目標 API（`prepare_ngs_run`、`prepare_sanger_run`、`PreflightError`、`NGS_STEPS`、Sanger 可取消、`SampleOutcome` 的 otus／species／reads）寫在當時的派工內容裡，
+   重點是 `NGSContentFrame.analyse()` 與 `SangerContentFrame.analysis()` 裡的檢查要搬成不依賴 GUI 的函式，分析結果不可改變（基準：3CH 樣本的 xlsx）。
+3. 新介面地基（`src/ui/`、`src/main.py`、`ui_state.py`、`translations/app.py` 等、`pyproject.toml` 可能已加 `pyside6-essentials`）：剛開工就被停。
+
+**新介面的設計規格已定案**：`docs/ui_design_spec.md`（設計總監以 Emil 與 Impeccable 兩個技能產出；單一主視窗、左側深色品牌欄、三步驟表單、A–I 步驟色塊、結果分頁）。
+使用者要求：兼顧舊習慣、高 scent、流程順、用字精簡專業不要 AI 腔；過程中的決定照建議走，使用者驗收。介面完成並抽出理由後這份規格要 `git rm`。
+施工順序：先完成 2 與 3（可平行，檔案不重疊）→ 分析頁（StepRow、ActionBar、PipelineStrip、NGS 頁、設定）與結果頁＋Sanger 頁（可平行）→
+以 `scripts/ui_preview.py` 截圖交給設計審查 → 改寫 `tests/test_ui.py` 與 `test_i18n` 的執行期稽核、移除 customtkinter 與 `ui_helpers.py`／`ui_config.py`。
+
 **現在的狀態**
 
 - 版本 4.4.0（中文名對照表更新）。`main` 在本機領先 `origin/main`，標籤 `v4.3.0`、`v4.4.0` 都只在本機；**尚未 push**。
