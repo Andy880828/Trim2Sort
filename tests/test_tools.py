@@ -629,3 +629,35 @@ def test_ensure_tools_reports_corrupt_zip(tmp_path: Path, monkeypatch: pytest.Mo
 
     errors = tools.ensure_tools()
     assert len(errors) == 1 and "BadZipFile" in errors[0]
+
+
+# ---------- 版本號 ----------
+
+
+def test_version_label_carries_everything_needed_to_identify_a_build() -> None:
+    clean = tools.AppVersion("6ec4520", "main", 0, (), version="4.0.0")
+    assert clean.label == "v4.0.0 (6ec4520)"
+    messy = tools.AppVersion("6ec4520", "main", 2, ("src/ngs.py",), version="4.0.0")
+    assert messy.label == "v4.0.0 (6ec4520, 本機有修改, 落後 2 個更新)"
+    # 查不到不可以顯示成空白或 0: 要看得出是查不到
+    unknown = tools.AppVersion(None, None, None, ())
+    assert unknown.label == "版本號查不到 (commit 查不到)"
+
+
+def test_project_version_comes_from_pyproject(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "9.8.7"\n')
+    monkeypatch.setattr(tools, "get_project_root", lambda: tmp_path)
+    assert tools.read_project_version() == "9.8.7"
+    (tmp_path / "pyproject.toml").unlink()
+    assert tools.read_project_version() is None
+
+
+def test_versions_file_starts_with_the_version_label(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = tools.AppVersion("abc1234", "main", 0, (), version="4.0.0")
+    monkeypatch.setattr(tools, "get_app_version", lambda: app)
+    text = tools.write_versions_file(tmp_path / "versions.txt", []).read_text(encoding="utf-8")
+    assert "版本: v4.0.0 (abc1234)" in text

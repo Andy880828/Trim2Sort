@@ -83,7 +83,7 @@ class App(customtkinter.CTk):
         """
         app_version = get_app_version()
         logger.info(
-            f"Trim2Sort 版本: commit={app_version.commit} branch={app_version.branch} "
+            f"Trim2Sort 版本: {app_version.label} branch={app_version.branch} "
             f"behind={app_version.behind} 本機修改={list(app_version.modified_files)}"
         )
         outdated = format_outdated_warning(app_version)

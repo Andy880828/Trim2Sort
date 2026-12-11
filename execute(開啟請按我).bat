@@ -1,11 +1,21 @@
 @echo off
+REM ---------------------------------------------------------------------------
+REM Trim2Sort launcher: update -> install packages -> download tools -> start.
+REM
+REM KEEP THIS FILE PURE ASCII WITH CRLF LINE ENDINGS.
+REM cmd.exe reads batch files in the console code page (CP950 on Traditional
+REM Chinese Windows). UTF-8 Chinese text - even inside REM comments - can swallow
+REM the following line break, and with LF-only endings whole commands get cut
+REM into pieces. That once made the "where uv" check fail and reinstalled uv.
+REM tests/test_launcher.py enforces both rules; .gitattributes forces CRLF.
+REM Messages that must be in Chinese live in scripts\require_git.ps1.
+REM ---------------------------------------------------------------------------
 cd /d "%~dp0"
 
-REM 清除可能存在的舊虛擬環境變數，避免與其他專案衝突
+REM Clear virtualenv variables left over from other projects.
 set VIRTUAL_ENV=
 set VENV_DIR=
 
-REM 檢查網路連線
 echo Checking network connection...
 ping -n 1 8.8.8.8 >nul 2>nul
 IF %ERRORLEVEL% NEQ 0 (
@@ -15,30 +25,20 @@ IF %ERRORLEVEL% NEQ 0 (
     echo Network connection OK.
 )
 
-REM 檢查 Git 是否已安裝
+REM Git is required for updates. Without it, stop and guide the user through
+REM installing it instead of silently starting a version that can never update.
 echo Checking if Git is installed...
 where git >nul 2>nul
 IF %ERRORLEVEL% NEQ 0 (
-    echo Git not found. Attempting to install Git...
-    where winget >nul 2>nul
-    IF %ERRORLEVEL% EQU 0 (
-        echo Installing Git via winget...
-        winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements
-        REM 重新載入 PATH 環境變數
-        call refreshenv >nul 2>nul || (
-            echo Please restart the script after Git installation, or add Git to PATH manually.
-            echo Git installation may require restarting the command prompt.
-        )
-    ) ELSE (
-        echo winget not found. Please install Git manually from https://git-scm.com/download/win
-        echo Continuing without Git pull...
-        goto :skip_git_pull
-    )
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\require_git.ps1"
+    echo.
+    pause
+    exit /b 1
 )
 
-REM 執行 Git Pull
+REM If the update fails the program still starts, but it is an OLD version.
+REM Say so here; the program also shows a Chinese dialog with the reason.
 echo Updating repository with git pull...
-REM 更新失敗時程式仍會啟動但跑的是舊版: 這裡明講, 啟動後程式也會跳出中文說明
 git pull
 IF %ERRORLEVEL% NEQ 0 (
     echo.
@@ -52,27 +52,25 @@ IF %ERRORLEVEL% NEQ 0 (
     echo.
 )
 
-:skip_git_pull
-
 echo Checking if uv is installed...
 where uv >nul 2>nul
-
 IF %ERRORLEVEL% NEQ 0 (
     echo uv not found. Installing uv...
     powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 )
 
-echo Adding module...
+echo Installing Python packages...
 uv sync
 
-REM 第一次執行時下載缺少的外部工具 (usearch / BLAST+), 並驗證 sha256; 已齊全時只做檢查
+REM Download missing external tools (vsearch, BLAST+) and verify their sha256.
+REM When everything is already present this only checks them.
 echo Checking external tools...
 uv run python -m src.utils.tools
 IF %ERRORLEVEL% NEQ 0 (
     echo Warning: some external tools are not ready. Trim2Sort will show the details after it starts.
 )
 
-echo Running program with uv...
+echo Starting Trim2Sort...
 uv run python -m src.main
 
 pause

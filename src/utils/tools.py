@@ -163,11 +163,28 @@ class AppVersion:
     branch: str | None
     behind: int | None
     modified_files: tuple[str, ...]
+    # 版本號, 唯一來源是 pyproject.toml 的 [project].version; None 代表讀不到
+    version: str | None = None
 
     @property
     def is_outdated(self) -> bool:
         """是否確認落後遠端 (查不到時回傳 False)"""
         return self.behind is not None and self.behind > 0
+
+    @property
+    def label(self) -> str:
+        """給人看的完整版本標示, 例如 `v4.0.0 (6ec4520)` 或 `v4.0.0 (6ec4520, 本機有修改, 落後 2 個更新)`
+
+        版本號說明是哪一版的功能, commit 指出確切的程式碼; 兩者加上「是否被改過、是否落後」
+        才足以判斷使用者回報的問題是不是已經修掉。視窗標題、錯誤對話框、versions.txt 與 log 都用它。
+        """
+        details = [self.commit or "commit 查不到"]
+        if self.modified_files:
+            details.append("本機有修改")
+        if self.is_outdated:
+            details.append(f"落後 {self.behind} 個更新")
+        version = f"v{self.version}" if self.version else "版本號查不到"
+        return f"{version} ({', '.join(details)})"
 
 
 def get_dependencies_dir() -> Path:
@@ -762,7 +779,24 @@ def get_app_version() -> AppVersion:
         branch=branch.strip() if branch else None,
         behind=behind,
         modified_files=_parse_porcelain_z(status) if status else (),
+        version=read_project_version(),
     )
+
+
+def read_project_version() -> str | None:
+    """讀取 pyproject.toml 的版本號 (版本號的唯一來源); 讀不到時回傳 None"""
+    try:
+        with (get_project_root() / "pyproject.toml").open("rb") as f:
+            return str(tomllib.load(f)["project"]["version"])
+    except (OSError, ValueError, KeyError) as e:
+        logger.warning(f"讀不到 pyproject.toml 的版本號: {e}")
+        return None
+
+
+@lru_cache(maxsize=1)
+def get_version_label() -> str:
+    """這次執行的版本標示 (整個程式執行期間不會變, 只查一次)"""
+    return get_app_version().label
 
 
 def format_outdated_warning(app: AppVersion) -> str:
@@ -770,7 +804,7 @@ def format_outdated_warning(app: AppVersion) -> str:
     if not app.is_outdated:
         return ""
     lines = [
-        f"目前執行的不是最新版本 (落後 {app.behind} 個更新, 目前版本 {app.commit})。",
+        f"目前執行的不是最新版本 (落後 {app.behind} 個更新, 目前版本 {app.label})。",
         "自動更新 (git pull) 沒有成功, 新版的修正尚未生效。",
     ]
     if app.modified_files:
@@ -806,6 +840,7 @@ def write_versions_file(
         f"記錄時間: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         "",
         "[Trim2Sort]",
+        f"版本: {app.label}",
         f"commit: {app.commit or '查不到 (非 git 倉庫或未安裝 git)'}",
         f"branch: {app.branch or '查不到'}",
         f"落後遠端的更新數: {behind}",
