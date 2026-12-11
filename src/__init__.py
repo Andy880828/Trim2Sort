@@ -2,4 +2,3 @@
 
 Trim2Sort main package.
 """
-

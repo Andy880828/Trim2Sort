@@ -5,6 +5,7 @@ NGS (Next Generation Sequencing) analysis module.
 
 from collections.abc import Sequence
 import gc
+import json
 from pathlib import Path
 import re
 import shutil
@@ -20,18 +21,16 @@ from PIL import Image
 
 from src.utils.excel_utils import highlight_row
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import (
-    find_latest_ref_file,
-    get_blastn_path,
-    get_cutadapt_path,
-    get_icon_path,
-    get_usearch_path,
-)
+from src.utils.path_utils import find_latest_ref_file, get_icon_path
 from src.utils.sequence_utils import reverse_complement
 from src.utils.subprocess_utils import run_command
+from src.utils.tools import check_tools, find_tool, format_problems, write_versions_file
 from src.utils.ui_config import COLORS, FONTS, LAYOUT
 
 logger = get_logger(__name__)
+
+# NGS 流程需要的外部工具 (名稱對應 dependencies/tools.toml); 啟動前檢查與版本記錄都以此為準
+NGS_TOOLS = ("cutadapt", "usearch", "blastn")
 
 
 def load_app_image() -> customtkinter.CTkImage:
@@ -465,16 +464,16 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         Auto-detect tool paths.
         """
-        cutadapt_exe = get_cutadapt_path()
-        usearch_exe = get_usearch_path()
-        blastn_exe = get_blastn_path()
-
-        if cutadapt_exe is not None:
-            self.cutadapt_path.set(str(cutadapt_exe))
-        if usearch_exe.exists():
-            self.usearch_path.set(str(usearch_exe))
-        if blastn_exe.exists():
-            self.blastn_path.set(str(blastn_exe))
+        # 找不到的工具欄位保持空白 (分析按鈕因此停用); 原因由啟動時的工具檢查對話框說明
+        fields = {
+            "cutadapt": self.cutadapt_path,
+            "usearch": self.usearch_path,
+            "blastn": self.blastn_path,
+        }
+        for tool_name, field in fields.items():
+            found = find_tool(tool_name)
+            if found is not None:
+                field.set(str(found))
         self._check_fields()
 
     def _setup_ui(self) -> None:
@@ -849,6 +848,21 @@ class NGSContentFrame(customtkinter.CTkFrame):
             messagebox.showerror("Error", "No sample files found")
             return
 
+        # 啟動前檢查放在清空輸出資料夾之前: 工具有問題時不應該先刪掉上一次的結果
+        tool_statuses = check_tools(
+            NGS_TOOLS,
+            explicit={
+                "cutadapt": self.cutadapt_path.get(),
+                "usearch": self.usearch_path.get(),
+                "blastn": self.blastn_path.get(),
+            },
+        )
+        problems = format_problems(tool_statuses)
+        if problems:
+            messagebox.showerror("工具檢查失敗", problems)
+            return
+        write_versions_file(outputs_dir / "versions.txt", tool_statuses)
+
         gc.collect()
 
         folder_names = [
@@ -1065,7 +1079,33 @@ class NGSProcessor:
             str(samples_dir / r2),
         ]
         run_command(trimming_cmd)
+        self._log_trimming_counts(json_output)
         logger.info(f"完成修剪 Primers: {r1} / {r2}")
+
+    def _log_trimming_counts(self, json_report: Path) -> None:
+        """把 cutadapt 丟棄的 read 數寫進 log
+
+        Log how many read pairs cutadapt discarded.
+
+        --discard-untrimmed 與 --minimum-length 都會丟資料; 數量不寫出來的話,
+        使用者看不出樣本是「本來就少」還是「被濾掉了」。
+
+        Args:
+            json_report (Path): cutadapt --json 報告路徑 / cutadapt JSON report path.
+        """
+        try:
+            counts = json.loads(json_report.read_text(encoding="utf-8"))["read_counts"]
+            total = counts["input"]
+            kept = counts["output"]
+            too_short = counts["filtered"]["too_short"]
+            untrimmed = counts["filtered"]["discard_untrimmed"]
+        except (OSError, ValueError, KeyError) as e:
+            logger.warning(f"無法讀取 cutadapt 報告, 未取得丟棄數量: {json_report} ({e})")
+            return
+        logger.info(
+            f"cutadapt: 輸入 {total} 對, 保留 {kept} 對; "
+            f"丟棄 {too_short} 對 (修剪後長度為 0), {untrimmed} 對 (找不到 primer)"
+        )
 
     def _merge_pairs(self, r1: str, r2: str) -> None:
         """合併配對序列

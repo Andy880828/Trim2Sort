@@ -33,3 +33,8 @@ logs/
 
 # R 相關
 .renv/
+
+# 外部工具下載的暫存檔與被取代版本的備份 (見 src/utils/tools.py)
+dependencies/.download/
+dependencies/**/*.part
+dependencies/**/*.bak

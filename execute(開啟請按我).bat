@@ -38,9 +38,18 @@ IF %ERRORLEVEL% NEQ 0 (
 
 REM 執行 Git Pull
 echo Updating repository with git pull...
+REM 更新失敗時程式仍會啟動但跑的是舊版: 這裡明講, 啟動後程式也會跳出中文說明
 git pull
 IF %ERRORLEVEL% NEQ 0 (
-    echo Warning: Git pull failed. This may be normal if not in a git repository or network issues.
+    echo.
+    echo ============================================================
+    echo  WARNING: UPDATE FAILED - an OLD version will be started.
+    echo  The reason is in the git message above. Common causes:
+    echo    - no network connection
+    echo    - files in this folder were edited locally
+    echo  Trim2Sort will show the details after it starts.
+    echo ============================================================
+    echo.
 )
 
 :skip_git_pull
@@ -55,6 +64,13 @@ IF %ERRORLEVEL% NEQ 0 (
 
 echo Adding module...
 uv sync
+
+REM 第一次執行時下載缺少的外部工具 (usearch / BLAST+), 並驗證 sha256; 已齊全時只做檢查
+echo Checking external tools...
+uv run python -m src.utils.tools
+IF %ERRORLEVEL% NEQ 0 (
+    echo Warning: some external tools are not ready. Trim2Sort will show the details after it starts.
+)
 
 echo Running program with uv...
 uv run python -m src.main

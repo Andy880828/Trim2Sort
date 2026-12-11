@@ -30,6 +30,8 @@ exclude = [
     "build",
     "dist",
     "*.egg-info",
+    # 下載來的第三方工具 (BLAST+ 內附的 .py 不是本專案的程式碼)
+    "dependencies",
 ]
 
 [tool.ruff.lint]
@@ -78,5 +80,9 @@ line-ending = "auto"
 
 [dependency-groups]
 dev = [
+    "pytest>=9.2.0",
     "ruff>=0.14.5",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

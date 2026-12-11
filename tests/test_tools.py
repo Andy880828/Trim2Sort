@@ -1,0 +1,469 @@
+"""src/utils/tools.py 的測試
+
+重點放在「出錯時會不會被擋下來」: 雜湊不符、明確指定卻不存在、斷線續傳、查找順序。
+"""
+
+import hashlib
+import io
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+
+import pytest
+
+from src.utils import tools
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _registry(deps_dir: Path, exe_bytes: bytes = b"exe") -> tools.Registry:
+    """建立只含一個可下載工具 demo 的假清單"""
+    return tools.parse_registry(
+        {
+            "tools": {
+                "demo": {
+                    "source": "download",
+                    "package": "demo",
+                    "path": "bin/demo.exe",
+                    "env": "TRIM2SORT_TEST_DEMO",
+                    "names": ["trim2sort-demo-not-on-path"],
+                    "version_args": ["--version"],
+                    "version_regex": r"(\S+)",
+                }
+            },
+            "packages": {
+                "demo": {
+                    "version": "1.0",
+                    "url": "https://example.invalid/demo.tar.gz",
+                    "sha256": "0" * 64,
+                    "format": "tar.gz",
+                    "files": [
+                        {
+                            "member": "pkg/bin/demo.exe",
+                            "dest": "bin/demo.exe",
+                            "sha256": _sha(exe_bytes),
+                        }
+                    ],
+                }
+            },
+        }
+    )
+
+
+@pytest.fixture
+def deps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """把 dependencies/ 與工具清單換成暫存的假環境"""
+    deps_dir = tmp_path / "dependencies"
+    deps_dir.mkdir()
+    monkeypatch.setattr(tools, "get_dependencies_dir", lambda: deps_dir)
+    monkeypatch.setattr(tools, "load_registry", lambda: _registry(deps_dir))
+    monkeypatch.delenv("TRIM2SORT_TEST_DEMO", raising=False)
+    return deps_dir
+
+
+def _make_tar(path: Path, member: str, data: bytes) -> None:
+    with tarfile.open(path, "w:gz") as tar:
+        info = tarfile.TarInfo(member)
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+
+
+# ---------- 真實清單 ----------
+
+
+def test_real_registry_is_consistent() -> None:
+    """dependencies/tools.toml 能被解析, 且每個下載工具都指向存在的套件檔案"""
+    tools.load_registry.cache_clear()
+    registry = tools.load_registry()
+    assert {"cutadapt", "usearch", "blastn", "makeblastdb", "java"} <= set(registry.tools)
+    for package in registry.packages.values():
+        assert package.url.startswith("https://")
+        assert len(package.sha256) == 64
+        for file in package.files:
+            assert len(file.sha256) == 64
+
+
+def test_registry_rejects_non_https_url(tmp_path: Path) -> None:
+    data = {
+        "packages": {
+            "p": {
+                "version": "1",
+                "url": "http://example.invalid/x",
+                "sha256": "0" * 64,
+                "format": "file",
+                "files": [{"dest": "x.exe", "sha256": "0" * 64}],
+            }
+        }
+    }
+    with pytest.raises(ValueError, match="https"):
+        tools.parse_registry(data)
+
+
+def test_registry_rejects_tool_path_outside_package() -> None:
+    data = {
+        "tools": {
+            "t": {
+                "source": "download",
+                "package": "p",
+                "path": "other.exe",
+                "names": ["t"],
+                "version_args": [],
+                "version_regex": "(.*)",
+            }
+        },
+        "packages": {
+            "p": {
+                "version": "1",
+                "url": "https://example.invalid/x",
+                "sha256": "0" * 64,
+                "format": "file",
+                "files": [{"dest": "x.exe", "sha256": "0" * 64}],
+            }
+        },
+    }
+    with pytest.raises(ValueError, match=r"other\.exe"):
+        tools.parse_registry(data)
+
+
+# ---------- 查找順序 ----------
+
+
+def test_resolve_order_gui_env_bundled(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundled = deps / "bin" / "demo.exe"
+    bundled.parent.mkdir()
+    bundled.write_bytes(b"exe")
+    env_exe = tmp_path / "env_demo.exe"
+    env_exe.write_bytes(b"env")
+    gui_exe = tmp_path / "gui_demo.exe"
+    gui_exe.write_bytes(b"gui")
+
+    assert tools.resolve_tool("demo") == (bundled, tools.ToolOrigin.BUNDLED)
+
+    monkeypatch.setenv("TRIM2SORT_TEST_DEMO", str(env_exe))
+    assert tools.resolve_tool("demo") == (env_exe, tools.ToolOrigin.ENV)
+
+    assert tools.resolve_tool("demo", str(gui_exe)) == (gui_exe, tools.ToolOrigin.GUI)
+
+
+def test_gui_path_equal_to_default_reports_real_origin(deps: Path) -> None:
+    """GUI 欄位是自動填入的路徑時, 來源應回報真正的出處而不是 GUI 指定"""
+    bundled = deps / "bin" / "demo.exe"
+    bundled.parent.mkdir()
+    bundled.write_bytes(b"exe")
+    assert tools.resolve_tool("demo", str(bundled))[1] is tools.ToolOrigin.BUNDLED
+
+
+def test_env_pointing_to_missing_file_does_not_fall_back(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """環境變數指錯時要報錯, 不可悄悄改用 dependencies/ 裡的另一個版本"""
+    bundled = deps / "bin" / "demo.exe"
+    bundled.parent.mkdir()
+    bundled.write_bytes(b"exe")
+    monkeypatch.setenv("TRIM2SORT_TEST_DEMO", str(tmp_path / "missing.exe"))
+    with pytest.raises(tools.ToolNotFoundError, match="TRIM2SORT_TEST_DEMO"):
+        tools.resolve_tool("demo")
+
+
+def test_missing_gui_path_is_an_error(deps: Path, tmp_path: Path) -> None:
+    with pytest.raises(tools.ToolNotFoundError, match="不存在"):
+        tools.resolve_tool("demo", str(tmp_path / "nope.exe"))
+
+
+def test_missing_tool_reports_problem_not_crash(deps: Path) -> None:
+    status = tools.inspect_tool("demo")
+    assert not status.ok
+    assert status.path is None
+    assert "找不到 demo" in str(status.problem)
+    assert "demo" in tools.format_problems([status])
+
+
+# ---------- 版本 ----------
+
+
+def _python_spec(regex: str) -> tools.ToolSpec:
+    return tools.ToolSpec(
+        name="python",
+        source=tools.ToolSource.SYSTEM,
+        names=("python",),
+        version_args=("--version",),
+        version_regex=regex,
+    )
+
+
+def test_read_tool_version_parses_output() -> None:
+    version = tools.read_tool_version(Path(sys.executable), _python_spec(r"Python (\S+)"))
+    assert version.startswith(f"{sys.version_info.major}.{sys.version_info.minor}")
+
+
+def test_read_tool_version_unrecognized_output_is_error() -> None:
+    with pytest.raises(tools.ToolError, match="無法辨識"):
+        tools.read_tool_version(Path(sys.executable), _python_spec(r"NoSuchTool (\S+)"))
+
+
+def test_read_tool_version_nonzero_exit_is_error() -> None:
+    spec = tools.ToolSpec(
+        name="python",
+        source=tools.ToolSource.SYSTEM,
+        names=("python",),
+        version_args=("-c", "import sys; sys.exit(3)"),
+        version_regex=r"(\S+)",
+    )
+    with pytest.raises(tools.ToolError, match="結束碼 3"):
+        tools.read_tool_version(Path(sys.executable), spec)
+
+
+# ---------- 下載與驗證 ----------
+
+
+class _FakeResponse(io.BytesIO):
+    """模擬 urlopen 的回應; cut 可讓連線在指定位元組數後提前結束"""
+
+    def __init__(self, data: bytes, status: int, declared_length: int) -> None:
+        super().__init__(data)
+        self.status = status
+        self.headers = {"Content-Length": str(declared_length)}
+
+
+def _fake_urlopen(payload: bytes, drop_after: list[int]):
+    """回傳假的 urlopen: 依 drop_after 依序決定每次連線送出多少 bytes 後斷線 (空串列 = 不斷線)"""
+    calls: list[int] = []
+
+    def urlopen(request, timeout: float = 0):
+        range_header = request.get_header("Range")
+        offset = int(range_header.removeprefix("bytes=").rstrip("-")) if range_header else 0
+        calls.append(offset)
+        rest = payload[offset:]
+        sent = rest[: drop_after.pop(0)] if drop_after else rest
+        return _FakeResponse(sent, 206 if offset else 200, len(rest))
+
+    urlopen.calls = calls
+    return urlopen
+
+
+def test_download_verifies_sha256(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = b"hello tools" * 1000
+    monkeypatch.setattr(tools.urllib.request, "urlopen", _fake_urlopen(payload, []))
+    target = tmp_path / "ok.bin"
+    tools._download("https://example.invalid/ok.bin", target, _sha(payload))
+    assert target.read_bytes() == payload
+
+
+def test_download_hash_mismatch_deletes_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = b"tampered"
+    monkeypatch.setattr(tools.urllib.request, "urlopen", _fake_urlopen(payload, []))
+    target = tmp_path / "bad.bin"
+    with pytest.raises(tools.ToolDownloadError, match="sha256 不符"):
+        tools._download("https://example.invalid/bad.bin", target, "0" * 64)
+    assert not target.exists()
+
+
+def test_download_resumes_after_dropped_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """連線中途被切斷 (read 回傳空資料而非例外) 時要從中斷處續傳, 最後雜湊仍須相符"""
+    payload = bytes(range(256)) * 400
+    urlopen = _fake_urlopen(payload, [1000, 5000])
+    monkeypatch.setattr(tools.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(tools, "DOWNLOAD_RETRY_WAIT_SECONDS", 0)
+    target = tmp_path / "resume.bin"
+    tools._download("https://example.invalid/resume.bin", target, _sha(payload))
+    assert target.read_bytes() == payload
+    assert urlopen.calls == [0, 1000, 6000]
+
+
+def test_download_gives_up_and_keeps_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = b"x" * 10_000
+    monkeypatch.setattr(tools.urllib.request, "urlopen", _fake_urlopen(payload, [10] * 99))
+    monkeypatch.setattr(tools, "DOWNLOAD_RETRY_WAIT_SECONDS", 0)
+    target = tmp_path / "partial.bin"
+    with pytest.raises(tools.ToolDownloadError, match="已重試"):
+        tools._download("https://example.invalid/partial.bin", target, _sha(payload))
+    assert target.stat().st_size == 10 * tools.DOWNLOAD_ATTEMPTS
+
+
+def test_download_rejects_non_https(tmp_path: Path) -> None:
+    with pytest.raises(tools.ToolDownloadError, match="https"):
+        tools._download("http://example.invalid/x", tmp_path / "x", "0" * 64)
+
+
+def _stub_download(archive_source: Path):
+    def download(url: str, target: Path, expected_sha256: str) -> None:
+        target.write_bytes(archive_source.read_bytes())
+
+    return download
+
+
+def test_ensure_package_extracts_and_verifies(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "demo.tar.gz"
+    _make_tar(archive, "pkg/bin/demo.exe", b"exe")
+    monkeypatch.setattr(tools, "_download", _stub_download(archive))
+    package = tools.load_registry().packages["demo"]
+
+    assert tools.ensure_package(package) is True
+    assert (deps / "bin" / "demo.exe").read_bytes() == b"exe"
+    assert not (deps / ".download").exists()
+    # 第二次已齊全, 不應再下載
+    assert tools.ensure_package(package) is False
+
+
+def test_ensure_package_rejects_wrong_member_hash(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """封存檔內的執行檔與清單雜湊不符時不可安裝, 也不可留下半成品"""
+    archive = tmp_path / "demo.tar.gz"
+    _make_tar(archive, "pkg/bin/demo.exe", b"not the expected exe")
+    monkeypatch.setattr(tools, "_download", _stub_download(archive))
+    package = tools.load_registry().packages["demo"]
+
+    with pytest.raises(tools.ToolDownloadError, match="sha256 不符"):
+        tools.ensure_package(package)
+    assert not (deps / "bin" / "demo.exe").exists()
+    assert not list((deps / "bin").glob("*.part"))
+
+
+def test_ensure_package_reports_missing_archive_member(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "demo.tar.gz"
+    _make_tar(archive, "pkg/bin/renamed.exe", b"exe")
+    monkeypatch.setattr(tools, "_download", _stub_download(archive))
+
+    with pytest.raises(tools.ToolDownloadError, match="找不到"):
+        tools.ensure_package(tools.load_registry().packages["demo"])
+    assert not (deps / "bin" / "demo.exe").exists()
+
+
+def test_ensure_package_backs_up_mismatched_existing_file(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    existing = deps / "bin" / "demo.exe"
+    existing.parent.mkdir()
+    existing.write_bytes(b"someone else's build")
+    archive = tmp_path / "demo.tar.gz"
+    _make_tar(archive, "pkg/bin/demo.exe", b"exe")
+    monkeypatch.setattr(tools, "_download", _stub_download(archive))
+
+    tools.ensure_package(tools.load_registry().packages["demo"])
+    assert existing.read_bytes() == b"exe"
+    assert (deps / "bin" / "demo.exe.bak").read_bytes() == b"someone else's build"
+
+
+def test_ensure_tools_collects_errors_instead_of_raising(
+    deps: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing_download(url: str, target: Path, expected_sha256: str) -> None:
+        raise tools.ToolDownloadError("下載失敗: 模擬離線")
+
+    monkeypatch.setattr(tools, "_download", failing_download)
+    errors = tools.ensure_tools()
+    assert len(errors) == 1
+    assert "模擬離線" in errors[0]
+
+
+def test_ensure_tools_skips_package_provided_by_env(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    own = tmp_path / "own.exe"
+    own.write_bytes(b"own")
+    monkeypatch.setenv("TRIM2SORT_TEST_DEMO", str(own))
+
+    def must_not_download(url: str, target: Path, expected_sha256: str) -> None:
+        raise AssertionError("已由環境變數指定, 不應下載")
+
+    monkeypatch.setattr(tools, "_download", must_not_download)
+    assert tools.ensure_tools() == []
+
+
+# ---------- 版本狀態訊息 ----------
+
+
+def test_outdated_warning_names_modified_files() -> None:
+    app = tools.AppVersion(
+        commit="abc1234", branch="main", behind=1, modified_files=("scripts/x.py",)
+    )
+    message = tools.format_outdated_warning(app)
+    assert "落後 1 個更新" in message
+    assert "scripts/x.py" in message
+
+
+def test_unknown_behind_is_not_reported_as_up_to_date_or_outdated() -> None:
+    """查不到落後數 (None) 不等於 0: 不警告, 但 versions.txt 要寫「查不到」而不是 0"""
+    app = tools.AppVersion(commit=None, branch=None, behind=None, modified_files=())
+    assert tools.format_outdated_warning(app) == ""
+    assert not app.is_outdated
+
+
+def test_versions_file_records_missing_tool(deps: Path, tmp_path: Path) -> None:
+    status = tools.inspect_tool("demo")
+    output = tools.write_versions_file(tmp_path / "versions.txt", [status])
+    text = output.read_text(encoding="utf-8")
+    assert "demo: 未取得版本" in text
+    assert "落後遠端的更新數" in text
+
+
+def _run_git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_app_version_detects_blocked_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """重現實際發生過的狀況: 遠端有新 commit, 本機同一支檔案有未提交修改 → pull 被擋, 程式跑舊版
+
+    程式必須看得出「落後 1 個更新」以及是哪個檔案的修改擋住更新 (含中文檔名)。
+    """
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    _run_git(upstream, "init", "-q", "-b", "main")
+    (upstream / "建庫腳本.py").write_text("v1\n", encoding="utf-8")
+    _run_git(upstream, "add", ".")
+    _run_git(upstream, "commit", "-q", "-m", "v1")
+
+    clone = tmp_path / "clone"
+    _run_git(tmp_path, "clone", "-q", str(upstream), str(clone))
+
+    (upstream / "建庫腳本.py").write_text("v2\n", encoding="utf-8")
+    _run_git(upstream, "commit", "-q", "-am", "v2")
+    (clone / "建庫腳本.py").write_text("local edit\n", encoding="utf-8")
+    _run_git(clone, "fetch", "-q")
+
+    monkeypatch.setattr(tools, "get_project_root", lambda: clone)
+    app = tools.get_app_version()
+
+    assert app.behind == 1
+    assert app.modified_files == ("建庫腳本.py",)
+    assert app.is_outdated
+    assert "建庫腳本.py" in tools.format_outdated_warning(app)
+
+
+def test_app_version_outside_git_repo_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tools, "get_project_root", lambda: tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    app = tools.get_app_version()
+    assert app.commit is None
+    assert app.behind is None
+
+
+def test_parse_porcelain_handles_rename_and_non_ascii() -> None:
+    """改名項目後面跟著的原始路徑不可被當成另一個修改過的檔案"""
+    output = "R  new.py\0old.py\0 M 建庫腳本.py\0"
+    assert tools._parse_porcelain_z(output) == ("new.py", "建庫腳本.py")

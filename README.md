@@ -12,12 +12,10 @@
 ## 系統需求
 
 - **作業系統**：限 Windows
-- **Python 版本**：>= 3.12
-- **必要工具**：
-  - `cutadapt`（Python 套件，由 `uv sync` 自動安裝，版本鎖定於 `uv.lock`）
-  - `usearch.exe`（已包含在專案中，位於 `dependencies/`）
-  - `blastn.exe`（位於 `dependencies/blast+/bin/` 目錄中）
-  - Java（Sanger 分析的 Trimmomatic 需要）
+- **Python 版本**：>= 3.12, < 3.14
+- **外部工具**（都不需要手動安裝，清單見 `dependencies/tools.toml`）：
+  - `cutadapt`：Python 套件，由 `uv sync` 安裝，版本鎖定於 `uv.lock`
+  - `usearch`、BLAST+（`blastn`、`makeblastdb`）：缺少或版本不符時自動下載到 `dependencies/` 並驗證 sha256
 
 ## 安裝步驟
 
@@ -28,22 +26,31 @@
    cd Trim2Sort
    ```
 
-2. **安裝 Python 依賴套件**
+2. **執行 `execute(開啟請按我).bat`**
 
-   ```bash
-   uv sync
-   ```
+   它會依序：更新程式（`git pull`）→ 安裝 Python 套件（`uv sync`）→ 下載缺少的外部工具 → 啟動程式。
+   BLAST+ 的下載檔約 140 MB，第一次執行需要等待；中途斷線會自動續傳，下次執行也會接續。
 
-3. **確認必要工具位置**
+## 外部工具管理
 
-   - `cutadapt` 由 `uv sync` 安裝至 `.venv`，程式會自動偵測，不需手動放置
-   - `usearch.exe` 應位於 `dependencies/`
-   - `blastn.exe` 位於 `dependencies/blast+/bin/` 目錄中
+工具的版本、下載網址、sha256 與查找方式都記在 `dependencies/tools.toml`，程式其他地方不寫死路徑。
 
-   視情況可更新，
-   cutadapt 更新方式：修改 `pyproject.toml` 中的 `cutadapt==版本`，再執行 `uv lock` 與 `uv sync`。
-   usearch 可至官網 https://www.drive5.com/usearch/ 下載新版本後丟進 `dependencies/` 並改名為 usearch.exe。
-   blastn 為 NCBI blast+ 軟體的一部分，可至 https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/LATEST/ 下載 windows 可安裝檔，安裝後將整個資料夾(名稱如 blast-2.17.0+ )拉入 `dependencies/` 後改名為 blast+即可。
+- **查找順序**：GUI 欄位指定 → 環境變數 → `dependencies/`（cutadapt 為 `.venv`）→ 系統 `PATH`
+- **環境變數**：`TRIM2SORT_CUTADAPT`、`TRIM2SORT_USEARCH`、`TRIM2SORT_BLASTN`、`TRIM2SORT_MAKEBLASTDB`。
+  想用自備的執行檔（例如另一版 usearch）請用環境變數或 GUI 指定，不要直接放進 `dependencies/`——
+  那裡的檔案若與清單雜湊不符，會被備份成 `.bak` 後換回清單版本。
+- **升級工具**：修改 `tools.toml` 的 `url`、`version` 與各個 `sha256`；cutadapt 則改 `pyproject.toml` 後執行 `uv lock`、`uv sync`。
+- **手動下載 / 檢查**：
+
+  ```bash
+  uv run python -m src.utils.tools           # 下載缺少的工具並列出狀態
+  uv run python -m src.utils.tools --check   # 只檢查，不下載
+  ```
+
+程式啟動時與每次按下分析前都會檢查需要的工具是否存在且能執行，有問題會直接跳出說明，不會等到跑一半才失敗。
+每次分析使用的程式版本（git commit）與工具版本會寫進輸出資料夾的 `versions.txt`（Sanger 為 `[輸出檔名]_versions.txt`）。
+
+若啟動時出現「程式不是最新版本」，代表 `git pull` 沒有成功、目前跑的是舊版；對話框會列出擋住更新的本機修改檔案。
 
 ## 使用方法
 
@@ -61,10 +68,19 @@ uv run python -m src.main
 uv run python scripts/make_blastndb_helper.py
 ```
 
-### 格式化方式
+執行後依提示輸入序列 FASTA、`nucl_gb.accession2taxid.gz`、`taxdb.tar.gz` 的路徑、資料庫名稱與輸出資料夾；
+也可以直接用參數指定（`--fasta`、`--accession2taxid`、`--taxdb`、`--title`、`--output`）。
+**不需要也不要修改腳本內容**——修改受 git 追蹤的檔案會讓 `.bat` 的自動更新被擋下。
+
+建庫前會先檢查 FASTA 標頭：ID 超過 50 字元時 `makeblastdb -parse_seqids` 會拒絕建庫，
+標頭含多個 accession（以 `;` 連接，例如 MitoFish 的去重複序列）則對不到 taxid、物種名會是 N/A。
+
+### 開發用指令
 
 ```bash
-run ruff check --fix [path]
+uv run ruff check .          # lint
+uv run ruff format .         # 格式化
+uv run pytest                # 測試
 ```
 
 ### NGS 分析流程
@@ -74,8 +90,8 @@ run ruff check --fix [path]
 2. **設定工具路徑**（依序完成）：
 
    - **Step 1**：`cutadapt`（自動從 Python 環境偵測，一般不需修改）
-   - **Step 2**：選擇 `usearch.exe`（若位於 `dependencies/` 會自動偵測）
-   - **Step 3**：選擇 `blastn.exe` 所在目錄（若位於 `dependencies/blast+/bin/` 會自動偵測）
+   - **Step 2**：`usearch`（自動偵測，一般不需修改）
+   - **Step 3**：`blastn`（自動偵測，一般不需修改）
    - **Step 4**：選擇資料庫目錄（例如：`db-CO1/` 或 `db-12S/`）
    - **Step 5**：選擇樣本資料夾（包含配對端 FASTQ 檔案）
    - **Step 6**：選擇輸出資料夾
@@ -86,7 +102,7 @@ run ruff check --fix [path]
 
 程式會自動執行以下步驟：
 
-1. **引子修剪**（A_primer_trimming）：使用 cutadapt 移除引子序列
+1. **引子修剪**（A_primer_trimming）：使用 cutadapt 移除引子序列；找不到引子或修剪後長度為 0 的讀序會被丟棄，數量記錄於 log
 2. **配對端合併**（B_merged）：合併正向與反向讀序
 3. **品質控制**（C_quality）：過濾低品質序列（品質分數 < 20）
 4. **長度過濾**（D_length）：保留長度 ≥ 150 bp 的序列
@@ -108,23 +124,38 @@ run ruff check --fix [path]
 - `*DUPE*`：標記為重複序列（藍色背景）
 - `*FILTERED*`：標記為過濾序列（綠色背景，Identity < 97%）
 
+## Sanger 修剪方法（遷移中）
+
+Sanger 流程的 primer／低品質端修剪已由 Trimmomatic 改為 cutadapt（`src/sanger.py` 的 `SANGER_TRIMMER`），
+Trimmomatic 與 Java 相依暫時保留供比對。用同一批 ab1 比較兩種方法：
+
+```bash
+uv run python scripts/compare_sanger_trimmers.py --samples <ab1 資料夾> --primer MiFish.fa --output <輸出資料夾> --db-dir <資料庫資料夾> --db-name <資料庫名稱>
+```
+
+輸出 `summary.txt`（總結）與 `comparison.csv`（逐條序列的長度與 BLAST 結果）。比對需要 Java。
+
 ## 專案結構
 
 ```
 Trim2Sort/
-├── main.py                 # 主程式入口
-├── ngs.py                  # NGS 分析模組
-├── sanger.py               # Sanger 分析模組
-├── zh_adder.py             # 中文名稱添加工具
-├── dependencies/           # 外部執行檔
+├── execute(開啟請按我).bat  # 更新、安裝、下載工具、啟動
+├── src/
+│   ├── main.py             # 主程式入口
+│   ├── ngs.py              # NGS 分析模組
+│   ├── sanger.py           # Sanger 分析模組
+│   ├── zh_adder.py         # 中文名稱添加工具
+│   └── utils/tools.py      # 外部工具查找、下載、檢查、版本記錄
+├── scripts/                # 建庫腳本、Sanger 修剪比對腳本
+├── tests/                  # 測試
+├── dependencies/
+│   ├── tools.toml          # 外部工具清單（版本、下載網址、sha256）
 │   ├── usearch.exe         # 序列分析工具
-│   ├── blast+/bin/         # BLAST+ 工具套件（blastn.exe、makeblastdb.exe）
-│   └── Trimmomatic-0.39/   # Sanger 修剪工具（需 Java）
+│   ├── blast+/bin/         # BLAST+（blastn.exe、makeblastdb.exe）
+│   └── Trimmomatic-0.39/   # Sanger 舊修剪工具（需 Java，比對用）
 ├── static/primers/         # Sanger 用 primer 檔（COIF1R1.fa、MiFish.fa）
-├── ref_ver6_0918.xlsx      # 中文物種名稱參考表
-├── samples/                # 樣本資料夾（使用者提供）
-├── outputs/                # 輸出資料夾（分析結果）
-└── README.md               # 本檔案
+├── docs/                   # 中文物種名稱參考表、更新日誌
+└── logs/                   # 執行紀錄
 ```
 
 ## 依賴套件

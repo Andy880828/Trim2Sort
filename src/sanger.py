@@ -7,7 +7,8 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
+from typing import Literal
 
 from Bio import SeqIO
 import customtkinter
@@ -17,16 +18,131 @@ from PIL import Image
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
     find_latest_ref_file,
-    get_blastn_path,
     get_icon_path,
     get_primer_path,
     get_project_root,
     get_trimmomatic_path,
 )
+from src.utils.sequence_utils import reverse_complement
 from src.utils.subprocess_utils import run_command
+from src.utils.tools import check_tools, format_problems, tool_paths, write_versions_file
 from src.utils.ui_config import COLORS, FONTS, LAYOUT
 
 logger = get_logger(__name__)
+
+# Sanger 修剪工具的唯一決定點。
+# 由 Trimmomatic 遷移到 cutadapt 的過渡期兩者並存, 供 scripts/compare_sanger_trimmers.py
+# 以同一批 ab1 比對; 比對結果確認後刪除 "trimmomatic" 分支、jar 檔與這個常數。
+SANGER_TRIMMER: Literal["cutadapt", "trimmomatic"] = "cutadapt"
+
+# 修剪品質門檻: 對應原本 Trimmomatic 的 LEADING:30 / TRAILING:30
+SANGER_QUALITY_CUTOFF = 30
+
+
+def get_sanger_tools(trimmer: str = SANGER_TRIMMER) -> tuple[str, ...]:
+    """Sanger 流程需要的外部工具 (名稱對應 dependencies/tools.toml)
+
+    External tools required by the Sanger workflow.
+
+    Args:
+        trimmer (str): 修剪工具 / Trimmer in use.
+
+    Returns:
+        tuple[str, ...]: 工具名稱 / Tool names.
+    """
+    return ("java", "blastn") if trimmer == "trimmomatic" else ("cutadapt", "blastn")
+
+
+def read_primers(primer_path: Path) -> list[str]:
+    """讀取 primer FASTA 中的所有序列
+
+    Read all primer sequences from a FASTA file.
+
+    Args:
+        primer_path (Path): Primer FASTA 檔案路徑 / Primer FASTA file path.
+
+    Returns:
+        list[str]: Primer 序列 / Primer sequences.
+    """
+    return [str(record.seq).upper() for record in SeqIO.parse(primer_path, "fasta")]
+
+
+def trim_with_cutadapt(
+    cutadapt_exe: Path, input_fastq: Path, output_fastq: Path, report_json: Path, primer_path: Path
+) -> None:
+    """使用 cutadapt 修剪 primer 與低品質端
+
+    Trim primers and low-quality ends with cutadapt.
+
+    與原本 Trimmomatic 指令的對應 (兩者演算法不同, 結果不會逐鹼基相同):
+    - -b: 每條 primer 與其反向互補都列入, 對應 ILLUMINACLIP 對 adapter 正反兩向都比對的行為
+      (Sanger read 可能從任一端定序)。-b 的規則是「read 開頭就落在 primer 內」才當 5' 端處理
+      (移除 primer 與其之前), 其餘位置一律當 3' 端處理 (移除 primer 與其之後),
+      後者與 ILLUMINACLIP「從 adapter 起切到尾端」相同。
+    - -q 30,30: 對應 LEADING:30 / TRAILING:30。cutadapt 用累計分數決定切點,
+      Trimmomatic 遇到第一個達標鹼基就停, 所以 cutadapt 通常切得稍多。
+    - --minimum-length 1: 丟棄修剪後變成空的 read (Trimmomatic 也會丟棄空 read),
+      否則後續 BLAST 會收到空序列。
+
+    Args:
+        cutadapt_exe (Path): cutadapt 執行檔路徑 / cutadapt executable path.
+        input_fastq (Path): 輸入 FASTQ 檔案路徑 / Input FASTQ file path.
+        output_fastq (Path): 輸出 FASTQ 檔案路徑 / Output FASTQ file path.
+        report_json (Path): cutadapt JSON 報告路徑 / cutadapt JSON report path.
+        primer_path (Path): Primer FASTA 檔案路徑 / Primer FASTA file path.
+    """
+    primers = read_primers(primer_path)
+    # dict.fromkeys 去重且保留順序 (迴文 primer 的反向互補會與自己相同)
+    adapters = list(dict.fromkeys([*primers, *(reverse_complement(p) for p in primers)]))
+
+    trimming_cmd = [str(cutadapt_exe)]
+    for adapter in adapters:
+        trimming_cmd += ["-b", adapter]
+    trimming_cmd += [
+        "-q",
+        f"{SANGER_QUALITY_CUTOFF},{SANGER_QUALITY_CUTOFF}",
+        "--minimum-length",
+        "1",
+        "--json",
+        str(report_json),
+        "-o",
+        str(output_fastq),
+        str(input_fastq),
+    ]
+    run_command(trimming_cmd)
+
+
+def trim_with_trimmomatic(
+    java_exe: Path, input_fastq: Path, output_fastq: Path, trimlog: Path, primer_path: Path
+) -> None:
+    """使用 Trimmomatic 修剪序列 (舊方法, 僅供遷移期間比對)
+
+    Trim sequences using Trimmomatic (legacy; kept only for comparison during migration).
+
+    Args:
+        java_exe (Path): java 執行檔路徑 / java executable path.
+        input_fastq (Path): 輸入 FASTQ 檔案路徑 / Input FASTQ file path.
+        output_fastq (Path): 輸出 FASTQ 檔案路徑 / Output FASTQ file path.
+        trimlog (Path): Trim log 檔案路徑 / Trim log file path.
+        primer_path (Path): Primer FASTA 檔案路徑 / Primer FASTA file path.
+    """
+    trimming_cmd = [
+        str(java_exe),
+        "-jar",
+        str(get_trimmomatic_path()),
+        "SE",
+        "-phred33",
+        "-trimlog",
+        str(trimlog),
+        str(input_fastq),
+        str(output_fastq),
+        # ILLUMINACLIP 以冒號分隔參數, 絕對路徑的磁碟代號 (C:) 會被當成分隔符而解析失敗,
+        # 所以只給檔名, 並把工作目錄設在 primer 所在資料夾。
+        f"ILLUMINACLIP:{primer_path.name}:3:30:10",
+        f"LEADING:{SANGER_QUALITY_CUTOFF}",
+        f"TRAILING:{SANGER_QUALITY_CUTOFF}",
+    ]
+    run_command(trimming_cmd, cwd=primer_path.parent)
 
 
 def load_app_image() -> customtkinter.CTkImage:
@@ -39,6 +155,73 @@ def load_app_image() -> customtkinter.CTkImage:
     """
     icon_path = get_icon_path()
     return customtkinter.CTkImage(light_image=Image.open(icon_path), size=(128, 72))
+
+
+def merge_ab1_to_fastq(ab1_files: Sequence[Path], output_fastq: Path) -> None:
+    """合併所有 AB1 檔案為單一 FASTQ 檔案
+
+    Merge all AB1 files into a single FASTQ file.
+
+    Args:
+        ab1_files (Sequence[Path]): AB1 檔案列表 / List of AB1 files.
+        output_fastq (Path): 輸出 FASTQ 檔案路徑 / Output FASTQ file path.
+    """
+    with output_fastq.open("w") as output_handle:
+        for ab1_file in ab1_files:
+            records = SeqIO.parse(ab1_file, "abi")
+            filename = ab1_file.stem
+            for record in records:
+                record.id = f"{filename} {record.id}"
+                SeqIO.write(record, output_handle, "fastq")
+
+
+def convert_fastq_to_fasta(input_fastq: Path, output_fasta: Path) -> None:
+    """將 FASTQ 轉換為 FASTA 格式
+
+    Convert FASTQ to FASTA format.
+
+    Args:
+        input_fastq (Path): 輸入 FASTQ 檔案路徑 / Input FASTQ file path.
+        output_fasta (Path): 輸出 FASTA 檔案路徑 / Output FASTA file path.
+    """
+    with output_fasta.open("w") as output_handle:
+        for record in SeqIO.parse(input_fastq, "fastq"):
+            SeqIO.write(record, output_handle, "fasta")
+
+
+# Sanger 流程的 BLAST 輸出欄位與筆數 (每條序列只取最佳的一筆); 比對腳本共用同一組設定
+SANGER_BLAST_OUTFMT = "6 qseqid pident qcovs sscinames sacc qlen"
+SANGER_BLAST_COLUMNS = ("No", "Identity", "Coverage", "Scientific_name", "Accession_number", "bp")
+
+
+def run_sanger_blast(
+    blastn_exe: Path, query_fasta: Path, output_txt: Path, db_dir: Path, db_name: str
+) -> None:
+    """執行 BLASTN 比對
+
+    Run BLASTN alignment.
+
+    Args:
+        blastn_exe (Path): blastn 執行檔路徑 / blastn executable path.
+        query_fasta (Path): 查詢 FASTA 檔案路徑 / Query FASTA file path.
+        output_txt (Path): 輸出文字檔案路徑 / Output text file path.
+        db_dir (Path): 資料庫資料夾 (含 taxdb) / Database folder (with taxdb).
+        db_name (str): 資料庫名稱 / Database name.
+    """
+    blast_cmd = [
+        str(blastn_exe),
+        "-query",
+        str(query_fasta),
+        "-out",
+        str(output_txt),
+        "-db",
+        str(db_dir / db_name),
+        "-outfmt",
+        SANGER_BLAST_OUTFMT,
+        "-max_target_seqs",
+        "1",
+    ]
+    run_command(blast_cmd, cwd=db_dir)
 
 
 class Sanger(customtkinter.CTkToplevel):
@@ -362,11 +545,27 @@ class SangerContentFrame(customtkinter.CTkFrame):
             logger.error("未選擇資料庫")
             return
 
-        self._merge_ab1_to_fastq(sample_files, merged_fastq)
-        self._trim_sequences(merged_fastq, trimmed_fastq, trimlog, primer)
-        self._convert_fastq_to_fasta(trimmed_fastq, trimmed_fasta)
-        self._run_blast(trimmed_fasta, blasted_txt)
-        self._process_blast_results(blasted_txt, sample_files, output_name)
+        tool_statuses = check_tools(get_sanger_tools())
+        problems = format_problems(tool_statuses)
+        if problems:
+            messagebox.showerror("工具檢查失敗", problems)
+            return
+        write_versions_file(Path(f"{output_name}_versions.txt"), tool_statuses)
+        tools = tool_paths(tool_statuses)
+
+        try:
+            merge_ab1_to_fastq(sample_files, merged_fastq)
+            self._trim_sequences(merged_fastq, trimmed_fastq, trimlog, primer, tools)
+            convert_fastq_to_fasta(trimmed_fastq, trimmed_fasta)
+            self._run_blast(trimmed_fasta, blasted_txt, tools["blastn"])
+            self._process_blast_results(blasted_txt, sample_files, output_name)
+        except Exception as e:
+            # 原本失敗只寫進 log, 視窗上沒有任何反應, 使用者會以為還在跑
+            logger.exception("Sanger 分析過程發生錯誤")
+            messagebox.showerror(
+                "分析失敗", f"Sanger 分析失敗, 詳細內容請看 logs/trim2sort.log\n\n{e}"
+            )
+            return
 
         logger.info("分析完成")
 
@@ -388,78 +587,44 @@ class SangerContentFrame(customtkinter.CTkFrame):
             case _:
                 return None
 
-    def _merge_ab1_to_fastq(self, ab1_files: Sequence[Path], output_fastq: Path) -> None:
-        """合併所有 AB1 檔案為單一 FASTQ 檔案
-
-        Merge all AB1 files into a single FASTQ file.
-
-        Args:
-            ab1_files (Sequence[Path]): AB1 檔案列表 / List of AB1 files.
-            output_fastq (Path): 輸出 FASTQ 檔案路徑 / Output FASTQ file path.
-        """
-        with output_fastq.open("w") as output_handle:
-            for ab1_file in ab1_files:
-                records = SeqIO.parse(ab1_file, "abi")
-                filename = ab1_file.stem
-                for record in records:
-                    record.id = f"{filename} {record.id}"
-                    SeqIO.write(record, output_handle, "fastq")
-
     def _trim_sequences(
-        self, input_fastq: Path, output_fastq: Path, trimlog: Path, primer: str
+        self,
+        input_fastq: Path,
+        output_fastq: Path,
+        trimlog: Path,
+        primer: str,
+        tools: dict[str, Path],
     ) -> None:
-        """使用 Trimmomatic 修剪序列
+        """修剪 primer 與低品質端 (工具由 SANGER_TRIMMER 決定)
 
-        Trim sequences using Trimmomatic.
+        Trim primers and low-quality ends (tool chosen by SANGER_TRIMMER).
 
         Args:
             input_fastq (Path): 輸入 FASTQ 檔案路徑 / Input FASTQ file path.
             output_fastq (Path): 輸出 FASTQ 檔案路徑 / Output FASTQ file path.
-            trimlog (Path): Trim log 檔案路徑 / Trim log file path.
+            trimlog (Path): 修剪記錄檔路徑 / Trim log file path.
             primer (str): Primer 檔案名稱 / Primer file name.
+            tools (dict[str, Path]): 啟動前檢查通過的工具路徑 / Tool paths from the preflight check.
         """
-        trimmomatic_path = get_trimmomatic_path()
         primer_path = get_primer_path(primer)
+        if SANGER_TRIMMER == "trimmomatic":
+            trim_with_trimmomatic(tools["java"], input_fastq, output_fastq, trimlog, primer_path)
+        else:
+            report_json = trimlog.with_suffix(".cutadapt.json")
+            trim_with_cutadapt(
+                tools["cutadapt"], input_fastq, output_fastq, report_json, primer_path
+            )
 
-        trimming_cmd = [
-            "java",
-            "-jar",
-            str(trimmomatic_path),
-            "SE",
-            "-phred33",
-            "-trimlog",
-            str(trimlog),
-            str(input_fastq),
-            str(output_fastq),
-            f"ILLUMINACLIP:{primer_path}:3:30:10",
-            "LEADING:30",
-            "TRAILING:30",
-        ]
-        run_command(trimming_cmd)
+    def _run_blast(self, query_fasta: Path, output_txt: Path, blastn_exe: Path) -> None:
+        """依選擇的資料庫執行 BLASTN 比對
 
-    def _convert_fastq_to_fasta(self, input_fastq: Path, output_fasta: Path) -> None:
-        """將 FASTQ 轉換為 FASTA 格式
-
-        Convert FASTQ to FASTA format.
-
-        Args:
-            input_fastq (Path): 輸入 FASTQ 檔案路徑 / Input FASTQ file path.
-            output_fasta (Path): 輸出 FASTA 檔案路徑 / Output FASTA file path.
-        """
-        with output_fasta.open("w") as output_handle:
-            for record in SeqIO.parse(input_fastq, "fastq"):
-                SeqIO.write(record, output_handle, "fasta")
-
-    def _run_blast(self, query_fasta: Path, output_txt: Path) -> None:
-        """執行 BLASTN 比對
-
-        Run BLASTN alignment.
+        Run BLASTN against the selected database.
 
         Args:
             query_fasta (Path): 查詢 FASTA 檔案路徑 / Query FASTA file path.
             output_txt (Path): 輸出文字檔案路徑 / Output text file path.
+            blastn_exe (Path): blastn 執行檔路徑 / blastn executable path.
         """
-        blastn_exe = get_blastn_path()
         database_choice = self.database_combobox.get()
         root_dir = get_project_root()
 
@@ -474,20 +639,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
                 logger.error("未知的資料庫類型")
                 return
 
-        blast_cmd = [
-            str(blastn_exe),
-            "-query",
-            str(query_fasta),
-            "-out",
-            str(output_txt),
-            "-db",
-            str(db_dir / db_name),
-            "-outfmt",
-            "6 qseqid pident qcovs sscinames sacc qlen",
-            "-max_target_seqs",
-            "1",
-        ]
-        run_command(blast_cmd, cwd=db_dir)
+        run_sanger_blast(blastn_exe, query_fasta, output_txt, db_dir, db_name)
 
     def _process_blast_results(
         self, blast_txt: Path, sample_files: Sequence[Path], output_name: Path
@@ -523,7 +675,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
             blast_txt,
             header=None,
             sep="\t",
-            names=["No", "Identity", "Coverage", "Scientific_name", "Accession_number", "bp"],
+            names=list(SANGER_BLAST_COLUMNS),
         )
         concat_result = pd.concat([dataset, blastresult], ignore_index=True)
 

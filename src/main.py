@@ -3,18 +3,29 @@
 Trim2Sort main application.
 """
 
+from tkinter import messagebox
+
 import customtkinter
 from PIL import Image
 
 from src.ngs import NGS
 from src.sanger import Sanger
-from src.utils.logger_utils import init_logger
+from src.utils.logger_utils import get_logger, init_logger
 from src.utils.path_utils import get_icon_path, get_project_root
+from src.utils.tools import (
+    check_tools,
+    ensure_tools,
+    format_outdated_warning,
+    format_problems,
+    get_app_version,
+    load_registry,
+)
 from src.utils.ui_config import COLORS, FONTS, LAYOUT
 
 # 初始化根 Logger(僅在應用程式啟動時執行一次)
 LOG_FILE = get_project_root() / "logs" / "trim2sort.log"
 init_logger(level="INFO", log_file=LOG_FILE, use_color=True)
+logger = get_logger(__name__)
 
 
 def load_app_image() -> customtkinter.CTkImage:
@@ -35,16 +46,18 @@ class App(customtkinter.CTk):
     Trim2Sort main application window.
     """
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args, download_errors: list[str] | None = None, **kwargs) -> None:
         """初始化主應用程式視窗
 
         Initialize main application window.
 
         Args:
             *args: 位置參數 / Positional arguments.
+            download_errors (list[str] | None): 啟動前自動下載工具的失敗訊息 / Tool download errors.
             **kwargs: 關鍵字參數 / Keyword arguments.
         """
         super().__init__(*args, **kwargs)
+        self.download_errors: list[str] = download_errors or []
         self.geometry("280x170")
         self.resizable(False, False)
         self.title("Trim2Sort")
@@ -56,6 +69,33 @@ class App(customtkinter.CTk):
         self.toplevel_window: customtkinter.CTkToplevel | None = None
 
         self._setup_ui()
+        # 等主視窗畫出來再檢查, 對話框才會疊在視窗上而不是單獨跳出
+        self.after(200, self._startup_check)
+
+    def _startup_check(self) -> None:
+        """啟動檢查: 程式是否為最新版、外部工具是否齊全且能執行
+
+        Startup check: is the program up to date, and are the external tools usable.
+
+        這裡只警告不擋啟動 (離線時仍可用既有工具分析); 真正擋下分析的是各流程開始前的檢查。
+        """
+        app_version = get_app_version()
+        logger.info(
+            f"Trim2Sort 版本: commit={app_version.commit} branch={app_version.branch} "
+            f"behind={app_version.behind} 本機修改={list(app_version.modified_files)}"
+        )
+        outdated = format_outdated_warning(app_version)
+        if outdated:
+            logger.warning(outdated)
+            messagebox.showwarning("程式不是最新版本", outdated, parent=self)
+
+        registry = load_registry()
+        required = [name for name, spec in registry.tools.items() if not spec.optional]
+        problems = format_problems(check_tools(required))
+        if problems:
+            if self.download_errors:
+                problems += "\n\n自動下載失敗的原因:\n" + "\n".join(self.download_errors)
+            messagebox.showerror("工具檢查失敗", problems, parent=self)
 
     def _setup_ui(self) -> None:
         """設定使用者介面
@@ -121,6 +161,16 @@ class App(customtkinter.CTk):
             self.toplevel_window.focus()
 
 
-if __name__ == "__main__":
-    app = App()
+def main() -> None:
+    """程式進入點
+
+    Application entry point.
+    """
+    # 缺少的工具在視窗出現前下載: 進度顯示在 console, 不會讓視窗凍住
+    download_errors = ensure_tools()
+    app = App(download_errors=download_errors)
     app.mainloop()
+
+
+if __name__ == "__main__":
+    main()
