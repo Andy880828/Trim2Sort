@@ -45,21 +45,6 @@ logger = get_logger("make_blastndb_helper")
 MAX_LOCAL_ID_LENGTH = 50
 
 
-def extract_gzip_file(gzip_path: Path, output_path: Path) -> None:
-    """解壓縮 gzip 檔案
-
-    Extract gzip file.
-
-    Args:
-        gzip_path (Path): gzip 檔案路徑 / Gzip file path.
-        output_path (Path): 輸出檔案路徑 / Output file path.
-    """
-    logger.info(f"解壓縮 gzip 檔案: {gzip_path} -> {output_path}")
-    with gzip.open(gzip_path, "rb") as f_in, open(output_path, "wb") as f_out:
-        shutil.copyfileobj(f_in, f_out)
-    logger.info(f"解壓縮完成: {output_path}")
-
-
 def extract_tar_gz_file(tar_gz_path: Path, output_dir: Path) -> None:
     """解壓縮 tar.gz 檔案(可能需解兩層)
 
@@ -86,50 +71,42 @@ def extract_tar_gz_file(tar_gz_path: Path, output_dir: Path) -> None:
 
 
 def parse_accession2taxid(
-    accession2taxid_path: Path, output_path: Path, wanted: frozenset[str] = frozenset()
+    accession2taxid_path: Path, output_path: Path, wanted: frozenset[str]
 ) -> dict[str, str]:
-    """解析 accession2taxid 檔案, 並順便取出指定 accession 的 taxid
+    """從 accession2taxid 取出 FASTA 用得到的 accession, 寫成 makeblastdb 的 taxid 對照表
 
-    Parse accession2taxid file (equivalent to: sed '1d' | awk '{print $2" "$3}').
+    Extract the accessions the FASTA needs from accession2taxid into makeblastdb's taxid map.
 
-    這個檔案有數億行, 只掃一遍: 寫出 makeblastdb 用的對照表時, 同時把 wanted 裡的 accession
-    (多重 accession 標頭需要用來挑代表與判斷是否跨物種) 記下來。
+    這個檔案有數億行 (解壓後超過 10 GB)。原本的作法是先整個解壓到暫存檔、再把每一行都寫進對照表,
+    makeblastdb 光是載入那份對照表就要十幾分鐘。現在直接串流讀 .gz、只寫出 FASTA 裡有的 accession:
+    不需要暫存檔, 對照表只有 FASTA 的序列數那麼多行。makeblastdb 查得到的內容不變,
+    因為它本來就只會用到 FASTA 裡出現的 accession。
 
     Args:
-        accession2taxid_path (Path): accession2taxid 檔案路徑 / Accession2taxid file path.
-        output_path (Path): 輸出檔案路徑 / Output file path.
-        wanted (frozenset[str]): 要查 taxid 的 accession (不含版本號) / Accessions to look up.
+        accession2taxid_path (Path): nucl_gb.accession2taxid(.gz) 路徑 / Path of the mapping file.
+        output_path (Path): 輸出的對照表 (accession.version taxid) / Output taxid map.
+        wanted (frozenset[str]): FASTA 中的 accession (不含版本號) / Accessions in the FASTA.
 
     Returns:
-        dict[str, str]: wanted 中查得到的 accession → taxid / Found accession → taxid.
+        dict[str, str]: 查得到的 accession (不含版本號) → taxid / Found accession → taxid.
     """
-    logger.info(f"解析 accession2taxid 檔案: {accession2taxid_path}")
-
-    buffer_size = 10000  # 一次寫 1 萬行
-    buffer = []
+    logger.info(f"讀取 accession2taxid 並篩出 {len(wanted)} 個 accession: {accession2taxid_path}")
+    wanted_bytes = {accession.encode() for accession in wanted}
     found: dict[str, str] = {}
-
-    with (
-        open(accession2taxid_path, encoding="utf-8") as f_in,
-        open(output_path, "w", encoding="utf-8") as f_out,
-    ):
-        next(f_in)  # skip header
-
+    opener = gzip.open if accession2taxid_path.suffix == ".gz" else open
+    lines = 0
+    with opener(accession2taxid_path, "rb") as f_in, open(output_path, "wb") as f_out:
+        next(f_in)  # 標題列
         for line in f_in:
-            parts = line.rstrip("\n").split("\t")
-            if len(parts) >= 3:
-                buffer.append(f"{parts[1]} {parts[2]}\n")
-                if wanted and parts[0] in wanted:
-                    found[parts[0]] = parts[2]
-
-            if len(buffer) >= buffer_size:
-                f_out.writelines(buffer)
-                buffer.clear()
-
-        # 最後 flush
-        if buffer:
-            f_out.writelines(buffer)
-    logger.info(f"解析完成, 輸出到: {output_path}")
+            lines += 1
+            # 欄位: accession、accession.version、taxid、gi
+            accession, _, rest = line.partition(b"\t")
+            if accession in wanted_bytes:
+                versioned, _, rest = rest.partition(b"\t")
+                taxid = rest.partition(b"\t")[0].strip()
+                f_out.write(versioned + b" " + taxid + b"\n")
+                found[accession.decode()] = taxid.decode()
+    logger.info(f"共讀取 {lines} 行, 查到 {len(found)} / {len(wanted)} 個 accession 的 taxid")
     return found
 
 
@@ -167,6 +144,18 @@ class FastaScan:
     first_too_long: str
     single_ids: frozenset[str]  # 所有單一 ID (挑代表 accession 時用來避免撞名)
     multi_accessions: frozenset[str]  # 多重標頭涉及的所有 accession (不含版本號)
+
+    @property
+    def accessions(self) -> frozenset[str]:
+        """FASTA 用得到的所有 accession (不含版本號), 用來篩選 accession2taxid
+
+        ID 可能是 `gb|MN473720.1|` 這種以 | 分隔的形式, 所以每一段都列入;
+        多列入不是 accession 的字串沒有影響 (在 accession2taxid 裡查不到而已)。
+        """
+        singles = {
+            _strip_version(part) for seq_id in self.single_ids for part in seq_id.split("|") if part
+        }
+        return frozenset(singles) | self.multi_accessions
 
 
 @dataclass(frozen=True)
@@ -465,7 +454,7 @@ def main() -> int:
 
     try:
         # 步驟 1: 解壓縮
-        logger.info("=== 步驟 1: 解壓縮 ===")
+        logger.info("=== 步驟 1: 解壓縮 taxdb ===")
         # 判斷 accession2taxid_path 是檔案還是目錄
         if accession2taxid_path.is_file():
             nucl_gz_path = accession2taxid_path
@@ -475,9 +464,6 @@ def main() -> int:
         if not nucl_gz_path.exists():
             logger.error(f"找不到 nucl_gb.accession2taxid.gz: {nucl_gz_path}")
             return 1
-
-        nucl_accession2taxid_path = temp_dir / "nucl_gb.accession2taxid"
-        extract_gzip_file(nucl_gz_path, nucl_accession2taxid_path)
 
         extract_tar_gz_file(taxdb_path, output_path)
 
@@ -493,11 +479,23 @@ def main() -> int:
                 logger.warning(f"預期的檔案不存在: {file_path}")
 
         # 步驟 2: Parsing
-        logger.info("=== 步驟 2: Parsing ===")
+        logger.info("=== 步驟 2: 建立 taxid 對照表 ===")
         taxidmapfile_path = temp_dir / "taxidmapfile.txt"
-        taxids = parse_accession2taxid(
-            nucl_accession2taxid_path, taxidmapfile_path, scan.multi_accessions
+        taxids = parse_accession2taxid(nucl_gz_path, taxidmapfile_path, scan.accessions)
+
+        # 查不到 taxid 的序列在 BLAST 結果中物種名會是 N/A: 明講有幾條, 並列出是哪些
+        missing = sorted(
+            seq_id
+            for seq_id in scan.single_ids
+            if not any(_strip_version(part) in taxids for part in seq_id.split("|") if part)
         )
+        if missing:
+            missing_path = output_path / f"{title}_no_taxid.txt"
+            missing_path.write_text("\n".join(missing) + "\n", encoding="utf-8")
+            logger.warning(
+                f"{len(missing)} 條序列的 ID 在 accession2taxid 中查不到 taxid (物種名會是 N/A), "
+                f"清單見 {missing_path}"
+            )
 
         if scan.multi_headers:
             logger.info("=== 步驟 2b: 整理多重 accession 標頭 ===")

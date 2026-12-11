@@ -398,3 +398,31 @@ def test_ngs_otu_table_with_header_only_counts_as_empty(
     processor = ngs.NGSProcessor("", "vsearch", "", "", "", ngs.NGSConfig(), folders)
     with pytest.raises(ngs.EmptyResultError):
         processor._create_otu_table(files)
+
+
+def test_makeblastdb_helper_filters_taxid_map_to_fasta_accessions(tmp_path: Path) -> None:
+    """taxid 對照表只留 FASTA 用得到的 accession (含帶版本號與 gb|...| 形式的 ID), 並直接讀 .gz"""
+    import gzip
+
+    helper = _load_helper()
+    fasta = tmp_path / "db.fa"
+    fasta.write_text(">MN1\nAC\n>GU2.3\nAC\n>gb|KF3.1|\nAC\n>A1;A2\nAC\n>NOPE9\nAC\n")
+    mapping = tmp_path / "nucl_gb.accession2taxid.gz"
+    rows = [
+        "accession\taccession.version\ttaxid\tgi",
+        "MN1\tMN1.1\t10\t1",
+        "XX0\tXX0.1\t99\t2",  # FASTA 沒有, 不應寫出
+        "GU2\tGU2.3\t20\t3",
+        "KF3\tKF3.1\t30\t4",
+        "A2\tA2.1\t40\t5",
+    ]
+    with gzip.open(mapping, "wt", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(rows) + "\n")
+
+    scan = helper.scan_fasta_ids(fasta)
+    assert {"MN1", "GU2", "KF3", "A1", "A2", "NOPE9"} <= scan.accessions
+    out = tmp_path / "map.txt"
+    found = helper.parse_accession2taxid(mapping, out, scan.accessions)
+
+    assert found == {"MN1": "10", "GU2": "20", "KF3": "30", "A2": "40"}
+    assert out.read_text().splitlines() == ["MN1.1 10", "GU2.3 20", "KF3.1 30", "A2.1 40"]
