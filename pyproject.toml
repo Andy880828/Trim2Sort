@@ -82,6 +82,7 @@ line-ending = "auto"
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.14.5",
+    "ty>=1.4.0",
 ]
 
 [tool.pytest.ini_options]

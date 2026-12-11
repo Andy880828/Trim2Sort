@@ -167,6 +167,7 @@ def test_sanger_cutadapt_drops_all_low_quality_read(tmp_path: Path, cutadapt: Pa
 def _load_helper():
     path = get_project_root() / "scripts" / "make_blastndb_helper.py"
     spec = importlib.util.spec_from_file_location("make_blastndb_helper", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

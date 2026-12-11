@@ -293,7 +293,7 @@ def build_sanger_result(
         tuple[pd.DataFrame, list[str]]: (結果表, 沒有結果的樣本編號)
     """
     if blast_txt.stat().st_size == 0:
-        hits = pd.DataFrame(columns=list(SANGER_BLAST_COLUMNS)).astype({"No": str})
+        hits = pd.DataFrame(columns=pd.Index(SANGER_BLAST_COLUMNS)).astype({"No": str})
     else:
         # keep_default_na=False: BLAST 查不到物種名時輸出的 "N/A" 要原樣保留
         # dtype No=str: 檔名是純數字 (例如 001.ab1) 時 pandas 會把編號讀成整數, 前導 0 不見,
@@ -413,13 +413,14 @@ class Sanger(customtkinter.CTkToplevel):
         self.grid_rowconfigure(0, weight=0)
         self.grid_columnconfigure(0, weight=1)
 
-        self.frame = SangerHeaderFrame(master=self)
-        self.frame.configure(fg_color=COLORS.PRIMARY_BG)
-        self.frame.grid(row=1, column=0, padx=10, pady=(0, 15))
+        # 不可命名為 frame: 那是 tkinter 視窗本身的方法, 會被蓋掉
+        self.header_frame = SangerHeaderFrame(master=self)
+        self.header_frame.configure(fg_color=COLORS.PRIMARY_BG)
+        self.header_frame.grid(row=1, column=0, padx=10, pady=(0, 15))
 
-        self.frame_2 = SangerContentFrame(master=self)
-        self.frame_2.configure(fg_color=COLORS.PRIMARY_BG, height=470)
-        self.frame_2.grid(row=2, column=0, padx=20, pady=0, sticky="nsew")
+        self.content_frame = SangerContentFrame(master=self)
+        self.content_frame.configure(fg_color=COLORS.PRIMARY_BG, height=470)
+        self.content_frame.grid(row=2, column=0, padx=20, pady=0, sticky="nsew")
 
 
 class SangerHeaderFrame(customtkinter.CTkFrame):
@@ -428,7 +429,7 @@ class SangerHeaderFrame(customtkinter.CTkFrame):
     Sanger header frame.
     """
 
-    def __init__(self, master: customtkinter.CTk | customtkinter.CTkFrame, **kwargs) -> None:
+    def __init__(self, master: tk.Misc, **kwargs) -> None:
         """初始化標題框架
 
         Initialize header frame.
@@ -480,7 +481,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
     Sanger content frame.
     """
 
-    def __init__(self, master: customtkinter.CTk | customtkinter.CTkFrame, **kwargs) -> None:
+    def __init__(self, master: tk.Misc, **kwargs) -> None:
         """初始化內容框架
 
         Initialize content frame.

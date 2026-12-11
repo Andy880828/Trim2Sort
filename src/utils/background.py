@@ -8,6 +8,7 @@ Run long work in a background thread so the Tk window stays responsive.
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 import queue
 import threading
 import tkinter as tk
@@ -18,6 +19,26 @@ logger = get_logger(__name__)
 
 # 主執行緒檢查背景訊息的間隔 (毫秒): 夠短讓進度看起來即時, 又不至於佔用 CPU
 POLL_INTERVAL_MS = 100
+
+
+@dataclass(frozen=True)
+class _Progress:
+    text: str
+
+
+@dataclass(frozen=True)
+class _Done[T]:
+    result: T
+
+
+@dataclass(frozen=True)
+class _Failed:
+    error: BaseException
+
+
+@dataclass(frozen=True)
+class _Cancelled:
+    pass
 
 
 class TaskCancelled(Exception):
@@ -52,7 +73,7 @@ class BackgroundTask[T]:
         self._on_done = on_done
         self._on_error = on_error
         self._on_cancelled = on_cancelled
-        self._messages: queue.Queue[tuple[str, object]] = queue.Queue()
+        self._messages: queue.Queue[_Progress | _Done[T] | _Failed | _Cancelled] = queue.Queue()
         self._cancel_event = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self.running = False
@@ -81,16 +102,16 @@ class BackgroundTask[T]:
     def _run(self) -> None:
         try:
             result = self._work(
-                lambda text: self._messages.put(("progress", text)), self._cancel_event
+                lambda text: self._messages.put(_Progress(text)), self._cancel_event
             )
         except TaskCancelled:
-            self._messages.put(("cancelled", None))
+            self._messages.put(_Cancelled())
         except BaseException as e:
             # 背景執行緒的例外不會自己出現在畫面上: 先完整寫進 log, 再交給主執行緒顯示
             logger.exception("背景工作發生未預期的錯誤")
-            self._messages.put(("error", e))
+            self._messages.put(_Failed(e))
         else:
-            self._messages.put(("done", result))
+            self._messages.put(_Done(result))
 
     def _on_widget_destroyed(self, event: tk.Event) -> None:
         """視窗在工作途中被關閉: 元件已銷毀, 不能再呼叫任何 callback
@@ -109,18 +130,18 @@ class BackgroundTask[T]:
             return
         while True:
             try:
-                kind, payload = self._messages.get_nowait()
+                message = self._messages.get_nowait()
             except queue.Empty:
                 break
-            if kind == "progress":
-                self._on_progress(str(payload))
+            if isinstance(message, _Progress):
+                self._on_progress(message.text)
                 continue
             self.running = False
-            if kind == "done":
-                self._on_done(payload)  # type: ignore[arg-type]
-            elif kind == "cancelled":
-                self._on_cancelled()
+            if isinstance(message, _Done):
+                self._on_done(message.result)
+            elif isinstance(message, _Failed):
+                self._on_error(message.error)
             else:
-                self._on_error(payload)  # type: ignore[arg-type]
+                self._on_cancelled()
             return
         self._widget.after(POLL_INTERVAL_MS, self._poll)

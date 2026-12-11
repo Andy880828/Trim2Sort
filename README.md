@@ -84,6 +84,7 @@ uv run python scripts/make_blastndb_helper.py
 ```bash
 uv run ruff check .          # lint
 uv run ruff format .         # 格式化
+uv run ty check              # 型別檢查
 uv run pytest                # 測試
 ```
 

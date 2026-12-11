@@ -120,7 +120,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
     Configuration window.
     """
 
-    def __init__(self, parent: customtkinter.CTkFrame, *args, **kwargs) -> None:
+    def __init__(self, parent: "NGSContentFrame", *args, **kwargs) -> None:
         """初始化設定視窗
 
         Initialize configuration window.
@@ -152,7 +152,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
         )
         primer_label.grid(row=0, column=0, padx=20, pady=(15, 3), sticky="w")
 
-        self.primer_mode = tk.StringVar(value=self.parent.config.primer_mode)
+        self.primer_mode = tk.StringVar(value=self.parent.ngs_config.primer_mode)
         primer_combo = customtkinter.CTkComboBox(
             self,
             variable=self.primer_mode,
@@ -181,7 +181,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
         )
         forward_label.grid(row=2, column=0, padx=20, pady=(8, 3), sticky="w")
 
-        self.forward_primer = tk.StringVar(value=self.parent.config.forward_primer)
+        self.forward_primer = tk.StringVar(value=self.parent.ngs_config.forward_primer)
         self.forward_entry = customtkinter.CTkEntry(
             self,
             textvariable=self.forward_primer,
@@ -203,7 +203,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
         )
         reverse_label.grid(row=4, column=0, padx=20, pady=(8, 3), sticky="w")
 
-        self.reverse_primer = tk.StringVar(value=self.parent.config.reverse_primer)
+        self.reverse_primer = tk.StringVar(value=self.parent.ngs_config.reverse_primer)
         self.reverse_entry = customtkinter.CTkEntry(
             self,
             textvariable=self.reverse_primer,
@@ -225,7 +225,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
         )
         quality_label.grid(row=6, column=0, padx=20, pady=(8, 3), sticky="w")
 
-        self.quality_threshold = tk.StringVar(value=str(self.parent.config.quality_threshold))
+        self.quality_threshold = tk.StringVar(value=str(self.parent.ngs_config.quality_threshold))
         quality_entry = customtkinter.CTkEntry(
             self,
             textvariable=self.quality_threshold,
@@ -247,7 +247,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
         )
         length_label.grid(row=8, column=0, padx=20, pady=(8, 3), sticky="w")
 
-        self.length_threshold = tk.StringVar(value=str(self.parent.config.length_threshold))
+        self.length_threshold = tk.StringVar(value=str(self.parent.ngs_config.length_threshold))
         length_entry = customtkinter.CTkEntry(
             self,
             textvariable=self.length_threshold,
@@ -269,7 +269,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
         )
         ref_label.grid(row=10, column=0, padx=20, pady=(8, 3), sticky="w")
 
-        self.ref_path = tk.StringVar(value=self.parent.config.ref_path)
+        self.ref_path = tk.StringVar(value=self.parent.ngs_config.ref_path)
         self.ref_entry = customtkinter.CTkEntry(
             self,
             textvariable=self.ref_path,
@@ -380,12 +380,12 @@ class ConfigWindow(customtkinter.CTkToplevel):
             messagebox.showerror("設定有誤", str(e), parent=self)
             return
 
-        self.parent.config.primer_mode = self.primer_mode.get()
-        self.parent.config.forward_primer = forward
-        self.parent.config.reverse_primer = reverse
-        self.parent.config.quality_threshold = quality
-        self.parent.config.length_threshold = length
-        self.parent.config.ref_path = self.ref_path.get()
+        self.parent.ngs_config.primer_mode = self.primer_mode.get()
+        self.parent.ngs_config.forward_primer = forward
+        self.parent.ngs_config.reverse_primer = reverse
+        self.parent.ngs_config.quality_threshold = quality
+        self.parent.ngs_config.length_threshold = length
+        self.parent.ngs_config.ref_path = self.ref_path.get()
         self.destroy()
 
     def on_cancel(self) -> None:
@@ -419,13 +419,14 @@ class NGS(customtkinter.CTkToplevel):
         self.grid_rowconfigure(0, weight=0)
         self.grid_columnconfigure(0, weight=1)
 
-        self.frame = NGSHeaderFrame(master=self)
-        self.frame.configure(fg_color=COLORS.PRIMARY_BG)
-        self.frame.grid(row=1, column=0, padx=10, pady=(0, 15))
+        # 不可命名為 frame: 那是 tkinter 視窗本身的方法, 會被蓋掉
+        self.header_frame = NGSHeaderFrame(master=self)
+        self.header_frame.configure(fg_color=COLORS.PRIMARY_BG)
+        self.header_frame.grid(row=1, column=0, padx=10, pady=(0, 15))
 
-        self.frame_2 = NGSContentFrame(master=self)
-        self.frame_2.configure(fg_color=COLORS.PRIMARY_BG, height=520)
-        self.frame_2.grid(row=2, column=0, padx=20, pady=0, sticky="nsew")
+        self.content_frame = NGSContentFrame(master=self)
+        self.content_frame.configure(fg_color=COLORS.PRIMARY_BG, height=520)
+        self.content_frame.grid(row=2, column=0, padx=20, pady=0, sticky="nsew")
 
 
 class NGSHeaderFrame(customtkinter.CTkFrame):
@@ -434,7 +435,7 @@ class NGSHeaderFrame(customtkinter.CTkFrame):
     NGS header frame.
     """
 
-    def __init__(self, master: customtkinter.CTk | customtkinter.CTkFrame, **kwargs) -> None:
+    def __init__(self, master: tk.Misc, **kwargs) -> None:
         """初始化標題框架
 
         Initialize header frame.
@@ -486,7 +487,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
     NGS content frame.
     """
 
-    def __init__(self, master: customtkinter.CTk | customtkinter.CTkFrame, **kwargs) -> None:
+    def __init__(self, master: tk.Misc, **kwargs) -> None:
         """初始化內容框架
 
         Initialize content frame.
@@ -505,7 +506,8 @@ class NGSContentFrame(customtkinter.CTkFrame):
         self.samples_path = tk.StringVar()
         self.outputs_path = tk.StringVar()
 
-        self.config = NGSConfig()
+        # 不可命名為 config: 那是 tkinter 元件本身的方法 (configure 的別名), 會被蓋掉
+        self.ngs_config = NGSConfig()
         self.task: BackgroundTask[AnalysisReport] | None = None
 
         self._setup_ui()
@@ -943,7 +945,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
             return
 
         # 複製一份設定: 分析在背景執行期間, 使用者仍可能打開 CONFIG 視窗修改
-        config = copy.copy(self.config)
+        config = copy.copy(self.ngs_config)
         write_versions_file(
             outputs_dir / "versions.txt",
             tool_statuses,
@@ -1247,7 +1249,7 @@ def prepare_output_folders(outputs_dir: Path) -> dict[str, Path]:
     for name in OUTPUT_FOLDERS:
         folder = outputs_dir / name
         if folder.exists():
-            shutil.rmtree(folder, onerror=lambda _func, path, _exc: failed.append(str(path)))
+            shutil.rmtree(folder, onexc=lambda _func, path, _exc: failed.append(str(path)))
         folders[name] = folder
     if failed:
         raise OutputFolderError(
@@ -1321,7 +1323,8 @@ def read_blast_table(path: Path) -> pd.DataFrame:
     讓 pandas 自動轉成缺值的話, Excel 裡會變成看不出原因的 "nan"。
     """
     if path.stat().st_size == 0:
-        return pd.DataFrame(columns=BLAST_COLUMNS).astype({"Identity": float, "Coverage": float})
+        empty = pd.DataFrame(columns=pd.Index(BLAST_COLUMNS))
+        return empty.astype({"Identity": float, "Coverage": float})
     return pd.read_csv(
         path, sep="\t", header=None, names=BLAST_COLUMNS, encoding="utf-8", keep_default_na=False
     )

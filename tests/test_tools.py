@@ -230,25 +230,29 @@ class _FakeResponse(io.BytesIO):
         self.headers = {"Content-Length": str(declared_length)}
 
 
-def _fake_urlopen(payload: bytes, drop_after: list[int]):
-    """回傳假的 urlopen: 依 drop_after 依序決定每次連線送出多少 bytes 後斷線 (空串列 = 不斷線)"""
-    calls: list[int] = []
+class _FakeUrlopen:
+    """假的 urlopen: 依 drop_after 依序決定每次連線送出多少 bytes 後斷線 (空串列 = 不斷線)
 
-    def urlopen(request, timeout: float = 0):
+    calls 記錄每次連線要求的起始位置, 用來確認是不是從中斷處續傳。
+    """
+
+    def __init__(self, payload: bytes, drop_after: list[int]) -> None:
+        self.payload = payload
+        self.drop_after = drop_after
+        self.calls: list[int] = []
+
+    def __call__(self, request, timeout: float = 0) -> _FakeResponse:
         range_header = request.get_header("Range")
         offset = int(range_header.removeprefix("bytes=").rstrip("-")) if range_header else 0
-        calls.append(offset)
-        rest = payload[offset:]
-        sent = rest[: drop_after.pop(0)] if drop_after else rest
+        self.calls.append(offset)
+        rest = self.payload[offset:]
+        sent = rest[: self.drop_after.pop(0)] if self.drop_after else rest
         return _FakeResponse(sent, 206 if offset else 200, len(rest))
-
-    urlopen.calls = calls
-    return urlopen
 
 
 def test_download_verifies_sha256(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     payload = b"hello tools" * 1000
-    monkeypatch.setattr(tools.urllib.request, "urlopen", _fake_urlopen(payload, []))
+    monkeypatch.setattr(tools.urllib.request, "urlopen", _FakeUrlopen(payload, []))
     target = tmp_path / "ok.bin"
     tools._download("https://example.invalid/ok.bin", target, _sha(payload))
     assert target.read_bytes() == payload
@@ -258,7 +262,7 @@ def test_download_hash_mismatch_deletes_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     payload = b"tampered"
-    monkeypatch.setattr(tools.urllib.request, "urlopen", _fake_urlopen(payload, []))
+    monkeypatch.setattr(tools.urllib.request, "urlopen", _FakeUrlopen(payload, []))
     target = tmp_path / "bad.bin"
     with pytest.raises(tools.ToolDownloadError, match="sha256 不符"):
         tools._download("https://example.invalid/bad.bin", target, "0" * 64)
@@ -270,7 +274,7 @@ def test_download_resumes_after_dropped_connection(
 ) -> None:
     """連線中途被切斷 (read 回傳空資料而非例外) 時要從中斷處續傳, 最後雜湊仍須相符"""
     payload = bytes(range(256)) * 400
-    urlopen = _fake_urlopen(payload, [1000, 5000])
+    urlopen = _FakeUrlopen(payload, [1000, 5000])
     monkeypatch.setattr(tools.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(tools, "DOWNLOAD_RETRY_WAIT_SECONDS", 0)
     target = tmp_path / "resume.bin"
@@ -283,7 +287,7 @@ def test_download_gives_up_and_keeps_partial(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     payload = b"x" * 10_000
-    monkeypatch.setattr(tools.urllib.request, "urlopen", _fake_urlopen(payload, [10] * 99))
+    monkeypatch.setattr(tools.urllib.request, "urlopen", _FakeUrlopen(payload, [10] * 99))
     monkeypatch.setattr(tools, "DOWNLOAD_RETRY_WAIT_SECONDS", 0)
     target = tmp_path / "partial.bin"
     with pytest.raises(tools.ToolDownloadError, match="已嘗試 5 次"):

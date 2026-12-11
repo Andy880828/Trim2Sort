@@ -267,7 +267,7 @@ def test_result_table_marks_dupe_filtered_and_no_hit(tmp_path: Path) -> None:
     )
 
     assert list(table.columns) == ngs.RESULT_COLUMNS
-    rows = {(r.OTU, r.Scientific_name): r for r in table.itertuples()}
+    rows = {(r["OTU"], r["Scientific_name"]): r for r in table.to_dict("records")}
     assert set(rows) == {
         ("Zotu1", "Aus bus"),
         ("Zotu1", "Aus cus"),
@@ -276,17 +276,22 @@ def test_result_table_marks_dupe_filtered_and_no_hit(tmp_path: Path) -> None:
         ("Zotu3", ""),
         ("Zotu4", "N/A"),
     }
-    assert rows["Zotu1", "Aus bus"].Reads == 60 and rows["Zotu1", "Aus bus"].Stat == ""
-    assert rows["Zotu1", "Aus cus"].Stat == STAT_DUPE and pd.isna(rows["Zotu1", "Aus cus"].Reads)
-    assert rows["Zotu2", "Cus dus"].Stat == STAT_FILTERED and rows["Zotu2", "Cus dus"].Reads == 30
+    assert rows["Zotu1", "Aus bus"]["Reads"] == 60 and rows["Zotu1", "Aus bus"]["Stat"] == ""
+    assert rows["Zotu1", "Aus cus"]["Stat"] == STAT_DUPE and pd.isna(
+        rows["Zotu1", "Aus cus"]["Reads"]
+    )
+    assert (
+        rows["Zotu2", "Cus dus"]["Stat"] == STAT_FILTERED
+        and rows["Zotu2", "Cus dus"]["Reads"] == 30
+    )
     # 已有達標比對的 ZOTU, 未達標的其他比對列為 *FILTERED* 但不帶讀數
-    assert rows["Zotu1", "Gus hus"].Stat == STAT_FILTERED
-    assert pd.isna(rows["Zotu1", "Gus hus"].Reads)
+    assert rows["Zotu1", "Gus hus"]["Stat"] == STAT_FILTERED
+    assert pd.isna(rows["Zotu1", "Gus hus"]["Reads"])
     # 整條都未達標的 ZOTU 只保留第一筆比對 (Eus fus 不列出)
     # 有讀數但沒有任何比對的 ZOTU 要列出來, 否則它的 5% 讀數會憑空消失
-    assert rows["Zotu3", ""].Stat == STAT_NO_HIT and rows["Zotu3", ""].Reads == 5
+    assert rows["Zotu3", ""]["Stat"] == STAT_NO_HIT and rows["Zotu3", ""]["Reads"] == 5
     # BLAST 查不到物種名時的 "N/A" 要原樣保留, 不可變成 nan
-    assert rows["Zotu4", "N/A"].Reads == 5
+    assert rows["Zotu4", "N/A"]["Reads"] == 5
     assert table["Reads"].sum() == 100
     assert table["Ratio"].sum() == pytest.approx(1.0)
 
