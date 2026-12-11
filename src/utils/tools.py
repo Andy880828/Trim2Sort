@@ -47,6 +47,8 @@ DOWNLOAD_TIMEOUT_SECONDS = 60
 # 斷線後續傳的最多嘗試次數, 以及每次重試前的等待秒數 (乘上第幾次)
 DOWNLOAD_ATTEMPTS = 5
 DOWNLOAD_RETRY_WAIT_SECONDS = 3
+# 連續幾次完全沒收到資料就放棄 (視為連不上, 而不是傳輸中斷)
+DOWNLOAD_MAX_STALLED = 2
 _CHUNK_SIZE = 1024 * 1024
 
 
@@ -78,6 +80,10 @@ class ToolNotFoundError(ToolError):
 
 class ToolDownloadError(ToolError):
     """下載或驗證工具失敗"""
+
+
+class ToolRegistryError(ToolError):
+    """dependencies/tools.toml 無法讀取或內容有誤 (沒有清單, 任何工具都找不到)"""
 
 
 @dataclass(frozen=True)
@@ -234,9 +240,29 @@ def parse_registry(data: Mapping[str, Any]) -> Registry:
 
 @lru_cache(maxsize=1)
 def load_registry() -> Registry:
-    """讀取 dependencies/tools.toml"""
-    with get_registry_path().open("rb") as f:
-        return parse_registry(tomllib.load(f))
+    """讀取 dependencies/tools.toml
+
+    Raises:
+        ToolRegistryError: 檔案不存在、TOML 語法錯誤或欄位有誤 / Missing, malformed or invalid.
+    """
+    path = get_registry_path()
+    try:
+        with path.open("rb") as f:
+            return parse_registry(tomllib.load(f))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        # TOMLDecodeError 是 ValueError 的子類別; 缺欄位是 KeyError
+        raise ToolRegistryError(
+            f"工具清單無法讀取或內容有誤: {path}\n原始錯誤: {type(e).__name__}: {e}\n"
+            f"請還原這個檔案 (例如 git checkout -- dependencies/tools.toml) 後重新開啟程式。"
+        ) from e
+
+
+def _clean_path_text(value: str | None) -> str:
+    """整理使用者輸入的路徑文字: 去掉前後空白與「複製為路徑」帶上的引號
+
+    GUI 欄位與環境變數共用同一套規則, 避免一邊認得、另一邊當成沒設定。
+    """
+    return (value or "").strip().strip('"').strip()
 
 
 def _get_spec(name: str) -> ToolSpec:
@@ -262,7 +288,7 @@ def _find_default(spec: ToolSpec) -> tuple[Path, ToolOrigin] | None:
     使用者明確指定了卻悄悄換成另一個執行檔, 會讓分析結果的工具版本與他以為的不同。
     """
     if spec.env:
-        env_value = os.environ.get(spec.env, "").strip().strip('"')
+        env_value = _clean_path_text(os.environ.get(spec.env))
         if env_value:
             env_path = Path(env_value)
             if not env_path.is_file():
@@ -309,8 +335,9 @@ def resolve_tool(name: str, explicit: str | None = None) -> tuple[Path, ToolOrig
     """
     spec = _get_spec(name)
 
-    if explicit and explicit.strip():
-        explicit_path = Path(explicit.strip())
+    explicit_text = _clean_path_text(explicit)
+    if explicit_text:
+        explicit_path = Path(explicit_text)
         if not explicit_path.is_file():
             raise ToolNotFoundError(f"指定的 {name} 路徑不存在: {explicit_path}")
         # GUI 欄位會被自動偵測的結果預先填入; 兩者相同時回報真正的來源, 而不是一律寫成 GUI 指定
@@ -501,21 +528,32 @@ def _download(url: str, target: Path, expected_sha256: str) -> None:
         raise ToolDownloadError(f"拒絕下載非 https 網址: {url}")
     logger.info(f"開始下載: {url}")
 
+    def size() -> int:
+        return target.stat().st_size if target.exists() else 0
+
     last_error: Exception | None = None
+    stalled = 0  # 連續幾次連一個 byte 都沒收到
+    attempt = 0
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        before = size()
         try:
             _fetch(url, target)
             last_error = None
             break
         except (OSError, http.client.HTTPException) as e:
             last_error = e
-            have = target.stat().st_size // 1048576 if target.exists() else 0
-            logger.warning(f"下載中斷 (第 {attempt}/{DOWNLOAD_ATTEMPTS} 次, 已收到 {have} MB): {e}")
-            if attempt < DOWNLOAD_ATTEMPTS:
-                time.sleep(DOWNLOAD_RETRY_WAIT_SECONDS * attempt)
+            stalled = stalled + 1 if size() == before else 0
+            logger.warning(
+                f"下載中斷 (第 {attempt}/{DOWNLOAD_ATTEMPTS} 次, 已收到 {size() // 1048576} MB): {e}"
+            )
+            # 完全連不上 (離線、被防火牆擋) 時重試沒有意義, 只會讓程式啟動前多等半分鐘;
+            # 有收到資料才是「傳到一半斷線」, 值得續傳。
+            if stalled >= DOWNLOAD_MAX_STALLED or attempt == DOWNLOAD_ATTEMPTS:
+                break
+            time.sleep(DOWNLOAD_RETRY_WAIT_SECONDS * attempt)
     if last_error is not None:
         raise ToolDownloadError(
-            f"下載失敗 (已重試 {DOWNLOAD_ATTEMPTS} 次): {url}\n原始錯誤: {last_error}\n"
+            f"下載失敗 (已嘗試 {attempt} 次): {url}\n原始錯誤: {last_error}\n"
             f"已下載的部分會保留, 下次執行時接續。"
             f"請確認這台電腦連得到上述網址 (防火牆 / Proxy), 或改用環境變數指定已安裝的執行檔。"
         ) from last_error
@@ -602,7 +640,8 @@ def ensure_package(package: Package) -> bool:
     # 下載失敗時 .download/ 內的部分檔案會留著供下次續傳; 安裝階段結束後才整個清掉
     download_dir = get_dependencies_dir() / ".download"
     download_dir.mkdir(parents=True, exist_ok=True)
-    archive = download_dir / package.url.rsplit("/", 1)[-1]
+    # 檔名帶上雜湊前綴: tools.toml 換版本後, 上一版殘留的部分檔不會被當成新版的續傳起點
+    archive = download_dir / f"{package.sha256[:12]}-{package.url.rsplit('/', 1)[-1]}"
     _download(package.url, archive, package.sha256)
     try:
         wanted = [f for f in package.files if f.dest in pending]
@@ -650,14 +689,18 @@ def ensure_tools() -> list[str]:
     for package in registry.packages.values():
         specs = [s for s in registry.tools.values() if s.package == package.name]
         # 該套件的工具全都由環境變數指定時, 使用者已自備執行檔, 不需要下載
-        if specs and all(s.env and os.environ.get(s.env, "").strip() for s in specs):
+        if specs and all(s.env and _clean_path_text(os.environ.get(s.env)) for s in specs):
             logger.info(f"{package.name}: 已由環境變數指定, 略過下載")
             continue
         try:
             ensure_package(package)
-        except ToolDownloadError as e:
+        except ToolError as e:
             logger.error(f"{package.name} 準備失敗: {e}")
             errors.append(f"{package.name}: {e}")
+        except (OSError, tarfile.TarError, ValueError) as e:
+            # 磁碟已滿、沒有寫入權限、封存檔損壞等: 同樣回報給呼叫端, 不能讓程式在視窗出現前就崩潰
+            logger.exception(f"{package.name} 安裝失敗")
+            errors.append(f"{package.name}: 安裝失敗 ({type(e).__name__}: {e})")
     return errors
 
 
@@ -786,8 +829,12 @@ def main() -> int:
 
     init_logger(level="INFO", log_file=get_project_root() / "logs" / "trim2sort.log")
 
+    try:
+        registry = load_registry()
+    except ToolRegistryError as e:
+        logger.error(str(e))
+        return 1
     errors: list[str] = [] if args.check else ensure_tools()
-    registry = load_registry()
     statuses = check_tools(registry.tools)
 
     for message in errors:

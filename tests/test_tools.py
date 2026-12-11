@@ -286,7 +286,7 @@ def test_download_gives_up_and_keeps_partial(
     monkeypatch.setattr(tools.urllib.request, "urlopen", _fake_urlopen(payload, [10] * 99))
     monkeypatch.setattr(tools, "DOWNLOAD_RETRY_WAIT_SECONDS", 0)
     target = tmp_path / "partial.bin"
-    with pytest.raises(tools.ToolDownloadError, match="已重試"):
+    with pytest.raises(tools.ToolDownloadError, match="已嘗試 5 次"):
         tools._download("https://example.invalid/partial.bin", target, _sha(payload))
     assert target.stat().st_size == 10 * tools.DOWNLOAD_ATTEMPTS
 
@@ -467,3 +467,112 @@ def test_parse_porcelain_handles_rename_and_non_ascii() -> None:
     """改名項目後面跟著的原始路徑不可被當成另一個修改過的檔案"""
     output = "R  new.py\0old.py\0 M 建庫腳本.py\0"
     assert tools._parse_porcelain_z(output) == ("new.py", "建庫腳本.py")
+
+
+# ---------- 審查後補上的錯誤路徑 ----------
+
+
+def test_broken_registry_raises_registry_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tools.toml 壞掉時要丟出可顯示的 ToolRegistryError, 而不是讓程式在視窗出現前崩潰"""
+    deps_dir = tmp_path / "dependencies"
+    deps_dir.mkdir()
+    monkeypatch.setattr(tools, "get_dependencies_dir", lambda: deps_dir)
+    cases = {
+        "語法錯誤": "[tools.usearch\nsource = ",
+        "缺欄位": '[tools.x]\nsource = "system"\n',
+        "未知 source": '[tools.x]\nsource = "nope"\nnames = []\nversion_args = []\nversion_regex = ""\n',
+    }
+    for label, text in cases.items():
+        (deps_dir / "tools.toml").write_text(text, encoding="utf-8")
+        tools.load_registry.cache_clear()
+        with pytest.raises(tools.ToolRegistryError, match="工具清單"):
+            tools.load_registry()
+        assert label  # 讓失敗訊息看得出是哪個案例
+
+    (deps_dir / "tools.toml").unlink()
+    tools.load_registry.cache_clear()
+    with pytest.raises(tools.ToolRegistryError):
+        tools.load_registry()
+    tools.load_registry.cache_clear()
+
+
+def test_quoted_paths_are_accepted(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """從檔案總管「複製為路徑」會帶引號: GUI 欄位與環境變數都要認得"""
+    own = tmp_path / "own demo.exe"
+    own.write_bytes(b"own")
+    assert tools.resolve_tool("demo", f'  "{own}" ') == (own, tools.ToolOrigin.GUI)
+    monkeypatch.setenv("TRIM2SORT_TEST_DEMO", f'"{own}"')
+    assert tools.resolve_tool("demo") == (own, tools.ToolOrigin.ENV)
+
+
+def test_empty_quoted_env_is_treated_as_unset_everywhere(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """環境變數只有一對引號時, 查找與「是否略過下載」的判斷必須一致 (都視為沒設定)"""
+    monkeypatch.setenv("TRIM2SORT_TEST_DEMO", '""')
+    archive = tmp_path / "demo.tar.gz"
+    _make_tar(archive, "pkg/bin/demo.exe", b"exe")
+    monkeypatch.setattr(tools, "_download", _stub_download(archive))
+
+    assert tools.ensure_tools() == []
+    assert tools.resolve_tool("demo")[1] is tools.ToolOrigin.BUNDLED
+
+
+def test_download_fails_fast_when_nothing_is_received(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """完全連不上時不要把重試次數用完 (離線啟動會因此多等很久)"""
+    calls: list[int] = []
+
+    def refused(request, timeout: float = 0):
+        calls.append(1)
+        raise tools.urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(tools.urllib.request, "urlopen", refused)
+    monkeypatch.setattr(tools, "DOWNLOAD_RETRY_WAIT_SECONDS", 0)
+    with pytest.raises(tools.ToolDownloadError, match="已嘗試 2 次"):
+        tools._download("https://example.invalid/x", tmp_path / "x", "0" * 64)
+    assert len(calls) == tools.DOWNLOAD_MAX_STALLED
+
+
+def test_ensure_tools_reports_install_os_errors(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """安裝階段的 OSError (磁碟滿、沒權限) 與損壞的封存檔都要變成回報訊息, 不可往外丟"""
+    broken = tmp_path / "not_a_tar.tar.gz"
+    broken.write_bytes(b"this is not a tar archive")
+    monkeypatch.setattr(tools, "_download", _stub_download(broken))
+    errors = tools.ensure_tools()
+    assert len(errors) == 1 and "demo" in errors[0]
+
+    def no_space(url: str, target: Path, expected_sha256: str) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tools, "_download", no_space)
+    errors = tools.ensure_tools()
+    assert len(errors) == 1 and "No space left" in errors[0]
+
+
+def test_stale_partial_download_of_other_version_is_not_resumed(
+    deps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """.download/ 裡同檔名但屬於另一個版本的殘留檔, 不可被當成這一版的續傳起點"""
+    stale = deps / ".download" / "demo.tar.gz"
+    stale.parent.mkdir()
+    stale.write_bytes(b"leftover of an older version")
+    seen: list[Path] = []
+    archive = tmp_path / "demo.tar.gz"
+    _make_tar(archive, "pkg/bin/demo.exe", b"exe")
+
+    def download(url: str, target: Path, expected_sha256: str) -> None:
+        seen.append(target)
+        assert not target.exists()
+        target.write_bytes(archive.read_bytes())
+
+    monkeypatch.setattr(tools, "_download", download)
+    tools.ensure_package(tools.load_registry().packages["demo"])
+    assert seen and seen[0].name != "demo.tar.gz"

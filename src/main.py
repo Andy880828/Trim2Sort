@@ -3,6 +3,7 @@
 Trim2Sort main application.
 """
 
+import tkinter as tk
 from tkinter import messagebox
 
 import customtkinter
@@ -13,6 +14,7 @@ from src.sanger import Sanger
 from src.utils.logger_utils import get_logger, init_logger
 from src.utils.path_utils import get_icon_path, get_project_root
 from src.utils.tools import (
+    ToolRegistryError,
     check_tools,
     ensure_tools,
     format_outdated_warning,
@@ -92,10 +94,20 @@ class App(customtkinter.CTk):
         registry = load_registry()
         required = [name for name, spec in registry.tools.items() if not spec.optional]
         problems = format_problems(check_tools(required))
+        download_text = "\n".join(self.download_errors)
         if problems:
-            if self.download_errors:
-                problems += "\n\n自動下載失敗的原因:\n" + "\n".join(self.download_errors)
+            if download_text:
+                problems += "\n\n自動下載失敗的原因:\n" + download_text
             messagebox.showerror("工具檢查失敗", problems, parent=self)
+        elif download_text:
+            # 工具能執行但下載 / 更新失敗 (例如 dependencies/ 內的檔案與清單雜湊不符卻換不掉):
+            # 目前用的可能不是清單指定的版本, 不能因為「還跑得動」就不說。
+            messagebox.showwarning(
+                "工具自動下載失敗",
+                "工具目前可以執行, 但自動下載 / 更新沒有成功, 使用中的版本可能與清單不同:\n\n"
+                + download_text,
+                parent=self,
+            )
 
     def _setup_ui(self) -> None:
         """設定使用者介面
@@ -167,7 +179,16 @@ def main() -> None:
     Application entry point.
     """
     # 缺少的工具在視窗出現前下載: 進度顯示在 console, 不會讓視窗凍住
-    download_errors = ensure_tools()
+    try:
+        download_errors = ensure_tools()
+    except ToolRegistryError as e:
+        # 工具清單壞掉時所有工具都找不到, 主視窗開了也不能用: 說明原因後結束
+        logger.error(str(e))
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror("工具清單錯誤", str(e), parent=root)
+        root.destroy()
+        return
     app = App(download_errors=download_errors)
     app.mainloop()
 

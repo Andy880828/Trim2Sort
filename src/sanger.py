@@ -92,6 +92,9 @@ def trim_with_cutadapt(
         primer_path (Path): Primer FASTA 檔案路徑 / Primer FASTA file path.
     """
     primers = read_primers(primer_path)
+    if not primers:
+        # 沒有 primer 時 cutadapt 仍會執行 (只做品質修剪) 而不報錯, 結果會悄悄帶著 primer 去 BLAST
+        raise ValueError(f"primer 檔沒有任何序列: {primer_path}")
     # dict.fromkeys 去重且保留順序 (迴文 primer 的反向互補會與自己相同)
     adapters = list(dict.fromkeys([*primers, *(reverse_complement(p) for p in primers)]))
 

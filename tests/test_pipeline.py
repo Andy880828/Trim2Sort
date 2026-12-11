@@ -141,3 +141,15 @@ def test_makeblastdb_helper_flags_ids_makeblastdb_rejects(tmp_path: Path) -> Non
     assert (total, too_long, multi_accession) == (3, 1, 2)
     assert first_too_long == long_id
     assert len(long_id) > helper.MAX_LOCAL_ID_LENGTH
+
+
+def test_sanger_cutadapt_rejects_empty_primer_file(tmp_path: Path, cutadapt: Path) -> None:
+    """primer 檔是空的時候不可照常執行: cutadapt 不會報錯, 序列會帶著 primer 進 BLAST"""
+    empty = tmp_path / "empty.fa"
+    empty.write_text("")
+    input_fastq = tmp_path / "in.fastq"
+    _write_fastq(input_fastq, [("r", "ACGT" * 20, 40)])
+    with pytest.raises(ValueError, match="沒有任何序列"):
+        trim_with_cutadapt(
+            cutadapt, input_fastq, tmp_path / "out.fastq", tmp_path / "r.json", empty
+        )

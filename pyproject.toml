@@ -86,3 +86,5 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# 讓 `uv run pytest` 找得到 src 套件 (專案沒有安裝成套件)
+pythonpath = ["."]

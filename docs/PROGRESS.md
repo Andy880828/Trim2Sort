@@ -5,7 +5,7 @@
 ## §0 接手速覽
 
 - **分支**：`feat/tool-management`（由 `main@d668480` 分出，未 push）；VSEARCH 評估在 `eval/vsearch`。
-- **驗證基準**：`uv run pytest` 32 passed；`uv run ruff check .` 與 `uv run ruff format --check .` 皆通過。
+- **驗證基準**：`uv run pytest` 39 passed；`uv run ruff check .` 與 `uv run ruff format --check .` 皆通過。
 - **等使用者決定的事**（見下方「待決定」）：Sanger 是否移除 Trimmomatic、是否把執行檔移出 git、是否採用 VSEARCH、MitoFish 標頭怎麼處理。
 - **動手前只要讀**：本檔的進度表與「待決定」；工具相關改動先讀 `dependencies/tools.toml` 開頭的註解。
 
@@ -28,6 +28,8 @@
 
 1. **Sanger 修剪**：用實驗室的 ab1 跑 `scripts/compare_sanger_trimmers.py`，確認結果後才刪 Trimmomatic（jar、`trim_with_trimmomatic`、`SANGER_TRIMMER`、tools.toml 的 java）。
    已知差異：cutadapt `-q 30,30` 比 `LEADING/TRAILING:30` 切得多（4 個公開範例平均多切 75 bp）。
+   已知限制：`-b` 每條 read 只切一個 primer（read 同時含兩端 primer 時會殘留一個），
+   且 primer 前面若還有序列，會從 primer 切到尾端（與 Trimmomatic 相同）。實際 ab1 若是這種結構，要改用 `-g`／`-a` 或 `--times 2`。
 2. **執行檔移出 git**：移除後，實驗室電腦下次 `git pull` 會刪掉本機的 usearch.exe 與 blast+，必須能從以下網址下載回來：
    - `https://github.com/rcedgar/usearch12/releases/download/v12.0-beta1/usearch_win_12.0-beta.exe`（usearch 12 的發行處是 GitHub，不是 drive5.com）
    - `https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/ncbi-blast-2.17.0+-x64-win64.tar.gz`（143 MB；開發機實測 75–300 KB/s，且同時多條連線會被拒絕）
