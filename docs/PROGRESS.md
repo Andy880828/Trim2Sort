@@ -5,7 +5,7 @@
 ## §0 接手速覽
 
 - **分支**：`feat/tool-management`（由 `main@d668480` 分出，未 push）；VSEARCH 評估在 `eval/vsearch`。
-- **驗證基準**：`uv run pytest` 39 passed；`uv run ruff check .` 與 `uv run ruff format --check .` 皆通過。
+- **驗證基準**：`uv run pytest` 43 passed；`uv run ruff check .` 與 `uv run ruff format --check .` 皆通過。
 - **等使用者決定的事**（見下方「待決定」）：Sanger 是否移除 Trimmomatic、是否把執行檔移出 git、是否採用 VSEARCH、MitoFish 標頭怎麼處理。
 - **動手前只要讀**：本檔的進度表與「待決定」；工具相關改動先讀 `dependencies/tools.toml` 開頭的註解。
 
@@ -21,8 +21,26 @@
 | 🔄 進行中 | 4 Sanger 改用 cutadapt | `SANGER_TRIMMER = "cutadapt"`；Trimmomatic 保留供比對；`scripts/compare_sanger_trimmers.py` | 合成資料 `pytest -k sanger` 3 passed；比對腳本以 4 個公開 ab1 範例實跑。**未以實驗室 ab1 驗證** |
 | ⛔ 暫緩 | 2 執行檔移出 git | `git rm --cached` usearch／blast+ 並加入 .gitignore | 重評觸發：使用者確認實驗室電腦連得到下方兩個網址 |
 | ⛔ 暫緩 | 5 .bat 補 Java 檢查 | 只在決定保留 Trimmomatic 時才需要 | 重評觸發：項目 4 的比對結果決定保留 Trimmomatic |
-| 🔄 進行中 | 6 VSEARCH 評估 | 實作與比對在分支 `eval/vsearch`（未合併）；結果數字見該分支的本檔 | 等使用者決定是否採用 |
+| 🔄 進行中 | 6 VSEARCH 評估 | `VsearchProcessor`（GUI 未接）+ `scripts/compare_usearch_vsearch.py`；本分支未合併 | 3 個真實樣本：物種清單 3/3 相同；結果見下方「VSEARCH 評估結果」；等使用者決定是否採用 |
 | ✅ 完成並驗證 | 7 ruff | `src/__init__.py` 格式；排除 `dependencies/`（BLAST+ 內附的第三方 .py） | 改動前 23 errors / 2 files would reformat → 0 / 0 |
+
+## VSEARCH 評估結果
+
+usearch v12.0-beta1 vs vsearch v2.32.0，資料庫 Mix_Osteichthyes_12S，修剪與 BLAST 兩邊相同。
+重跑：`uv run python scripts/compare_usearch_vsearch.py --samples <資料夾> --db-dir <資料庫> --db-name "<名稱>" --output <空資料夾>`
+
+| 樣本 | 合併率 u / v | 長度過濾後 u / v | ZOTU u / v（相同序列） | 物種數 u / v | 讀數完全相同的物種 |
+| --- | --- | --- | --- | --- | --- |
+| 3CH | 98.41% / 98.41% | 13,487 / 13,487 | 69 / 69（69） | 39 / 39 | 39 / 39 |
+| SXT-3aL-1 | 81.60% / 84.36% | 168,940 / 168,940 | 310 / 311（310） | 45 / 45 | 39 / 45 |
+| ZB-3aU-1 | 97.06% / 97.10% | 142,246 / 142,246 | 176 / 193（173） | 46 / 46 | 40 / 46 |
+
+- vsearch 在 SXT 多合併 5,774 對，但長度過濾（≥ 150 bp）後的讀數與 unique 序列數三個樣本都與 usearch 相同，多出來的都在這一步被濾掉。
+- 讀數不同的物種差距多在 7 條 read 以內；唯一例外是 SXT 的 *Siganus fuscescens* / *S. sutor* 之間移動 709 條 read：
+  兩條 ZOTU 相似度超過 97%，同一條 read 兩邊都對得上，兩個工具挑的不同；而那條標成 *S. sutor* 的 ZOTU 對 *S. fuscescens* 也是 100%。
+- ZB 樣本嵌合體很多，兩個工具判定不同：usearch 573 條去噪序列判 397 條嵌合體，vsearch 563 條判 370 條。
+  只在 vsearch 的 20 條 ZOTU（5,093 reads）中 10 條 *FILTERED*、9 條無 BLAST 比對、1 條通過門檻但屬於既有物種，物種清單不變。
+- 若採用：把 `NGSProcessor` 的六個步驟換成 `VsearchProcessor` 的實作、GUI 的 usearch 欄位改為 vsearch、tools.toml 的 vsearch 拿掉 `optional`、移除 usearch。
 
 ## 待決定
 
