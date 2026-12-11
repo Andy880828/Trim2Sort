@@ -2,12 +2,37 @@
 
 索引不是日誌：每列只留狀態、範圍、驗收指令與結果數字；過程與理由在 commit message。
 
-## §0 接手速覽
+## §0 接手速覽（交接於 2026-12-12）
 
-- **分支**：`feat/tool-management`（由 `main@d668480` 分出，未 push、未合併回 main）。
-- **驗證基準**：`uv run pytest` 158 passed；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過。
-- **現況**：外部工具只剩 cutadapt（uv）、vsearch、BLAST+（自動下載）；git 裡只追蹤 `dependencies/tools.toml`。
-- **動手前只要讀**：本檔的進度表與「已知未覆蓋」；工具相關改動先讀 `dependencies/tools.toml` 開頭的註解。
+**現在的狀態**
+
+- 版本 4.3.0。`feat/tool-management` 已快轉合併回 `main`（本機），並打了標籤 `v4.3.0`；**尚未 push**。
+  push 之後實驗室電腦下次執行 `.bat` 就會更新、刪掉舊的執行檔並重新下載工具（BLAST+ 約 140 MB）。
+- 驗證基準：`uv run pytest` 158 passed；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過；全新 clone 也全過。
+- 四輪工作（工具管理與 VSEARCH、分析正確性、效能與版本號、介面與語言）都已完成，明細在下方「進度」。
+
+**接下來要做的事（依序）**
+
+1. **中文名對照表更新**（使用者已決定要做，且要求謹慎）：現況與問題見「中文名對照表探查」；資料來源的偵察結果見「中文名對照表：來源偵察」。
+   原則：不覆蓋舊檔（另存新版）、每筆保留來源與抓取日期、新舊中文名不一致時列出來給人確認而不是自動取代、
+   對外請求要有間隔並遵守該網站的 robots 與條款、可中斷續跑。完成後程式是否改用 `Valid_name` 做後備比對，也在這一項決定。
+2. **前端框架**：方案調查見「前端框架轉移」。使用者要求以「最符合使用者（實驗室人員）需要」為準，不受開發者習慣限制；
+   **先討論、確定方向後才動工**（派工單 F0）。
+3. **Sanger 以實驗室 ab1 驗證**：開發機沒有 ab1 與 `db-12S`／`db-CO1`。拿到資料後跑一次，重點看「沒有結果」的比例與修剪後長度。
+
+**動手前一定要知道的事**
+
+- **不要用 `sed -i`**：在這台機器的 Git Bash 會把 CRLF 改成 LF。曾因此弄壞 `.bat`，使 `where uv` 的檢查失效而重裝了使用者的 uv。修改檔案用 Edit 工具，或用 Python 讀 bytes、保留原本的換行。
+- **`.bat` 必須純 ASCII 加 CRLF**（原因寫在該檔開頭；`tests/test_launcher.py` 會擋）。測試 `.bat` 時用副本，並把會安裝東西的那幾行（uv 安裝、winget）換成 echo。
+- **新增給使用者看的文字**：寫中文並包 `tr()`（常數用 `N_()`），英文加到 `src/utils/translations/`；不可用 f-string 組訊息。`tests/test_i18n.py` 有靜態與執行期兩道稽核。
+- **版本號**的唯一來源是 `pyproject.toml`；改了要 `uv lock` 並在 `docs/CHANGELOG.md` 最上面加一段（`tests/test_release.py` 會擋）。
+- **真實測試資料**在 `D:\eDNA_Data\`：樣本 `input\`（3CH，小）、`晏綺\`（兩個大樣本）；資料庫 `mix\`（選單名稱 `(Combined) Mix_Osteichthyes_12S`）。
+  輸出一律寫到暫存資料夾，不要寫進 `D:\eDNA_Data\` 既有的 output。
+- **驗證介面的方法**：寫驅動腳本建立 `App()`、`NGS(app)`，把 `tkinter.messagebox` 的函式與 `os.startfile` 換成記錄用的函式，
+  呼叫 `content_frame.analyse()` 後迴圈 `app.update()` 直到 `content_frame.task.running` 為 False。
+  腳本裡先把 `src.utils.ui_state.STATE_FILE` 指到暫存檔，才不會改到使用者的 `logs/ui_state.json`。
+- **子 agent** 可以實作邊界清楚的工作包，但回報不是事實：主線要重跑四項檢查、看截圖、跑端到端。同一時間只讓一個 agent 寫同一批檔案。
+- `dependencies/` 只有 `tools.toml` 進 git；本機另有舊的 `blast+\bin\blastdbcmd.exe`（不在清單裡，只供查資料庫內容用）。
 
 ## 進度
 
