@@ -4,7 +4,6 @@ Trim2Sort main application.
 """
 
 import tkinter as tk
-from tkinter import messagebox
 
 import customtkinter
 from PIL import Image
@@ -12,7 +11,7 @@ from PIL import Image
 from src.ngs import NGS
 from src.sanger import Sanger
 from src.utils.logger_utils import get_logger, init_logger
-from src.utils.path_utils import get_icon_path, get_project_root
+from src.utils.path_utils import get_icon_path, get_log_file
 from src.utils.tools import (
     ToolRegistryError,
     check_tools,
@@ -20,13 +19,15 @@ from src.utils.tools import (
     format_outdated_warning,
     format_problems,
     get_app_version,
+    get_version_label,
+    get_window_title,
     load_registry,
 )
 from src.utils.ui_config import COLORS, FONTS, LAYOUT
+from src.utils.ui_helpers import copy_diagnostics, show_error, show_warning
 
 # 初始化根 Logger(僅在應用程式啟動時執行一次)
-LOG_FILE = get_project_root() / "logs" / "trim2sort.log"
-init_logger(level="INFO", log_file=LOG_FILE, use_color=True)
+init_logger(level="INFO", log_file=get_log_file(), use_color=True)
 logger = get_logger(__name__)
 
 
@@ -60,9 +61,9 @@ class App(customtkinter.CTk):
         """
         super().__init__(*args, **kwargs)
         self.download_errors: list[str] = download_errors or []
-        self.geometry("280x170")
+        self.geometry("300x250")
         self.resizable(False, False)
-        self.title("Trim2Sort")
+        self.title(get_window_title("Trim2Sort"))
         self.configure(fg_color=COLORS.PRIMARY_BG)
 
         self.grid_rowconfigure(0, weight=0)
@@ -89,18 +90,18 @@ class App(customtkinter.CTk):
         outdated = format_outdated_warning(app_version)
         if outdated:
             logger.warning(outdated)
-            messagebox.showwarning("程式不是最新版本", outdated, parent=self)
+            show_warning("程式不是最新版本", outdated, parent=self)
 
         problems = format_problems(check_tools(load_registry().tools))
         download_text = "\n".join(self.download_errors)
         if problems:
             if download_text:
                 problems += "\n\n自動下載失敗的原因:\n" + download_text
-            messagebox.showerror("工具檢查失敗", problems, parent=self)
+            show_error("工具檢查失敗", problems, parent=self)
         elif download_text:
             # 工具能執行但下載 / 更新失敗 (例如 dependencies/ 內的檔案與清單雜湊不符卻換不掉):
             # 目前用的可能不是清單指定的版本, 不能因為「還跑得動」就不說。
-            messagebox.showwarning(
+            show_warning(
                 "工具自動下載失敗",
                 "工具目前可以執行, 但自動下載 / 更新沒有成功, 使用中的版本可能與清單不同:\n\n"
                 + download_text,
@@ -119,7 +120,7 @@ class App(customtkinter.CTk):
 
         label = customtkinter.CTkLabel(
             self,
-            text="Step0: Choose the sequence format",
+            text="步驟 0: 選擇定序資料的種類",
             fg_color="transparent",
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
@@ -149,6 +150,34 @@ class App(customtkinter.CTk):
             corner_radius=LAYOUT.CORNER_RADIUS,
         )
         button_ngs.grid(row=2, column=1, padx=(10, 10), pady=(10, 10), sticky="ew")
+
+        button_diagnostics = customtkinter.CTkButton(
+            self,
+            text="複製診斷資訊",
+            command=self.copy_diagnostics,
+            fg_color="transparent",
+            hover_color=COLORS.SECONDARY_BG,
+            text_color=COLORS.TEXT_SECONDARY,
+            font=(FONTS.FAMILY, FONTS.SIZE_NORMAL, FONTS.STYLE_BOLD),
+            corner_radius=LAYOUT.CORNER_RADIUS,
+        )
+        button_diagnostics.grid(row=3, column=0, columnspan=2, padx=10, pady=(0, 5), sticky="ew")
+
+        version_label = customtkinter.CTkLabel(
+            self,
+            text=get_version_label(),
+            text_color=COLORS.TEXT_SECONDARY,
+            font=(FONTS.FAMILY, 10),
+            wraplength=280,
+        )
+        version_label.grid(row=4, column=0, columnspan=2, padx=10, pady=(0, 8))
+
+    def copy_diagnostics(self) -> None:
+        """把版本、環境與工具狀態複製到剪貼簿
+
+        Copy version, environment and tool status to the clipboard.
+        """
+        copy_diagnostics(self)
 
     def open_sanger_analysis(self) -> None:
         """開啟 Sanger 分析視窗
@@ -184,7 +213,7 @@ def main() -> None:
         logger.error(str(e))
         root = tk.Tk()
         root.withdraw()
-        messagebox.showerror("工具清單錯誤", str(e), parent=root)
+        show_error("工具清單錯誤", str(e), parent=root)
         root.destroy()
         return
     app = App(download_errors=download_errors)

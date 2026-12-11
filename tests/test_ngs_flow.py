@@ -481,3 +481,15 @@ def test_log_file_is_rotated(tmp_path: Path) -> None:
             handler.close()
         root.handlers[:] = previous[0]
         root.setLevel(previous[1])
+
+
+def test_pairing_error_exposes_each_problem() -> None:
+    """介面的提示文字只放得下一行: 要能直接取得「哪個檔案、什麼原因」, 而不是只有通用的開頭句"""
+    with pytest.raises(ngs.SamplePairingError) as error:
+        ngs.pair_samples(_paths("A_R1.fastq", "A_R2.fastq", "B_R1.fastq", "Undetermined.fastq"))
+    assert len(error.value.problems) == 2
+    assert error.value.problems[0].startswith("Undetermined.fastq")
+    assert any(problem.startswith("B_R1.fastq") for problem in error.value.problems)
+    with pytest.raises(ngs.SamplePairingError) as empty:
+        ngs.pair_samples([])
+    assert len(empty.value.problems) == 1

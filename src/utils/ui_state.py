@@ -1,0 +1,92 @@
+"""記住使用者上次在視窗選的資料夾與選項
+
+Remember the folders and options the user chose last time.
+
+存在 logs/ui_state.json (logs/ 已被 gitignore)。這只是方便功能: 讀不到、檔案壞掉、欄位型別不對
+一律當作「沒有記錄」並寫 log, 不可讓視窗開不起來; 已不存在的資料夾也不填回去。
+"""
+
+from collections.abc import Mapping, Sequence
+import json
+import os
+from pathlib import Path
+
+from src.utils.logger_utils import get_logger
+from src.utils.path_utils import get_project_root
+
+logger = get_logger(__name__)
+
+# 測試與驗證腳本會替換這個路徑; 函式內每次都重新讀取
+STATE_FILE = get_project_root() / "logs" / "ui_state.json"
+
+# 各視窗要記的欄位 (唯一決定點): 資料夾欄位還原前會檢查資料夾是否還在, 文字欄位原樣還原
+NGS_SECTION = "ngs"
+NGS_FOLDER_KEYS = ("database_path", "samples_path", "outputs_path")
+NGS_TEXT_KEYS = ("database_selector",)
+SANGER_SECTION = "sanger"
+SANGER_FOLDER_KEYS = ("samples_path", "outputs_path")
+SANGER_TEXT_KEYS = ("database",)
+
+
+def _read_all() -> dict[str, object]:
+    """讀整個狀態檔; 不存在、讀不到或內容不是 JSON 物件時回傳空 dict (後兩者會寫 log)"""
+    try:
+        text = STATE_FILE.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        logger.warning(f"讀不到介面記錄 {STATE_FILE}, 以空白開始: {e}")
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        logger.warning(f"介面記錄 {STATE_FILE} 不是有效的 JSON, 以空白開始: {e}")
+        return {}
+    if not isinstance(data, dict):
+        logger.warning(f"介面記錄 {STATE_FILE} 的內容不是物件 ({type(data).__name__}), 以空白開始")
+        return {}
+    return data
+
+
+def load_state(
+    section: str, folder_keys: Sequence[str], text_keys: Sequence[str]
+) -> dict[str, str]:
+    """讀取某個視窗上次的選擇; 只回傳「有記錄、型別正確 (字串)、資料夾仍存在」的欄位
+
+    Load the last choices of one window; unusable fields are left out.
+    """
+    stored = _read_all().get(section, {})
+    if not isinstance(stored, dict):
+        logger.warning(f"介面記錄的 {section!r} 不是物件, 略過")
+        return {}
+
+    result: dict[str, str] = {}
+    for key in (*folder_keys, *text_keys):
+        if key not in stored:
+            continue
+        value = stored[key]
+        if not isinstance(value, str) or not value:
+            logger.warning(f"介面記錄的 {section}.{key} 不是非空字串 ({value!r}), 略過")
+            continue
+        if key in folder_keys and not Path(value).is_dir():
+            logger.info(f"介面記錄的 {section}.{key} 資料夾已不存在, 不填回去: {value}")
+            continue
+        result[key] = value
+    return result
+
+
+def save_state(section: str, values: Mapping[str, str]) -> None:
+    """儲存某個視窗目前的選擇 (只更新該 section, 其他視窗的記錄保留); 失敗只寫 log
+
+    Save the current choices of one window. Failures are logged, never raised:
+    losing a convenience record must not interrupt the user's work.
+    """
+    data = _read_all()
+    data[section] = dict(values)
+    temp_file = STATE_FILE.with_name(STATE_FILE.name + ".tmp")
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temp_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temp_file, STATE_FILE)
+    except OSError as e:
+        logger.warning(f"無法儲存介面記錄 {STATE_FILE}: {e}")

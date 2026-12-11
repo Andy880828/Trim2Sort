@@ -48,9 +48,30 @@ class UILayout:
     ENTRY_HEIGHT: int = 25
     BORDER_WIDTH: int = 2
     CORNER_RADIUS: int = 8
+    PROGRESS_BAR_HEIGHT: int = 10
+    INSTRUCTION_WRAP_PX: int = 450  # 提示文字超過這個寬度就換行, 避免被視窗邊緣截斷
+
+
+@dataclass(slots=True, frozen=True)
+class UIText:
+    """跨視窗共用的介面文字 (按鈕與提示), 同一個字串只在這裡寫一次
+
+    UI text shared across windows.
+    """
+
+    SELECT: str = "選擇"
+    CONFIG: str = "設定"
+    ANALYSE: str = "開始分析"
+    CANCEL: str = "取消"
+    OK: str = "確定"
+    DEFAULT_INSTRUCTION: str = "全部選好之後, 按「開始分析」"
+    HEADER_GUIDE: str = "使用說明"
+    HEADER_CHANGELOG: str = "更新日誌"
+    HEADER_REPORT: str = "回報問題"
 
 
 # 建立全域實例
 COLORS = UIColors()
 FONTS = UIFonts()
 LAYOUT = UILayout()
+TEXT = UIText()

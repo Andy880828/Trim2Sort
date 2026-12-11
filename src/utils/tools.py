@@ -37,7 +37,7 @@ import urllib.request
 import zipfile
 
 from src.utils.logger_utils import get_logger, init_logger
-from src.utils.path_utils import get_project_root
+from src.utils.path_utils import get_log_file, get_project_root
 
 logger = get_logger(__name__)
 
@@ -799,6 +799,18 @@ def get_version_label() -> str:
     return get_app_version().label
 
 
+def get_window_title(name: str) -> str:
+    """視窗標題: 名稱加上版本號 (只有 vX.Y.Z, 不含 commit); 讀不到版本號時只回傳名稱"""
+    version = _get_version_number()
+    return f"{name} v{version}" if version else name
+
+
+@lru_cache(maxsize=1)
+def _get_version_number() -> str | None:
+    """pyproject.toml 的版本號 (執行期間不會變, 只讀一次)"""
+    return read_project_version()
+
+
 def format_outdated_warning(app: AppVersion) -> str:
     """程式落後遠端時給使用者的中文說明; 沒有落後 (或查不到) 時回傳空字串"""
     if not app.is_outdated:
@@ -815,6 +827,53 @@ def format_outdated_warning(app: AppVersion) -> str:
     else:
         lines.append("請確認網路連線後重新執行 .bat, 並留意視窗中 git 的錯誤訊息。")
     return "\n".join(lines)
+
+
+def _program_lines(app: AppVersion) -> list[str]:
+    """[Trim2Sort] 區段: 程式版本、git 狀態、Python 與作業系統 (versions.txt 與診斷資訊共用)"""
+    behind = "查不到" if app.behind is None else str(app.behind)
+    return [
+        "[Trim2Sort]",
+        f"版本: {app.label}",
+        f"commit: {app.commit or '查不到 (非 git 倉庫或未安裝 git)'}",
+        f"branch: {app.branch or '查不到'}",
+        f"落後遠端的更新數: {behind}",
+        f"本機修改的檔案: {', '.join(app.modified_files) or '無'}",
+        f"Python: {platform.python_version()}",
+        f"作業系統: {platform.platform()}",
+    ]
+
+
+def _tool_lines(statuses: Iterable[ToolStatus]) -> list[str]:
+    """[工具] 區段: 每個工具的版本、來源、路徑與問題 (versions.txt 與診斷資訊共用)"""
+    lines = ["[工具]"]
+    for status in statuses:
+        lines.append(f"{status.name}: {status.version or '未取得版本'}")
+        lines.append(f"    來源: {status.origin or '找不到'}")
+        lines.append(f"    路徑: {status.path or '找不到'}")
+        if status.problem:
+            lines.append(f"    問題: {status.problem.splitlines()[0]}")
+    return lines
+
+
+def format_diagnostics(statuses: Iterable[ToolStatus]) -> str:
+    """組成「貼給維護者」用的診斷文字: 程式版本、環境、各工具狀態與 log 檔位置
+
+    Build the diagnostics text a user can paste to the maintainer.
+    """
+    lines = [
+        *_program_lines(get_app_version()),
+        "",
+        *_tool_lines(statuses),
+        "",
+        f"log 檔: {get_log_file()}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def append_version(message: str) -> str:
+    """在錯誤 / 警告訊息最後加上版本標示, 讓使用者截圖回報時帶著版本"""
+    return f"{message}\n\n版本: {get_version_label()}"
 
 
 def write_versions_file(
@@ -834,28 +893,13 @@ def write_versions_file(
     Returns:
         Path: 寫入的檔案路徑 / The written file path.
     """
-    app = get_app_version()
-    behind = "查不到" if app.behind is None else str(app.behind)
     lines = [
         f"記錄時間: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         "",
-        "[Trim2Sort]",
-        f"版本: {app.label}",
-        f"commit: {app.commit or '查不到 (非 git 倉庫或未安裝 git)'}",
-        f"branch: {app.branch or '查不到'}",
-        f"落後遠端的更新數: {behind}",
-        f"本機修改的檔案: {', '.join(app.modified_files) or '無'}",
-        f"Python: {platform.python_version()}",
-        f"作業系統: {platform.platform()}",
+        *_program_lines(get_app_version()),
         "",
-        "[工具]",
+        *_tool_lines(statuses),
     ]
-    for status in statuses:
-        lines.append(f"{status.name}: {status.version or '未取得版本'}")
-        lines.append(f"    來源: {status.origin or '找不到'}")
-        lines.append(f"    路徑: {status.path or '找不到'}")
-        if status.problem:
-            lines.append(f"    問題: {status.problem.splitlines()[0]}")
     if parameters:
         lines += ["", "[分析參數]"]
         lines.extend(f"{key}: {value}" for key, value in parameters.items())
@@ -874,7 +918,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="只檢查, 不下載")
     args = parser.parse_args()
 
-    init_logger(level="INFO", log_file=get_project_root() / "logs" / "trim2sort.log")
+    init_logger(level="INFO", log_file=get_log_file())
 
     try:
         registry = load_registry()

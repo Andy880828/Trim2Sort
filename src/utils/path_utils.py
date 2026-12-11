@@ -22,6 +22,17 @@ def get_project_root() -> Path:
     return current_file.parent.parent.parent
 
 
+def get_log_file() -> Path:
+    """取得程式 log 檔路徑 (唯一決定點)
+
+    Get the application log file path.
+
+    Returns:
+        Path: log 檔路徑 / Log file path.
+    """
+    return get_project_root() / "logs" / "trim2sort.log"
+
+
 def get_icon_path() -> Path:
     """取得圖示檔案路徑
 

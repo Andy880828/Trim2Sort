@@ -39,10 +39,19 @@ from src.utils.tools import (
     check_tools,
     find_tool,
     format_problems,
+    get_window_title,
     tool_paths,
     write_versions_file,
 )
-from src.utils.ui_config import COLORS, FONTS, LAYOUT
+from src.utils.ui_config import COLORS, FONTS, LAYOUT, TEXT
+from src.utils.ui_helpers import add_header_links, ask_open_folder, show_error, show_warning
+from src.utils.ui_state import (
+    NGS_FOLDER_KEYS,
+    NGS_SECTION,
+    NGS_TEXT_KEYS,
+    load_state,
+    save_state,
+)
 
 logger = get_logger(__name__)
 
@@ -131,7 +140,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
         """
         super().__init__(parent, *args, **kwargs)
         self.parent = parent
-        self.title("Configuration")
+        self.title("NGS 設定")
         self.geometry("480x480")
         self.configure(fg_color=COLORS.PRIMARY_BG)
         self.resizable(False, False)
@@ -145,7 +154,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
         """
         primer_label = customtkinter.CTkLabel(
             self,
-            text="Primers:",
+            text="Primer 組合:",
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -174,7 +183,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         forward_label = customtkinter.CTkLabel(
             self,
-            text="Forward Primer:",
+            text="正向 Primer (Forward):",
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -196,7 +205,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         reverse_label = customtkinter.CTkLabel(
             self,
-            text="Reverse Primer:",
+            text="反向 Primer (Reverse):",
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -218,7 +227,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         quality_label = customtkinter.CTkLabel(
             self,
-            text="Quality Threshold:",
+            text="品質門檻:",
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -240,7 +249,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         length_label = customtkinter.CTkLabel(
             self,
-            text="Length Threshold:",
+            text="長度門檻:",
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -262,7 +271,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
 
         ref_label = customtkinter.CTkLabel(
             self,
-            text="Ref Path (Auto-detected):",
+            text="中文名對照表 (自動偵測):",
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
@@ -288,7 +297,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text="SELECT",
+            text=TEXT.SELECT,
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -306,7 +315,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
             height=30,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text="OK",
+            text=TEXT.OK,
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -321,7 +330,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
             height=30,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text="CANCEL",
+            text=TEXT.CANCEL,
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -356,8 +365,8 @@ class ConfigWindow(customtkinter.CTkToplevel):
         Browse to select ref file.
         """
         filename = filedialog.askopenfilename(
-            title="Select Reference File",
-            filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")],
+            title="選擇中文名對照表",
+            filetypes=[("Excel 檔案", "*.xlsx"), ("所有檔案", "*.*")],
         )
         if filename:
             self.ref_path.set(filename)
@@ -376,7 +385,7 @@ class ConfigWindow(customtkinter.CTkToplevel):
             )
         except ValueError as e:
             # 原本輸入無效時會悄悄改回預設值並關閉視窗, 使用者以為自己的設定生效了
-            messagebox.showerror("設定有誤", str(e), parent=self)
+            show_error("設定有誤", str(e), parent=self)
             return
 
         self.parent.ngs_config.primer_mode = self.primer_mode.get()
@@ -411,8 +420,8 @@ class NGS(customtkinter.CTkToplevel):
             **kwargs: 關鍵字參數 / Keyword arguments.
         """
         super().__init__(*args, **kwargs)
-        self.title("NGS Analysis")
-        self.geometry("500x650")
+        self.title(get_window_title("NGS Analysis - Trim2Sort"))
+        self.geometry("500x700")
         self.configure(fg_color=COLORS.PRIMARY_BG)
         self.resizable(False, False)
         self.grid_rowconfigure(0, weight=0)
@@ -450,34 +459,7 @@ class NGSHeaderFrame(customtkinter.CTkFrame):
         logo = customtkinter.CTkLabel(self, image=my_image, text="")
         logo.grid(row=0, column=2, padx=10)
 
-        buttons_config = [
-            ("USER GUIDE", 0),
-            ("DOCUMENTATION", 2),
-            ("CONTACT US", 4),
-        ]
-
-        for text, col in buttons_config:
-            button = customtkinter.CTkButton(
-                self,
-                width=100,
-                height=LAYOUT.BUTTON_HEIGHT,
-                border_width=0,
-                text=text,
-                fg_color="transparent",
-                text_color=COLORS.TEXT_SECONDARY,
-                hover_color=COLORS.SECONDARY_BG,
-                font=(FONTS.FAMILY, FONTS.SIZE_NORMAL, FONTS.STYLE_BOLD),
-            )
-            button.grid(row=1, column=col, padx=10)
-
-            if col < 4:
-                sep_label = customtkinter.CTkLabel(
-                    self,
-                    text="✦",
-                    text_color=COLORS.TEXT_SECONDARY,
-                    font=(FONTS.FAMILY, 10, FONTS.STYLE_BOLD),
-                )
-                sep_label.grid(row=1, column=col + 1, padx=10)
+        add_header_links(self)
 
 
 class NGSContentFrame(customtkinter.CTkFrame):
@@ -511,6 +493,35 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         self._setup_ui()
         self._auto_detect_tools()
+        self._restore_state()
+
+    def _restore_state(self) -> None:
+        """把上次選的資料庫、樣本與輸出資料夾填回去 (已不存在的資料夾不會填)"""
+        state = load_state(NGS_SECTION, NGS_FOLDER_KEYS, NGS_TEXT_KEYS)
+        if "database_path" in state:
+            self.database_path.set(state["database_path"])
+            self._fill_database_choices()
+            saved_name = state.get("database_selector", "")
+            if saved_name and saved_name in self.database_selector_combo.cget("values"):
+                self.database_selector.set(saved_name)
+        if "samples_path" in state:
+            self.samples_path.set(state["samples_path"])
+            self._show_samples_feedback()
+        if "outputs_path" in state:
+            self.outputs_path.set(state["outputs_path"])
+        self._check_fields()
+
+    def _save_state(self) -> None:
+        """記下目前選的資料庫、樣本與輸出資料夾, 下次開視窗時填回去"""
+        save_state(
+            NGS_SECTION,
+            {
+                "database_path": self.database_path.get(),
+                "database_selector": self.database_selector.get(),
+                "samples_path": self.samples_path.get(),
+                "outputs_path": self.outputs_path.get(),
+            },
+        )
 
     def _auto_detect_tools(self) -> None:
         """自動偵測工具路徑
@@ -534,15 +545,13 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         Setup user interface.
         """
-        cutadapt_info = tk.StringVar(
-            value="Step1: Cutadapt (Auto-detected from Python environment)"
-        )
-        vsearch_info = tk.StringVar(value="Step2: Vsearch (Auto-detected, downloaded on first run)")
-        blastn_info = tk.StringVar(value="Step3: Blastn.exe (Auto-detected from root directory)")
-        database_info = tk.StringVar(value="Step4: Select the folder directory of Database")
-        samples_info = tk.StringVar(value="Step5: Select the folder directory of Samples")
-        outputs_info = tk.StringVar(value="Step6: Select the folder directory of Outputs")
-        self.instruction = tk.StringVar(value="Start the app after everthing above is selected")
+        cutadapt_info = tk.StringVar(value="步驟 1: Cutadapt (自動偵測, 來自 Python 環境)")
+        vsearch_info = tk.StringVar(value="步驟 2: Vsearch (自動偵測, 第一次執行時自動下載)")
+        blastn_info = tk.StringVar(value="步驟 3: Blastn (自動偵測)")
+        database_info = tk.StringVar(value="步驟 4: 選擇資料庫所在的資料夾")
+        samples_info = tk.StringVar(value="步驟 5: 選擇樣本所在的資料夾")
+        outputs_info = tk.StringVar(value="步驟 6: 選擇輸出結果的資料夾")
+        self.instruction = tk.StringVar(value=TEXT.DEFAULT_INSTRUCTION)
 
         row = 0
         entries = [
@@ -579,7 +588,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
                 height=LAYOUT.BUTTON_HEIGHT,
                 border_width=0,
                 corner_radius=LAYOUT.CORNER_RADIUS,
-                text="SELECT",
+                text=TEXT.SELECT,
                 fg_color=COLORS.SECONDARY_BG,
                 text_color=COLORS.TEXT_PRIMARY,
                 hover_color=COLORS.HOVER_BG,
@@ -617,7 +626,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text="SELECT",
+            text=TEXT.SELECT,
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -628,7 +637,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         row += 2
 
-        database_selector_info = tk.StringVar(value="Select Database File (.nal/.ndb)")
+        database_selector_info = tk.StringVar(value="選擇資料庫 (.nal / .ndb)")
         database_selector_info_label = customtkinter.CTkLabel(
             self,
             textvariable=database_selector_info,
@@ -653,6 +662,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
             dropdown_text_color=COLORS.TEXT_PRIMARY,
             dropdown_hover_color=COLORS.HOVER_BG,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
+            command=lambda _choice: self._save_state(),
         )
         self.database_selector_combo.grid(row=row + 1, column=0, padx=0, pady=(0, 10), sticky="w")
 
@@ -691,7 +701,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
                 height=LAYOUT.BUTTON_HEIGHT,
                 border_width=0,
                 corner_radius=LAYOUT.CORNER_RADIUS,
-                text="SELECT",
+                text=TEXT.SELECT,
                 fg_color=COLORS.SECONDARY_BG,
                 text_color=COLORS.TEXT_PRIMARY,
                 hover_color=COLORS.HOVER_BG,
@@ -707,10 +717,22 @@ class NGSContentFrame(customtkinter.CTkFrame):
             textvariable=self.instruction,
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
+            wraplength=LAYOUT.INSTRUCTION_WRAP_PX,
         )
         instruction_label.grid(row=row, column=0, columnspan=2, padx=0, pady=(10, 0), sticky="ew")
 
-        row += 1
+        self.progress_bar = customtkinter.CTkProgressBar(
+            self,
+            height=LAYOUT.PROGRESS_BAR_HEIGHT,
+            fg_color=COLORS.SECONDARY_BG,
+            progress_color=COLORS.ACCENT,
+        )
+        self.progress_bar.set(0)
+        self.progress_bar.grid(
+            row=row + 1, column=0, columnspan=2, padx=0, pady=(6, 10), sticky="ew"
+        )
+
+        row += 2
 
         self.grid_columnconfigure(0, weight=1)
         self.grid_columnconfigure(1, weight=1)
@@ -720,7 +742,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text="CONFIG",
+            text=TEXT.CONFIG,
             fg_color=COLORS.SECONDARY_BG,
             text_color=COLORS.TEXT_PRIMARY,
             hover_color=COLORS.HOVER_BG,
@@ -734,7 +756,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
             height=LAYOUT.BUTTON_HEIGHT,
             border_width=0,
             corner_radius=LAYOUT.CORNER_RADIUS,
-            text="ANALYSE",
+            text=TEXT.ANALYSE,
             fg_color=COLORS.ACCENT,
             text_color=COLORS.PRIMARY_BG,
             hover_color=COLORS.ACCENT_HOVER,
@@ -837,10 +859,17 @@ class NGSContentFrame(customtkinter.CTkFrame):
         taxdb_bti_path = db_path / "taxdb.bti"
 
         if not taxdb_btd_path.exists() or not taxdb_bti_path.exists():
-            messagebox.showwarning(
-                "Warning", "no taxdb.btd & taxdb.bti files found, scientific name will be N/A"
+            show_warning(
+                "找不到物種名稱資料",
+                "資料庫資料夾內找不到 taxdb.btd 與 taxdb.bti, 結果中的學名會顯示為 N/A。",
             )
 
+        self._fill_database_choices()
+        self._save_state()
+
+    def _fill_database_choices(self) -> None:
+        """掃描資料庫資料夾, 把找到的資料庫填進下拉選單並選第一個 (選資料夾與還原上次選擇共用)"""
+        db_path = Path(self.database_path.get())
         database_files = []
         for file_path in db_path.iterdir():
             if file_path.is_file():
@@ -869,7 +898,27 @@ class NGSContentFrame(customtkinter.CTkFrame):
         foldername = filedialog.askdirectory()
         if foldername:
             self.samples_path.set(foldername)
+            self._show_samples_feedback()
+            self._save_state()
         self._check_fields()
+
+    def _show_samples_feedback(self) -> None:
+        """選完樣本資料夾就在提示文字顯示找到幾個樣本, 或配對有什麼問題
+
+        不跳對話框: 使用者可能還沒選完其他欄位; 完整的問題清單在按「開始分析」時才顯示。
+        """
+        samples_dir = Path(self.samples_path.get())
+        try:
+            samples = pair_samples(list_sequence_files(samples_dir))
+        except SamplePairingError as e:
+            # 提示文字只有一行: 顯示第一個有問題的檔案與原因, 其餘的在按下分析時的對話框完整列出
+            more = f", 另有 {len(e.problems) - 1} 個問題" if len(e.problems) > 1 else ""
+            self.instruction.set(f"{e.problems[0]}{more} (按「{TEXT.ANALYSE}」可看完整清單)")
+        except OSError as e:
+            logger.error(f"無法讀取樣本資料夾 {samples_dir}: {e}")
+            self.instruction.set(f"無法讀取樣本資料夾: {e}")
+        else:
+            self.instruction.set(f"找到 {len(samples)} 個樣本")
 
     def browse_outputs(self) -> None:
         """瀏覽選擇輸出資料夾
@@ -879,6 +928,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
         foldername = filedialog.askdirectory()
         if foldername:
             self.outputs_path.set(foldername)
+            self._save_state()
         self._check_fields()
 
     def analyse(self) -> None:
@@ -897,21 +947,21 @@ class NGSContentFrame(customtkinter.CTkFrame):
         if BackgroundTask.any_running():
             # 例如上一個分析視窗在分析途中被關掉: 它正在執行的外部指令還沒結束,
             # 這時再開始會兩邊同時讀寫輸出資料夾
-            messagebox.showwarning("上一個分析還在收尾", "上一個分析正在停止中, 請稍候幾秒再開始。")
+            show_warning("上一個分析還在收尾", "上一個分析正在停止中, 請稍候幾秒再開始。")
             return
 
         samples_dir = Path(self.samples_path.get())
         outputs_dir = Path(self.outputs_path.get())
         if not samples_dir.is_dir() or not outputs_dir.is_dir():
             logger.error("樣本或輸出資料夾不存在")
-            messagebox.showerror("資料夾不存在", "樣本或輸出資料夾不存在, 請重新選擇。")
+            show_error("資料夾不存在", "樣本或輸出資料夾不存在, 請重新選擇。")
             return
 
         try:
             samples = pair_samples(list_sequence_files(samples_dir))
         except SamplePairingError as e:
             logger.error(f"樣本檔案無法配對: {e}")
-            messagebox.showerror("樣本檔案無法配對", str(e))
+            show_error("樣本檔案無法配對", str(e))
             return
 
         tool_statuses = check_tools(
@@ -924,7 +974,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
         )
         problems = format_problems(tool_statuses)
         if problems:
-            messagebox.showerror("工具檢查失敗", problems)
+            show_error("工具檢查失敗", problems)
             return
 
         database_dir = Path(self.database_path.get())
@@ -932,18 +982,21 @@ class NGSContentFrame(customtkinter.CTkFrame):
         if not any((database_dir / f"{database_name}{ext}").is_file() for ext in (".nal", ".ndb")):
             message = f"在資料庫資料夾中找不到 {database_name}:\n{database_dir}\n請重新選擇資料庫。"
             logger.error(message)
-            messagebox.showerror("找不到資料庫", message)
+            show_error("找不到資料庫", message)
             return
+
+        # 檢查都通過了才記住這次的選擇: 沒過的組合 (例如樣本配不起來) 不值得下次填回去
+        self._save_state()
 
         # 清空輸出資料夾放在所有檢查之後: 前面任何一項沒過, 都不應該先刪掉上一次的結果
         try:
             folders = prepare_output_folders(outputs_dir)
         except OutputFolderError as e:
             logger.error(str(e))
-            messagebox.showerror("無法清空輸出資料夾", str(e))
+            show_error("無法清空輸出資料夾", str(e))
             return
 
-        # 複製一份設定: 分析在背景執行期間, 使用者仍可能打開 CONFIG 視窗修改
+        # 複製一份設定: 分析在背景執行期間, 使用者仍可能打開「設定」視窗修改
         config = copy.copy(self.ngs_config)
         write_versions_file(
             outputs_dir / "versions.txt",
@@ -973,18 +1026,29 @@ class NGSContentFrame(customtkinter.CTkFrame):
         self.task = BackgroundTask(
             self,
             work=lambda report, cancel: processor.run_analysis(samples, report, cancel),
-            on_progress=lambda text, _fraction: self.instruction.set(text),
+            on_progress=self._on_progress,
             on_done=self._on_analysis_done,
             on_error=self._on_analysis_error,
             on_cancelled=self._on_analysis_cancelled,
         )
-        self.analyse_button.configure(text="CANCEL")
+        self.analyse_button.configure(text=TEXT.CANCEL)
+        self.progress_bar.set(0)
         self.instruction.set(f"開始分析 {len(samples)} 個樣本")
         self.task.start()
 
-    def _reset_after_analysis(self, text: str) -> None:
-        """分析結束 (不論成功、失敗或取消) 後把按鈕與提示文字復原"""
-        self.analyse_button.configure(text="ANALYSE", state="normal")
+    def _on_progress(self, text: str, fraction: float | None) -> None:
+        """更新提示文字與進度條; fraction 為 None (這一步無法估計) 時進度條維持原值"""
+        self.instruction.set(text)
+        if fraction is not None:
+            self.progress_bar.set(min(max(fraction, 0.0), 1.0))
+
+    def _reset_after_analysis(self, text: str, succeeded: bool = False) -> None:
+        """分析結束 (不論成功、失敗或取消) 後把按鈕、提示文字與進度條復原
+
+        成功時進度條填滿, 其他情況歸零。
+        """
+        self.analyse_button.configure(text=TEXT.ANALYSE, state="normal")
+        self.progress_bar.set(1 if succeeded else 0)
         self.instruction.set(text)
 
     def _on_analysis_done(self, report: "AnalysisReport") -> None:
@@ -992,27 +1056,28 @@ class NGSContentFrame(customtkinter.CTkFrame):
 
         有任何樣本失敗、沒有結果, 或有全域警告時用警告對話框, 不可一律顯示成功。
         """
-        self._reset_after_analysis("分析結束")
+        has_result = any(o.status is SampleStatus.OK for o in report.outcomes)
+        self._reset_after_analysis("分析結束", succeeded=has_result)
         summary = report.summary()
         logger.info(f"分析結束:\n{summary}")
         if report.all_ok:
             messagebox.showinfo("分析完成", summary)
         else:
-            messagebox.showwarning("分析結束, 但有需要注意的項目", summary)
+            show_warning("分析結束, 但有需要注意的項目", summary)
+        if has_result:
+            ask_open_folder(report.result_dir)
 
     def _on_analysis_error(self, error: BaseException) -> None:
         """分析流程本身出錯 (不是單一樣本的問題)"""
         self._reset_after_analysis("分析失敗")
         logger.error(f"分析過程發生錯誤: {error}")
-        messagebox.showerror(
-            "分析失敗", f"分析過程發生錯誤, 詳細內容請看 logs/trim2sort.log\n\n{error}"
-        )
+        show_error("分析失敗", f"分析過程發生錯誤, 詳細內容請看 logs/trim2sort.log\n\n{error}")
 
     def _on_analysis_cancelled(self) -> None:
         """使用者取消分析"""
         self._reset_after_analysis("分析已取消")
         logger.warning("分析已由使用者取消")
-        messagebox.showwarning("分析已取消", "分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。")
+        show_warning("分析已取消", "分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。")
 
 
 # 合併門檻沿用原流程 usearch 12 的 fastq_mergepairs 預設值 (vsearch 自己的預設較寬鬆),
@@ -1075,7 +1140,14 @@ _MATE_SUFFIX = re.compile(r"(?<=[._-])([12])$")
 
 
 class SamplePairingError(ValueError):
-    """樣本檔案無法配成 R1 / R2, 訊息為可直接顯示給使用者的中文"""
+    """樣本檔案無法配成 R1 / R2, 訊息為可直接顯示給使用者的中文
+
+    problems 是逐項的原因 (每個有問題的檔案一項), 供介面在空間有限的地方只顯示第一項。
+    """
+
+    def __init__(self, message: str, problems: Sequence[str] = ()) -> None:
+        super().__init__(message)
+        self.problems = tuple(problems) or (message,)
 
 
 class OutputFolderError(OSError):
@@ -1227,7 +1299,8 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
     if problems:
         raise SamplePairingError(
             "以下檔案無法配成 R1 / R2, 請修正檔名或移出樣本資料夾後再分析:\n\n"
-            + "\n".join(problems)
+            + "\n".join(problems),
+            problems,
         )
     return natsort.natsorted(samples, key=lambda sample: sample.name)
 
