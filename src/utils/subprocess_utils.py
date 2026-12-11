@@ -11,6 +11,10 @@ from src.utils.logger_utils import get_logger
 
 logger = get_logger(__name__)
 
+# 外部工具可用的執行緒數 (cutadapt --cores、blastn -num_threads 共用)。
+# 兩者預設都只用單一執行緒; 實測 20 核心的機器上開滿後各快約 4 倍, 輸出逐位元組相同。
+WORKER_THREADS = os.cpu_count() or 1
+
 
 def run_command(
     cmd: list[str] | str,

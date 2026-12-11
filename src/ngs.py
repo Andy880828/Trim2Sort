@@ -7,16 +7,15 @@ from collections.abc import Callable, Sequence
 import copy
 from dataclasses import dataclass
 from enum import StrEnum
-import gc
 import json
 from pathlib import Path
 import re
 import shutil
 import tempfile
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox
-import warnings
 
 import customtkinter
 import natsort
@@ -35,7 +34,7 @@ from src.utils.excel_utils import (
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import find_latest_ref_file, get_icon_path
 from src.utils.sequence_utils import IUPAC_BASES, reverse_complement
-from src.utils.subprocess_utils import describe_error, run_command
+from src.utils.subprocess_utils import WORKER_THREADS, describe_error, run_command
 from src.utils.tools import (
     check_tools,
     find_tool,
@@ -1372,14 +1371,9 @@ def build_result_table(blast: pd.DataFrame, reads: pd.DataFrame) -> pd.DataFrame
 
     main_data = pd.concat([csv_data, drop_dupe], axis=0, ignore_index=True)
     main_data = main_data.sort_values(["OTU", "Stat"], ignore_index=True)
-    if not main_data.empty:
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=FutureWarning)
-            main_data = (
-                main_data.groupby("OTU")
-                .apply(lambda x: x.drop_duplicates(subset=["Scientific_name"], keep="first"))
-                .reset_index(drop=True)
-            )
+    # 同一條 ZOTU 內物種名相同的列只留第一筆 (代表列排在 *DUPE* 之前, 所以留下的是代表列)
+    main_data = main_data.drop_duplicates(subset=["OTU", "Scientific_name"], keep="first")
+    main_data = main_data.reset_index(drop=True)
 
     otus_with_valid_data = set(main_data["OTU"].unique())
     all_filtered_otus = set(drop_filtered["OTU"].unique()) - otus_with_valid_data
@@ -1490,6 +1484,7 @@ class NGSProcessor:
 
         for number, (label, step) in enumerate(steps, 1):
             logger.info(f"步驟 {number}/{len(steps)}: {label} (共 {len(active)} 個樣本)")
+            step_started = time.perf_counter()
             for files in list(active):
                 if cancel is not None and cancel.is_set():
                     raise TaskCancelled
@@ -1509,7 +1504,9 @@ class NGSProcessor:
                         name, SampleStatus.FAILED, f"步驟「{label}」: {describe_error(e)}"
                     )
                     active.remove(files)
-            gc.collect()
+            logger.info(
+                f"步驟 {number}/{len(steps)}: {label} 耗時 {time.perf_counter() - step_started:.1f} 秒"
+            )
 
         outcomes = tuple(
             stopped.get(sample.name, SampleOutcome(sample.name, SampleStatus.OK))
@@ -1544,6 +1541,8 @@ class NGSProcessor:
 
         trimming_cmd = [
             self.cutadapt_path,
+            "--cores",
+            str(WORKER_THREADS),
             "-a",
             f"{forward}...{reverse}",
             "-A",
@@ -1757,6 +1756,8 @@ class NGSProcessor:
             "6 qseqid pident qcovs sscinames sacc",
             "-max_target_seqs",
             "3",
+            "-num_threads",
+            str(WORKER_THREADS),
         ]
         run_command(blast_cmd, cwd=self.database_path)
 

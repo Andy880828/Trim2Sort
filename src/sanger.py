@@ -25,7 +25,7 @@ from src.utils.path_utils import (
     get_project_root,
 )
 from src.utils.sequence_utils import reverse_complement
-from src.utils.subprocess_utils import describe_error, run_command
+from src.utils.subprocess_utils import WORKER_THREADS, describe_error, run_command
 from src.utils.tools import check_tools, format_problems, tool_paths, write_versions_file
 from src.utils.ui_config import COLORS, FONTS, LAYOUT
 
@@ -81,7 +81,7 @@ def trim_with_cutadapt(
     if not primers:
         # 沒有 primer 時 cutadapt 仍會執行 (只做品質修剪) 而不報錯, 結果會悄悄帶著 primer 去 BLAST
         raise ValueError(f"primer 檔沒有任何序列: {primer_path}")
-    trimming_cmd = [str(cutadapt_exe)]
+    trimming_cmd = [str(cutadapt_exe), "--cores", str(WORKER_THREADS)]
     # dict.fromkeys 去重且保留順序 (primer 檔內若有重複序列, cutadapt 會拒絕重複的 adapter)
     for primer in dict.fromkeys(primers):
         trimming_cmd += ["-g", primer, "-a", reverse_complement(primer)]
@@ -175,6 +175,8 @@ def run_sanger_blast(
         SANGER_BLAST_OUTFMT,
         "-max_target_seqs",
         "1",
+        "-num_threads",
+        str(WORKER_THREADS),
     ]
     run_command(blast_cmd, cwd=db_dir)
 
