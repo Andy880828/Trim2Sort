@@ -10,7 +10,8 @@ from PIL import Image
 
 from src.ngs import NGS
 from src.sanger import Sanger
-from src.utils.i18n import tr
+from src.utils.background import BackgroundTask
+from src.utils.i18n import LANGUAGES, get_language, set_language, tr
 from src.utils.logger_utils import get_logger, init_logger
 from src.utils.path_utils import get_icon_path, get_log_file
 from src.utils.tools import (
@@ -25,11 +26,15 @@ from src.utils.tools import (
     load_registry,
 )
 from src.utils.ui_config import COLORS, FONTS, LAYOUT
-from src.utils.ui_helpers import copy_diagnostics, show_error, show_warning
+from src.utils.ui_helpers import show_error, show_warning
+from src.utils.ui_state import apply_saved_language, save_language
 
 # 初始化根 Logger(僅在應用程式啟動時執行一次)
 init_logger(level="INFO", log_file=get_log_file(), use_color=True)
 logger = get_logger(__name__)
+
+# 分析視窗建立後多久再提到最上層一次 (要晚於 customtkinter 自己設定視窗圖示的 200 毫秒)
+WINDOW_RAISE_DELAY_MS = 300
 
 
 def load_app_image() -> customtkinter.CTkImage:
@@ -62,9 +67,8 @@ class App(customtkinter.CTk):
         """
         super().__init__(*args, **kwargs)
         self.download_errors: list[str] = download_errors or []
-        self.geometry("300x250")
+        self.geometry("300x212")
         self.resizable(False, False)
-        self.title(get_window_title("Trim2Sort"))
         self.configure(fg_color=COLORS.PRIMARY_BG)
 
         self.grid_rowconfigure(0, weight=0)
@@ -115,14 +119,15 @@ class App(customtkinter.CTk):
             )
 
     def _setup_ui(self) -> None:
-        """設定使用者介面
+        """設定使用者介面 (切換語言時會整個重建)
 
-        Setup user interface.
+        Setup user interface (rebuilt from scratch when the language changes).
         """
+        self.title(get_window_title("Trim2Sort"))
         my_image = load_app_image()
 
         logo = customtkinter.CTkLabel(self, image=my_image, text="")
-        logo.grid(row=0, column=0, columnspan=2, padx=20)
+        logo.grid(row=0, column=0, columnspan=2, padx=20, pady=(6, 0))
 
         label = customtkinter.CTkLabel(
             self,
@@ -131,43 +136,39 @@ class App(customtkinter.CTk):
             text_color=COLORS.TEXT_PRIMARY,
             font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
         )
-        label.grid(row=1, column=0, columnspan=2, padx=20, pady=(10, 5))
+        label.grid(row=1, column=0, columnspan=2, padx=20, pady=(8, 4))
 
-        button_sanger = customtkinter.CTkButton(
+        for column, (text, command) in enumerate(
+            (("Sanger", self.open_sanger_analysis), ("NGS", self.open_ngs_analysis))
+        ):
+            button = customtkinter.CTkButton(
+                self,
+                text=text,
+                command=command,
+                fg_color=COLORS.SECONDARY_BG,
+                hover_color=COLORS.HOVER_BG,
+                text_color=COLORS.TEXT_PRIMARY,
+                font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
+                corner_radius=LAYOUT.CORNER_RADIUS,
+            )
+            button.grid(row=2, column=column, padx=10, pady=(6, 8), sticky="ew")
+
+        # 語言名稱在兩種語言下都顯示原文, 看不懂目前語言的人也找得到
+        self.language_switch = customtkinter.CTkSegmentedButton(
             self,
-            text="Sanger",
-            command=self.open_sanger_analysis,
+            values=list(LANGUAGES.values()),
+            command=self._on_language_selected,
+            height=22,
+            font=(FONTS.FAMILY, 11),
             fg_color=COLORS.SECONDARY_BG,
-            hover_color=COLORS.HOVER_BG,
+            selected_color=COLORS.ACCENT,
+            selected_hover_color=COLORS.ACCENT_HOVER,
+            unselected_color=COLORS.SECONDARY_BG,
+            unselected_hover_color=COLORS.HOVER_BG,
             text_color=COLORS.TEXT_PRIMARY,
-            font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
-            corner_radius=LAYOUT.CORNER_RADIUS,
         )
-        button_sanger.grid(row=2, column=0, padx=(10, 10), pady=(10, 10), sticky="ew")
-
-        button_ngs = customtkinter.CTkButton(
-            self,
-            text="NGS",
-            command=self.open_ngs_analysis,
-            fg_color=COLORS.SECONDARY_BG,
-            hover_color=COLORS.HOVER_BG,
-            text_color=COLORS.TEXT_PRIMARY,
-            font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
-            corner_radius=LAYOUT.CORNER_RADIUS,
-        )
-        button_ngs.grid(row=2, column=1, padx=(10, 10), pady=(10, 10), sticky="ew")
-
-        button_diagnostics = customtkinter.CTkButton(
-            self,
-            text=tr("複製診斷資訊"),
-            command=self.copy_diagnostics,
-            fg_color="transparent",
-            hover_color=COLORS.SECONDARY_BG,
-            text_color=COLORS.TEXT_SECONDARY,
-            font=(FONTS.FAMILY, FONTS.SIZE_NORMAL, FONTS.STYLE_BOLD),
-            corner_radius=LAYOUT.CORNER_RADIUS,
-        )
-        button_diagnostics.grid(row=3, column=0, columnspan=2, padx=10, pady=(0, 5), sticky="ew")
+        self.language_switch.set(LANGUAGES[get_language()])
+        self.language_switch.grid(row=3, column=0, columnspan=2, pady=(0, 2))
 
         version_label = customtkinter.CTkLabel(
             self,
@@ -175,35 +176,79 @@ class App(customtkinter.CTk):
             text_color=COLORS.TEXT_SECONDARY,
             font=(FONTS.FAMILY, 10),
             wraplength=280,
+            height=14,
         )
-        version_label.grid(row=4, column=0, columnspan=2, padx=10, pady=(0, 8))
+        version_label.grid(row=4, column=0, columnspan=2, padx=10, pady=(0, 4))
 
-    def copy_diagnostics(self) -> None:
-        """把版本、環境與工具狀態複製到剪貼簿
+    def _on_language_selected(self, choice: str) -> None:
+        """切換語言: 主視窗重建, 已開啟的分析視窗關掉後以新語言重開
 
-        Copy version, environment and tool status to the clipboard.
+        Switch the language: rebuild this window and reopen the analysis window.
+
+        分析進行中不切換: 進度與總結的文字是在背景流程裡逐句產生的, 切到一半會中英夾雜,
+        而且重開視窗等於把正在跑的分析丟掉。
         """
-        copy_diagnostics(self)
+        language = next(code for code, name in LANGUAGES.items() if name == choice)
+        if language == get_language():
+            return
+        if BackgroundTask.any_running():
+            self.language_switch.set(LANGUAGES[get_language()])
+            show_warning(
+                tr("分析進行中"), tr("分析進行中不能切換語言, 請等分析結束後再切換。"), parent=self
+            )
+            return
+
+        set_language(language)
+        save_language(language)
+        get_version_label.cache_clear()  # 版本標示裡有「本機有修改」這類會翻譯的片段
+        logger.info(tr("介面語言已切換為 {language}", language=choice))
+
+        reopen = None
+        if self.toplevel_window is not None and self.toplevel_window.winfo_exists():
+            reopen = type(self.toplevel_window)
+            self.toplevel_window.destroy()
+            self.toplevel_window = None
+        for child in self.winfo_children():
+            child.destroy()
+        self._setup_ui()
+        if reopen is not None:
+            # 欄位內容在選擇當下就存進介面記錄了, 重開的視窗會自己填回來
+            self._open_window(reopen)
+
+    def _open_window(self, window_class: type[customtkinter.CTkToplevel]) -> None:
+        """開啟 (或切回) 分析視窗, 並確保它顯示在主視窗之上
+
+        Open (or return to) an analysis window and make sure it is shown above the main window.
+
+        customtkinter 的 Toplevel 在 Windows 上建立後約 200 毫秒會自己設定圖示, 這個動作會讓
+        主視窗又蓋回來; 所以要等它做完再把分析視窗提到最上層。
+        """
+        if self.toplevel_window is None or not self.toplevel_window.winfo_exists():
+            self.toplevel_window = window_class(self)
+        window = self.toplevel_window
+
+        def bring_to_front() -> None:
+            if window.winfo_exists():
+                window.deiconify()
+                window.lift()
+                window.focus_force()
+
+        bring_to_front()
+        window.after(WINDOW_RAISE_DELAY_MS, bring_to_front)
 
     def open_sanger_analysis(self) -> None:
         """開啟 Sanger 分析視窗
 
         Open Sanger analysis window.
         """
-        if self.toplevel_window is None or not self.toplevel_window.winfo_exists():
-            self.toplevel_window = Sanger(self)
-        else:
-            self.toplevel_window.focus()
+        self._open_window(Sanger)
 
     def open_ngs_analysis(self) -> None:
         """開啟 NGS 分析視窗
 
         Open NGS analysis window.
         """
-        if self.toplevel_window is None or not self.toplevel_window.winfo_exists():
-            self.toplevel_window = NGS(self)
-        else:
-            self.toplevel_window.focus()
+        self._open_window(NGS)
 
 
 def main() -> None:
@@ -211,6 +256,8 @@ def main() -> None:
 
     Application entry point.
     """
+    # 先套用上次選的語言: 之後主控台與視窗的所有訊息都用它
+    apply_saved_language()
     # 缺少的工具在視窗出現前下載: 進度顯示在 console, 不會讓視窗凍住
     try:
         download_errors = ensure_tools()

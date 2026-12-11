@@ -179,3 +179,76 @@ def test_unknown_language_is_rejected() -> None:
     with pytest.raises(ValueError, match="unsupported"):
         i18n.set_language("jp")
     assert i18n.get_language() == "zh"
+
+
+WIDGET_SCAN = r"""
+import re, sys
+from pathlib import Path
+from src import main as app_main
+from src.ngs import ConfigWindow
+from src.utils import i18n, ui_state
+
+ui_state.STATE_FILE = Path(sys.argv[1]) / "ui_state.json"
+app_main.App._startup_check = lambda self: None
+i18n.set_language("en")
+CJK = re.compile(r"[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]")
+
+
+def texts(widget):
+    for child in widget.winfo_children():
+        for option in ("text", "values"):
+            try:
+                value = child.cget(option)
+            except Exception:
+                continue
+            for item in value if isinstance(value, (list, tuple)) else [value]:
+                if isinstance(item, str):
+                    yield item
+        yield from texts(child)
+
+
+app = app_main.App()
+app.withdraw()
+windows = [app]
+for opener in (app.open_ngs_analysis, app.open_sanger_analysis):
+    opener()
+    app.update()
+    window = app.toplevel_window
+    window.withdraw()
+    windows.append(window)
+    if hasattr(window.content_frame, "ngs_config"):
+        windows.append(ConfigWindow(window.content_frame))
+    app.toplevel_window = None
+app.update()
+seen = [text for window in windows for text in texts(window)]
+titles = [window.title() for window in windows]
+offending = sorted({t for t in [*seen, *titles] if CJK.search(t) and t != "中文"})
+print(f"WIDGET_TEXTS={len(seen)}")
+print(f"OFFENDING={offending}")
+app.destroy()
+"""
+
+
+def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
+    """執行期稽核: 英文模式下實際建立所有視窗, 元件上不可出現中文 (語言切換鈕上的「中文」除外)
+
+    靜態稽核看不到「常數有用 N_() 標記, 但顯示時忘了包 tr()」這種漏網的情況。
+    在子行程裡執行, 避免和其他測試共用 Tk 與語言設定。
+    """
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", WIDGET_SCAN, str(tmp_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    lines = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    assert int(lines["WIDGET_TEXTS"]) > 40, "掃到的元件文字太少: 稽核可能沒有真的在掃"
+    assert lines["OFFENDING"] == "[]", lines["OFFENDING"]

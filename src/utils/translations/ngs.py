@@ -33,12 +33,8 @@ NGS: dict[str, str] = {
     "所有檔案": "All files",
     "設定有誤": "Invalid settings",
     # 主視窗
-    "步驟 1: Cutadapt (自動偵測, 來自 Python 環境)": (
-        "Step 1: Cutadapt (auto-detected, from the Python environment)"
-    ),
-    "步驟 2: Vsearch (自動偵測, 第一次執行時自動下載)": (
-        "Step 2: Vsearch (auto-detected, downloaded on first run)"
-    ),
+    "步驟 1: Cutadapt (自動偵測, 來自 Python 環境)": ("Step 1: Cutadapt (auto-detected)"),
+    "步驟 2: Vsearch (自動偵測, 第一次執行時自動下載)": ("Step 2: Vsearch (auto-detected)"),
     "步驟 3: Blastn (自動偵測)": "Step 3: Blastn (auto-detected)",
     "步驟 4: 選擇資料庫所在的資料夾": "Step 4: Select the database folder",
     "步驟 5: 選擇樣本所在的資料夾": "Step 5: Select the samples folder",

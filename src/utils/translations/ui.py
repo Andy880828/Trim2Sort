@@ -1,13 +1,18 @@
 """英文翻譯: src/sanger.py、src/main.py、src/utils/ui_*.py、src/utils/background.py"""
 
 UI: dict[str, str] = {
+    "分析進行中": "Analysis in progress",
+    "分析進行中不能切換語言, 請等分析結束後再切換。": (
+        "The language cannot be changed while an analysis is running. Please switch after it finishes."
+    ),
+    "介面語言已切換為 {language}": "Interface language switched to {language}",
     # --- ui_config.py: 跨視窗共用的按鈕與提示 ---
     "選擇": "Select",
     "設定": "Settings",
-    "開始分析": "Start analysis",
+    "開始分析": "Analyze",
     "取消": "Cancel",
     "確定": "OK",
-    "全部選好之後, 按「開始分析」": 'When everything is selected, click "Start analysis"',
+    "全部選好之後, 按「開始分析」": 'When everything is selected, click "Analyze"',
     "使用說明": "Guide",
     "更新日誌": "Changelog",
     "回報問題": "Report a problem",
@@ -44,7 +49,6 @@ UI: dict[str, str] = {
     "工具自動下載失敗": "Automatic tool download failed",
     "工具目前可以執行, 但自動下載 / 更新沒有成功, 使用中的版本可能與清單不同:\n\n": "The tools can run, but the automatic download / update failed, so the version in use may differ from the list:\n\n",
     "步驟 0: 選擇定序資料的種類": "Step 0: Select the sequencing data type",
-    "複製診斷資訊": "Copy diagnostics",
     "工具清單錯誤": "Tool list error",
     # --- sanger.py ---
     "primer 檔沒有任何序列: {path}": "The primer file has no sequences: {path}",
