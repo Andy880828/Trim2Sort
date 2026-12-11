@@ -14,9 +14,10 @@
 - **作業系統**：限 Windows
 - **Python 版本**：>= 3.12
 - **必要工具**：
-  - `cutadapt.exe`（已包含在專案中）
-  - `usearch.exe`（已包含在專案中）
-  - `blastn.exe`（位於 `blast+/bin/` 目錄中）
+  - `cutadapt`（Python 套件，由 `uv sync` 自動安裝，版本鎖定於 `uv.lock`）
+  - `usearch.exe`（已包含在專案中，位於 `dependencies/`）
+  - `blastn.exe`（位於 `dependencies/blast+/bin/` 目錄中）
+  - Java（Sanger 分析的 Trimmomatic 需要）
 
 ## 安裝步驟
 
@@ -35,14 +36,14 @@
 
 3. **確認必要工具位置**
 
-   - `cutadapt.exe` 應位於專案根目錄
-   - `usearch.exe` 應位於專案根目錄
-   - `blastn.exe` 位於 `blast+/bin/` 目錄中
+   - `cutadapt` 由 `uv sync` 安裝至 `.venv`，程式會自動偵測，不需手動放置
+   - `usearch.exe` 應位於 `dependencies/`
+   - `blastn.exe` 位於 `dependencies/blast+/bin/` 目錄中
 
    視情況可更新，
-   cutadapt 後期版本就不提供 .exe ，目前的 4.0 應為最後版本，故不用更新。
-   usearch 可至官網 https://www.drive5.com/usearch/ 下載新版本後丟進根目錄請改名為 usearch.exe。
-   blastn 為 NCBI blast+ 軟體的一部分，可至 https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/LATEST/ 下載 windows 可安裝檔，安裝後將整個資料夾(名稱如 blast-2.17.0+ )拉入根目錄後改名為 blast+即可。
+   cutadapt 更新方式：修改 `pyproject.toml` 中的 `cutadapt==版本`，再執行 `uv lock` 與 `uv sync`。
+   usearch 可至官網 https://www.drive5.com/usearch/ 下載新版本後丟進 `dependencies/` 並改名為 usearch.exe。
+   blastn 為 NCBI blast+ 軟體的一部分，可至 https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/LATEST/ 下載 windows 可安裝檔，安裝後將整個資料夾(名稱如 blast-2.17.0+ )拉入 `dependencies/` 後改名為 blast+即可。
 
 ## 使用方法
 
@@ -72,9 +73,9 @@ run ruff check --fix [path]
 
 2. **設定工具路徑**（依序完成）：
 
-   - **Step 1**：選擇 `cutadapt.exe`（若位於根目錄會自動偵測）
-   - **Step 2**：選擇 `usearch.exe`（若位於根目錄會自動偵測）
-   - **Step 3**：選擇 `blastn.exe` 所在目錄（若位於 `blast+/bin/`會自動偵測）
+   - **Step 1**：`cutadapt`（自動從 Python 環境偵測，一般不需修改）
+   - **Step 2**：選擇 `usearch.exe`（若位於 `dependencies/` 會自動偵測）
+   - **Step 3**：選擇 `blastn.exe` 所在目錄（若位於 `dependencies/blast+/bin/` 會自動偵測）
    - **Step 4**：選擇資料庫目錄（例如：`db-CO1/` 或 `db-12S/`）
    - **Step 5**：選擇樣本資料夾（包含配對端 FASTQ 檔案）
    - **Step 6**：選擇輸出資料夾
@@ -115,11 +116,11 @@ Trim2Sort/
 ├── ngs.py                  # NGS 分析模組
 ├── sanger.py               # Sanger 分析模組
 ├── zh_adder.py             # 中文名稱添加工具
-├── cutadapt.exe            # 引子修剪工具
-├── usearch.exe             # 序列分析工具
-├── blast+/                 # BLAST+ 工具套件
-│   └── bin/
-│       └── blastn.exe
+├── dependencies/           # 外部執行檔
+│   ├── usearch.exe         # 序列分析工具
+│   ├── blast+/bin/         # BLAST+ 工具套件（blastn.exe、makeblastdb.exe）
+│   └── Trimmomatic-0.39/   # Sanger 修剪工具（需 Java）
+├── static/primers/         # Sanger 用 primer 檔（COIF1R1.fa、MiFish.fa）
 ├── ref_ver6_0918.xlsx      # 中文物種名稱參考表
 ├── samples/                # 樣本資料夾（使用者提供）
 ├── outputs/                # 輸出資料夾（分析結果）
@@ -133,6 +134,7 @@ Trim2Sort/
 - `numpy >= 2.3.4`：數值運算
 - `openpyxl >= 3.1.5`：Excel 檔案處理
 - `biopython >= 1.86`：生物資訊工具
+- `cutadapt == 5.2`：NGS 引子修剪
 - `natsort >= 8.4.0`：自然排序
 - `pillow >= 12.0.0`：影像處理
 - `jinja2 >= 3.1.6`：模板引擎

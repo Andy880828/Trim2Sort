@@ -469,7 +469,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
         usearch_exe = get_usearch_path()
         blastn_exe = get_blastn_path()
 
-        if cutadapt_exe.exists():
+        if cutadapt_exe is not None:
             self.cutadapt_path.set(str(cutadapt_exe))
         if usearch_exe.exists():
             self.usearch_path.set(str(usearch_exe))
@@ -483,7 +483,7 @@ class NGSContentFrame(customtkinter.CTkFrame):
         Setup user interface.
         """
         cutadapt_info = tk.StringVar(
-            value="Step1: Cutadapt.exe (Auto-detected from root directory)"
+            value="Step1: Cutadapt (Auto-detected from Python environment)"
         )
         usearch_info = tk.StringVar(value="Step2: Usearch.exe (Auto-detected from root directory)")
         blastn_info = tk.StringVar(value="Step3: Blastn.exe (Auto-detected from root directory)")
@@ -1051,6 +1051,10 @@ class NGSProcessor:
             "-A",
             f"{rev_comp_reverse}...{rev_comp_forward}",
             "--discard-untrimmed",
+            # 丟棄修剪後長度為 0 的 read (例如 primer dimer), 否則 USEARCH 合併時會因空品質字串而崩潰
+            # Drop zero-length reads (e.g. primer dimers); USEARCH crashes on empty quality strings
+            "--minimum-length",
+            "1",
             "--json",
             str(json_output),
             "-o",

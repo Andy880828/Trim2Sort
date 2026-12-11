@@ -4,6 +4,8 @@ Path-related utility functions.
 """
 
 from pathlib import Path
+import shutil
+import sys
 
 from src.utils.logger_utils import get_logger
 
@@ -62,15 +64,26 @@ def find_latest_ref_file() -> str:
     return ""
 
 
-def get_cutadapt_path() -> Path:
-    """取得 cutadapt.exe 路徑
+def get_cutadapt_path() -> Path | None:
+    """取得 cutadapt 執行檔路徑 (由 uv 安裝於虛擬環境中)
 
-    Get the cutadapt.exe path.
+    Get the cutadapt executable path (installed into the virtual environment by uv).
+
+    cutadapt 以 Python 套件形式列於 pyproject.toml, 版本由 uv.lock 鎖定;
+    其命令列入口會位於目前 Python 直譯器的同一資料夾 (Windows 為 .venv\\Scripts).
+
+    cutadapt is declared as a Python package in pyproject.toml and pinned by uv.lock;
+    its console script lives next to the running Python interpreter.
 
     Returns:
-        Path: cutadapt.exe 路徑 / cutadapt.exe path.
+        Path | None: cutadapt 執行檔路徑, 找不到時回傳 None / cutadapt executable path, or None if not found.
     """
-    return get_project_root() / "dependencies" / "cutadapt.exe"
+    venv_bin_dir = str(Path(sys.executable).parent)
+    found = shutil.which("cutadapt", path=venv_bin_dir) or shutil.which("cutadapt")
+    if found is None:
+        logger.warning("找不到 cutadapt, 請執行 uv sync 安裝相依套件")
+        return None
+    return Path(found)
 
 
 def get_usearch_path() -> Path:
@@ -112,6 +125,17 @@ def get_trimmomatic_path() -> Path:
     )
 
 
+def get_makeblastdb_path() -> Path:
+    """取得 makeblastdb.exe 路徑
+
+    Get the makeblastdb.exe path.
+
+    Returns:
+        Path: makeblastdb.exe 路徑 / makeblastdb.exe path.
+    """
+    return get_project_root() / "dependencies" / "blast+" / "bin" / "makeblastdb.exe"
+
+
 def get_primer_path(primer_name: str) -> Path:
     """取得 Primer 檔案路徑
 
@@ -123,11 +147,4 @@ def get_primer_path(primer_name: str) -> Path:
     Returns:
         Path: Primer 檔案路徑 / Primer file path.
     """
-    return (
-        get_project_root()
-        / "dependencies"
-        / "Trimmomatic-0.39"
-        / "Trimmomatic-0.39"
-        / "adapters"
-        / primer_name
-    )
+    return get_project_root() / "static" / "primers" / primer_name

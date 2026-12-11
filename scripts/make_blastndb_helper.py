@@ -20,7 +20,7 @@ _project_root = _script_dir.parent
 if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
-from src.utils.path_utils import get_project_root  # noqa: E402
+from src.utils.path_utils import get_makeblastdb_path, get_project_root  # noqa: E402
 from src.utils.subprocess_utils import run_command  # noqa: E402
 
 # 初始化獨立的 logger(不影響主程式)
@@ -241,7 +241,7 @@ def main() -> None:
 
         # 步驟 3: 建立資料庫
         logger.info("=== 步驟 3: 建立資料庫 ===")
-        makeblastdb_exe = get_project_root() / "dependencies" / "blast+" / "bin" / "makeblastdb.exe"
+        makeblastdb_exe = get_makeblastdb_path()
 
         if not makeblastdb_exe.exists():
             logger.error(f"找不到 makeblastdb.exe: {makeblastdb_exe}")
