@@ -91,9 +91,7 @@ class App(customtkinter.CTk):
             logger.warning(outdated)
             messagebox.showwarning("程式不是最新版本", outdated, parent=self)
 
-        registry = load_registry()
-        required = [name for name, spec in registry.tools.items() if not spec.optional]
-        problems = format_problems(check_tools(required))
+        problems = format_problems(check_tools(load_registry().tools))
         download_text = "\n".join(self.download_errors)
         if problems:
             if download_text:

@@ -38,5 +38,6 @@ logs/
 dependencies/.download/
 dependencies/**/*.part
 dependencies/**/*.bak
-# 評估用的 vsearch 由 tools.py 下載, 不進 git
+# 外部執行檔由 src/utils/tools.py 依 dependencies/tools.toml 下載, 不進 git
 dependencies/vsearch/
+dependencies/blast+/

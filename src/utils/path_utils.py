@@ -62,23 +62,6 @@ def find_latest_ref_file() -> str:
     return ""
 
 
-def get_trimmomatic_path() -> Path:
-    """取得 Trimmomatic jar 檔案路徑
-
-    Get the Trimmomatic jar file path.
-
-    Returns:
-        Path: Trimmomatic jar 檔案路徑 / Trimmomatic jar file path.
-    """
-    return (
-        get_project_root()
-        / "dependencies"
-        / "Trimmomatic-0.39"
-        / "Trimmomatic-0.39"
-        / "trimmomatic-0.39.jar"
-    )
-
-
 def get_primer_path(primer_name: str) -> Path:
     """取得 Primer 檔案路徑
 

@@ -58,7 +58,6 @@ class ToolSource(StrEnum):
 
     DOWNLOAD = "download"
     VENV = "venv"
-    SYSTEM = "system"
 
 
 class ToolOrigin(StrEnum):
@@ -91,7 +90,7 @@ class ToolRegistryError(ToolError):
 class PackageFile:
     """下載套件中要安裝的單一檔案"""
 
-    member: str  # 封存檔內的路徑; format="file" 時為空字串 (下載檔本身)
+    member: str  # 封存檔內的路徑
     dest: str  # 安裝位置, 相對於 dependencies/
     sha256: str
 
@@ -104,7 +103,7 @@ class Package:
     version: str
     url: str
     sha256: str
-    format: str  # "file"、"tar.gz" 或 "zip"
+    format: str  # "tar.gz" 或 "zip"
     files: tuple[PackageFile, ...]
 
 
@@ -121,8 +120,6 @@ class ToolSpec:
     package: str | None = None
     path: str | None = None  # 相對於 dependencies/ 的執行檔路徑 (source=download 才有)
     install_hint: str = ""
-    # True 表示只有特定流程需要 (例如 java 只給 Trimmomatic 用), 缺少時不算整體檢查失敗
-    optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -193,10 +190,10 @@ def parse_registry(data: Mapping[str, Any]) -> Registry:
         url = raw["url"]
         if not url.startswith("https://"):
             raise ValueError(f"tools.toml: packages.{name}.url 必須是 https 網址: {url}")
-        if raw["format"] not in ("file", "tar.gz", "zip"):
+        if raw["format"] not in ("tar.gz", "zip"):
             raise ValueError(f"tools.toml: packages.{name}.format 不支援: {raw['format']}")
         files = tuple(
-            PackageFile(member=f.get("member", ""), dest=f["dest"], sha256=f["sha256"].lower())
+            PackageFile(member=f["member"], dest=f["dest"], sha256=f["sha256"].lower())
             for f in raw["files"]
         )
         if not files:
@@ -222,7 +219,6 @@ def parse_registry(data: Mapping[str, Any]) -> Registry:
             package=raw.get("package"),
             path=raw.get("path"),
             install_hint=raw.get("install_hint", ""),
-            optional=raw.get("optional", False),
         )
         if spec.source is ToolSource.DOWNLOAD:
             if spec.package not in packages:
@@ -646,11 +642,7 @@ def ensure_package(package: Package) -> bool:
     _download(package.url, archive, package.sha256)
     try:
         wanted = [f for f in package.files if f.dest in pending]
-        if package.format == "file":
-            for file in wanted:
-                with archive.open("rb") as stream:
-                    _install_file(stream, _safe_dest(file.dest), file.sha256, package.name)
-        elif package.format == "zip":
+        if package.format == "zip":
             with zipfile.ZipFile(archive) as zf:
                 for file in wanted:
                     try:
@@ -851,14 +843,11 @@ def main() -> int:
 
     for message in errors:
         logger.error(message)
-    failed = [s for s in statuses if not s.ok and not registry.tools[s.name].optional]
-    skipped = [s for s in statuses if not s.ok and registry.tools[s.name].optional]
-    for status in skipped:
-        logger.warning(f"選用工具 {status.name} 無法使用 (只有特定流程需要), 不影響其他流程")
+    failed = [s for s in statuses if not s.ok]
     if failed:
-        logger.error(f"{len(failed)} 個必要工具無法使用: {', '.join(s.name for s in failed)}")
+        logger.error(f"{len(failed)} 個工具無法使用: {', '.join(s.name for s in failed)}")
         return 1
-    logger.info(f"必要工具全部就緒 ({len(statuses) - len(skipped)} 個)")
+    logger.info(f"工具全部就緒 ({len(statuses)} 個)")
     return 0
 
 

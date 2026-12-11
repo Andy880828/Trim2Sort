@@ -8,7 +8,6 @@ from datetime import datetime
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from typing import Literal
 
 from Bio import SeqIO
 import customtkinter
@@ -21,7 +20,6 @@ from src.utils.path_utils import (
     get_icon_path,
     get_primer_path,
     get_project_root,
-    get_trimmomatic_path,
 )
 from src.utils.sequence_utils import reverse_complement
 from src.utils.subprocess_utils import run_command
@@ -30,27 +28,11 @@ from src.utils.ui_config import COLORS, FONTS, LAYOUT
 
 logger = get_logger(__name__)
 
-# Sanger 修剪工具的唯一決定點。
-# 由 Trimmomatic 遷移到 cutadapt 的過渡期兩者並存, 供 scripts/compare_sanger_trimmers.py
-# 以同一批 ab1 比對; 比對結果確認後刪除 "trimmomatic" 分支、jar 檔與這個常數。
-SANGER_TRIMMER: Literal["cutadapt", "trimmomatic"] = "cutadapt"
+# Sanger 流程需要的外部工具 (名稱對應 dependencies/tools.toml); 啟動前檢查與版本記錄都以此為準
+SANGER_TOOLS = ("cutadapt", "blastn")
 
-# 修剪品質門檻: 對應原本 Trimmomatic 的 LEADING:30 / TRAILING:30
+# 兩端低品質鹼基的修剪門檻 (Phred 分數)
 SANGER_QUALITY_CUTOFF = 30
-
-
-def get_sanger_tools(trimmer: str = SANGER_TRIMMER) -> tuple[str, ...]:
-    """Sanger 流程需要的外部工具 (名稱對應 dependencies/tools.toml)
-
-    External tools required by the Sanger workflow.
-
-    Args:
-        trimmer (str): 修剪工具 / Trimmer in use.
-
-    Returns:
-        tuple[str, ...]: 工具名稱 / Tool names.
-    """
-    return ("java", "blastn") if trimmer == "trimmomatic" else ("cutadapt", "blastn")
 
 
 def read_primers(primer_path: Path) -> list[str]:
@@ -74,15 +56,14 @@ def trim_with_cutadapt(
 
     Trim primers and low-quality ends with cutadapt.
 
-    與原本 Trimmomatic 指令的對應 (兩者演算法不同, 結果不會逐鹼基相同):
-    - -b: 每條 primer 與其反向互補都列入, 對應 ILLUMINACLIP 對 adapter 正反兩向都比對的行為
-      (Sanger read 可能從任一端定序)。-b 的規則是「read 開頭就落在 primer 內」才當 5' 端處理
-      (移除 primer 與其之前), 其餘位置一律當 3' 端處理 (移除 primer 與其之後),
-      後者與 ILLUMINACLIP「從 adapter 起切到尾端」相同。
-    - -q 30,30: 對應 LEADING:30 / TRAILING:30。cutadapt 用累計分數決定切點,
-      Trimmomatic 遇到第一個達標鹼基就停, 所以 cutadapt 通常切得稍多。
-    - --minimum-length 1: 丟棄修剪後變成空的 read (Trimmomatic 也會丟棄空 read),
-      否則後續 BLAST 會收到空序列。
+    - -b: 每條 primer 與其反向互補都列入 (Sanger read 可能從任一端定序)。
+      -b 的規則是「read 開頭就落在 primer 內」才當 5' 端處理 (移除 primer 與其之前),
+      其餘位置一律當 3' 端處理 (移除 primer 與其之後)。
+      已知限制: 每條 read 只移除一個 primer (cutadapt 預設 --times 1);
+      primer 前面若還有其他序列, 會從 primer 一路切到尾端。
+    - -q 30,30: 修剪兩端低品質鹼基。cutadapt 以累計分數決定切點, 會比「遇到第一個達標鹼基就停」
+      的作法 (原本 Trimmomatic 的 LEADING/TRAILING:30) 切得多一些。
+    - --minimum-length 1: 丟棄修剪後變成空的 read, 否則後續 BLAST 會收到空序列。
 
     Args:
         cutadapt_exe (Path): cutadapt 執行檔路徑 / cutadapt executable path.
@@ -113,39 +94,6 @@ def trim_with_cutadapt(
         str(input_fastq),
     ]
     run_command(trimming_cmd)
-
-
-def trim_with_trimmomatic(
-    java_exe: Path, input_fastq: Path, output_fastq: Path, trimlog: Path, primer_path: Path
-) -> None:
-    """使用 Trimmomatic 修剪序列 (舊方法, 僅供遷移期間比對)
-
-    Trim sequences using Trimmomatic (legacy; kept only for comparison during migration).
-
-    Args:
-        java_exe (Path): java 執行檔路徑 / java executable path.
-        input_fastq (Path): 輸入 FASTQ 檔案路徑 / Input FASTQ file path.
-        output_fastq (Path): 輸出 FASTQ 檔案路徑 / Output FASTQ file path.
-        trimlog (Path): Trim log 檔案路徑 / Trim log file path.
-        primer_path (Path): Primer FASTA 檔案路徑 / Primer FASTA file path.
-    """
-    trimming_cmd = [
-        str(java_exe),
-        "-jar",
-        str(get_trimmomatic_path()),
-        "SE",
-        "-phred33",
-        "-trimlog",
-        str(trimlog),
-        str(input_fastq),
-        str(output_fastq),
-        # ILLUMINACLIP 以冒號分隔參數, 絕對路徑的磁碟代號 (C:) 會被當成分隔符而解析失敗,
-        # 所以只給檔名, 並把工作目錄設在 primer 所在資料夾。
-        f"ILLUMINACLIP:{primer_path.name}:3:30:10",
-        f"LEADING:{SANGER_QUALITY_CUTOFF}",
-        f"TRAILING:{SANGER_QUALITY_CUTOFF}",
-    ]
-    run_command(trimming_cmd, cwd=primer_path.parent)
 
 
 def load_app_image() -> customtkinter.CTkImage:
@@ -541,14 +489,14 @@ class SangerContentFrame(customtkinter.CTkFrame):
         trimmed_fastq = Path(f"{output_name}_trimmed.fastq")
         trimmed_fasta = Path(f"{output_name}_trimmed.fasta")
         blasted_txt = Path(f"{output_name}_blasted.txt")
-        trimlog = Path(f"{output_name}_trimlog.log")
+        trim_report = Path(f"{output_name}_cutadapt.json")
 
         primer = self._get_primer_file()
         if not primer:
             logger.error("未選擇資料庫")
             return
 
-        tool_statuses = check_tools(get_sanger_tools())
+        tool_statuses = check_tools(SANGER_TOOLS)
         problems = format_problems(tool_statuses)
         if problems:
             messagebox.showerror("工具檢查失敗", problems)
@@ -558,7 +506,7 @@ class SangerContentFrame(customtkinter.CTkFrame):
 
         try:
             merge_ab1_to_fastq(sample_files, merged_fastq)
-            self._trim_sequences(merged_fastq, trimmed_fastq, trimlog, primer, tools)
+            self._trim_sequences(merged_fastq, trimmed_fastq, trim_report, primer, tools)
             convert_fastq_to_fasta(trimmed_fastq, trimmed_fasta)
             self._run_blast(trimmed_fasta, blasted_txt, tools["blastn"])
             self._process_blast_results(blasted_txt, sample_files, output_name)
@@ -594,29 +542,24 @@ class SangerContentFrame(customtkinter.CTkFrame):
         self,
         input_fastq: Path,
         output_fastq: Path,
-        trimlog: Path,
+        report_json: Path,
         primer: str,
         tools: dict[str, Path],
     ) -> None:
-        """修剪 primer 與低品質端 (工具由 SANGER_TRIMMER 決定)
+        """修剪 primer 與低品質端
 
-        Trim primers and low-quality ends (tool chosen by SANGER_TRIMMER).
+        Trim primers and low-quality ends.
 
         Args:
             input_fastq (Path): 輸入 FASTQ 檔案路徑 / Input FASTQ file path.
             output_fastq (Path): 輸出 FASTQ 檔案路徑 / Output FASTQ file path.
-            trimlog (Path): 修剪記錄檔路徑 / Trim log file path.
+            report_json (Path): cutadapt JSON 報告路徑 / cutadapt JSON report path.
             primer (str): Primer 檔案名稱 / Primer file name.
             tools (dict[str, Path]): 啟動前檢查通過的工具路徑 / Tool paths from the preflight check.
         """
-        primer_path = get_primer_path(primer)
-        if SANGER_TRIMMER == "trimmomatic":
-            trim_with_trimmomatic(tools["java"], input_fastq, output_fastq, trimlog, primer_path)
-        else:
-            report_json = trimlog.with_suffix(".cutadapt.json")
-            trim_with_cutadapt(
-                tools["cutadapt"], input_fastq, output_fastq, report_json, primer_path
-            )
+        trim_with_cutadapt(
+            tools["cutadapt"], input_fastq, output_fastq, report_json, get_primer_path(primer)
+        )
 
     def _run_blast(self, query_fasta: Path, output_txt: Path, blastn_exe: Path) -> None:
         """依選擇的資料庫執行 BLASTN 比對

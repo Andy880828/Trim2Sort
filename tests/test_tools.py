@@ -78,9 +78,7 @@ def test_real_registry_is_consistent() -> None:
     """dependencies/tools.toml 能被解析, 且每個下載工具都指向存在的套件檔案"""
     tools.load_registry.cache_clear()
     registry = tools.load_registry()
-    assert {"cutadapt", "usearch", "blastn", "makeblastdb", "java", "vsearch"} <= set(
-        registry.tools
-    )
+    assert set(registry.tools) == {"cutadapt", "vsearch", "blastn", "makeblastdb"}
     for package in registry.packages.values():
         assert package.url.startswith("https://")
         assert len(package.sha256) == 64
@@ -95,8 +93,8 @@ def test_registry_rejects_non_https_url(tmp_path: Path) -> None:
                 "version": "1",
                 "url": "http://example.invalid/x",
                 "sha256": "0" * 64,
-                "format": "file",
-                "files": [{"dest": "x.exe", "sha256": "0" * 64}],
+                "format": "zip",
+                "files": [{"member": "x.exe", "dest": "x.exe", "sha256": "0" * 64}],
             }
         }
     }
@@ -121,8 +119,8 @@ def test_registry_rejects_tool_path_outside_package() -> None:
                 "version": "1",
                 "url": "https://example.invalid/x",
                 "sha256": "0" * 64,
-                "format": "file",
-                "files": [{"dest": "x.exe", "sha256": "0" * 64}],
+                "format": "zip",
+                "files": [{"member": "x.exe", "dest": "x.exe", "sha256": "0" * 64}],
             }
         },
     }
@@ -191,7 +189,7 @@ def test_missing_tool_reports_problem_not_crash(deps: Path) -> None:
 def _python_spec(regex: str) -> tools.ToolSpec:
     return tools.ToolSpec(
         name="python",
-        source=tools.ToolSource.SYSTEM,
+        source=tools.ToolSource.VENV,
         names=("python",),
         version_args=("--version",),
         version_regex=regex,
@@ -211,7 +209,7 @@ def test_read_tool_version_unrecognized_output_is_error() -> None:
 def test_read_tool_version_nonzero_exit_is_error() -> None:
     spec = tools.ToolSpec(
         name="python",
-        source=tools.ToolSource.SYSTEM,
+        source=tools.ToolSource.VENV,
         names=("python",),
         version_args=("-c", "import sys; sys.exit(3)"),
         version_regex=r"(\S+)",
@@ -482,8 +480,8 @@ def test_broken_registry_raises_registry_error(
     deps_dir.mkdir()
     monkeypatch.setattr(tools, "get_dependencies_dir", lambda: deps_dir)
     cases = {
-        "語法錯誤": "[tools.usearch\nsource = ",
-        "缺欄位": '[tools.x]\nsource = "system"\n',
+        "語法錯誤": "[tools.vsearch\nsource = ",
+        "缺欄位": '[tools.x]\nsource = "venv"\n',
         "未知 source": '[tools.x]\nsource = "nope"\nnames = []\nversion_args = []\nversion_regex = ""\n',
     }
     for label, text in cases.items():

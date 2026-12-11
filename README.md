@@ -15,7 +15,7 @@
 - **Python 版本**：>= 3.12, < 3.14
 - **外部工具**（都不需要手動安裝，清單見 `dependencies/tools.toml`）：
   - `cutadapt`：Python 套件，由 `uv sync` 安裝，版本鎖定於 `uv.lock`
-  - `usearch`、BLAST+（`blastn`、`makeblastdb`）：缺少或版本不符時自動下載到 `dependencies/` 並驗證 sha256
+  - `vsearch`、BLAST+（`blastn`、`makeblastdb`）：不放在 git 裡，缺少或版本不符時自動下載到 `dependencies/` 並驗證 sha256
 
 ## 安裝步驟
 
@@ -36,8 +36,8 @@
 工具的版本、下載網址、sha256 與查找方式都記在 `dependencies/tools.toml`，程式其他地方不寫死路徑。
 
 - **查找順序**：GUI 欄位指定 → 環境變數 → `dependencies/`（cutadapt 為 `.venv`）→ 系統 `PATH`
-- **環境變數**：`TRIM2SORT_CUTADAPT`、`TRIM2SORT_USEARCH`、`TRIM2SORT_BLASTN`、`TRIM2SORT_MAKEBLASTDB`。
-  想用自備的執行檔（例如另一版 usearch）請用環境變數或 GUI 指定，不要直接放進 `dependencies/`——
+- **環境變數**：`TRIM2SORT_CUTADAPT`、`TRIM2SORT_VSEARCH`、`TRIM2SORT_BLASTN`、`TRIM2SORT_MAKEBLASTDB`。
+  想用自備的執行檔（例如另一版 vsearch）請用環境變數或 GUI 指定，不要直接放進 `dependencies/`——
   那裡的檔案若與清單雜湊不符，會被備份成 `.bak` 後換回清單版本。
 - **升級工具**：修改 `tools.toml` 的 `url`、`version` 與各個 `sha256`；cutadapt 則改 `pyproject.toml` 後執行 `uv lock`、`uv sync`。
 - **手動下載 / 檢查**：
@@ -90,7 +90,7 @@ uv run pytest                # 測試
 2. **設定工具路徑**（依序完成）：
 
    - **Step 1**：`cutadapt`（自動從 Python 環境偵測，一般不需修改）
-   - **Step 2**：`usearch`（自動偵測，一般不需修改）
+   - **Step 2**：`vsearch`（自動偵測，一般不需修改）
    - **Step 3**：`blastn`（自動偵測，一般不需修改）
    - **Step 4**：選擇資料庫目錄（例如：`db-CO1/` 或 `db-12S/`）
    - **Step 5**：選擇樣本資料夾（包含配對端 FASTQ 檔案）
@@ -100,7 +100,7 @@ uv run pytest                # 測試
 
 ### NGS 分析流程說明
 
-程式會自動執行以下步驟：
+程式會自動執行以下步驟（步驟 2–7 使用 VSEARCH，合併與去噪的門檻沿用原本 USEARCH 的預設值）：
 
 1. **引子修剪**（A_primer_trimming）：使用 cutadapt 移除引子序列；找不到引子或修剪後長度為 0 的讀序會被丟棄，數量記錄於 log
 2. **配對端合併**（B_merged）：合併正向與反向讀序
@@ -124,16 +124,11 @@ uv run pytest                # 測試
 - `*DUPE*`：標記為重複序列（藍色背景）
 - `*FILTERED*`：標記為過濾序列（綠色背景，Identity < 97%）
 
-## Sanger 修剪方法（遷移中）
+## Sanger 分析流程說明
 
-Sanger 流程的 primer／低品質端修剪已由 Trimmomatic 改為 cutadapt（`src/sanger.py` 的 `SANGER_TRIMMER`），
-Trimmomatic 與 Java 相依暫時保留供比對。用同一批 ab1 比較兩種方法：
-
-```bash
-uv run python scripts/compare_sanger_trimmers.py --samples <ab1 資料夾> --primer MiFish.fa --output <輸出資料夾> --db-dir <資料庫資料夾> --db-name <資料庫名稱>
-```
-
-輸出 `summary.txt`（總結）與 `comparison.csv`（逐條序列的長度與 BLAST 結果）。比對需要 Java。
+1. 將資料夾內所有 `.ab1` 轉成 FASTQ
+2. 使用 cutadapt 移除 primer（`static/primers/` 內的序列與其反向互補）並修剪兩端品質低於 30 的鹼基；修剪後變成空的序列會被丟棄
+3. 與所選資料庫進行 BLAST 比對，輸出 Excel（含中文物種名稱的版本檔名結尾為 `_zh`）
 
 ## 專案結構
 
@@ -146,13 +141,12 @@ Trim2Sort/
 │   ├── sanger.py           # Sanger 分析模組
 │   ├── zh_adder.py         # 中文名稱添加工具
 │   └── utils/tools.py      # 外部工具查找、下載、檢查、版本記錄
-├── scripts/                # 建庫腳本、Sanger 修剪比對腳本
+├── scripts/                # 建庫腳本
 ├── tests/                  # 測試
 ├── dependencies/
 │   ├── tools.toml          # 外部工具清單（版本、下載網址、sha256）
-│   ├── usearch.exe         # 序列分析工具
-│   ├── blast+/bin/         # BLAST+（blastn.exe、makeblastdb.exe）
-│   └── Trimmomatic-0.39/   # Sanger 舊修剪工具（需 Java，比對用）
+│   ├── vsearch/            # 自動下載，不在 git 裡
+│   └── blast+/bin/         # 自動下載，不在 git 裡（blastn.exe、makeblastdb.exe）
 ├── static/primers/         # Sanger 用 primer 檔（COIF1R1.fa、MiFish.fa）
 ├── docs/                   # 中文物種名稱參考表、更新日誌
 └── logs/                   # 執行紀錄

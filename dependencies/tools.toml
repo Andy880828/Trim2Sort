@@ -6,14 +6,12 @@
 # [tools.<名稱>] 一個可執行工具
 #   source        "download" 缺少或雜湊不符時自動下載到 dependencies/
 #                 "venv"     由 uv 依 pyproject.toml / uv.lock 安裝; 版本以 uv.lock 為準, 這裡不重複記
-#                 "system"   需自行安裝, 只從環境變數與系統 PATH 尋找
 #   version_args  查版本用的參數; version_regex 的第一個括號是版本字串
-#   optional      true 表示只有特定流程需要, 缺少時不算整體檢查失敗
 #
 # [packages.<名稱>] 一個下載單位 (一個網址)
 #   sha256        下載檔本身的雜湊
-#   format        "file" (下載檔本身就是執行檔)、"tar.gz" 或 "zip"
-#   files         要安裝的檔案: member 是封存檔內路徑 (format = "file" 時省略),
+#   format        "tar.gz" 或 "zip"
+#   files         要安裝的檔案: member 是封存檔內路徑,
 #                 dest 是相對於 dependencies/ 的安裝位置, sha256 是該檔的雜湊
 #
 # 升級版本: 同時更新 url、version、sha256 與每個 files 的 sha256。
@@ -27,16 +25,15 @@ version_args = ["--version"]
 version_regex = '(\d[\w.]*)'
 install_hint = "cutadapt 由 uv 安裝, 請在專案資料夾執行 uv sync (或重新執行 .bat)。"
 
-[tools.usearch]
+[tools.vsearch]
 source = "download"
-package = "usearch"
-path = "usearch.exe"
-env = "TRIM2SORT_USEARCH"
-names = ["usearch"]
-# usearch 沒有 --version 參數, 不帶參數執行會印出版本橫幅並以 0 結束
-version_args = []
-version_regex = 'usearch (v\S+(?: \[\w+\])?)'
-install_hint = "usearch 會自動下載到 dependencies/; 也可用環境變數 TRIM2SORT_USEARCH 指定自備的執行檔。"
+package = "vsearch"
+path = "vsearch/vsearch.exe"
+env = "TRIM2SORT_VSEARCH"
+names = ["vsearch"]
+version_args = ["--version"]
+version_regex = 'vsearch (v[\d.]+)'
+install_hint = "vsearch 會自動下載到 dependencies/; 也可用環境變數 TRIM2SORT_VSEARCH 指定自備的執行檔。"
 
 [tools.blastn]
 source = "download"
@@ -57,38 +54,6 @@ names = ["makeblastdb"]
 version_args = ["-version"]
 version_regex = 'makeblastdb:\s*(\S+)'
 install_hint = "BLAST+ 會自動下載到 dependencies/; 也可用環境變數 TRIM2SORT_MAKEBLASTDB 指定自備的執行檔。"
-
-# java 只有 Sanger 流程使用 Trimmomatic 時需要 (見 src/sanger.py 的 SANGER_TRIMMER)
-[tools.java]
-source = "system"
-optional = true
-env = "TRIM2SORT_JAVA"
-names = ["java"]
-version_args = ["-version"]
-version_regex = 'version "([^"]+)"'
-install_hint = "請安裝 Java (例如: winget install EclipseAdoptium.Temurin.21.JRE) 後重新開啟程式。"
-
-# vsearch 目前只用於評估是否取代 usearch (scripts/compare_usearch_vsearch.py), 正式流程尚未使用
-[tools.vsearch]
-source = "download"
-optional = true
-package = "vsearch"
-path = "vsearch/vsearch.exe"
-env = "TRIM2SORT_VSEARCH"
-names = ["vsearch"]
-version_args = ["--version"]
-version_regex = 'vsearch (v[\d.]+)'
-install_hint = "vsearch 會自動下載到 dependencies/; 也可用環境變數 TRIM2SORT_VSEARCH 指定自備的執行檔。"
-
-# 與原本放在 git 裡的 usearch.exe 是同一個檔案 (sha256 相同)
-[packages.usearch]
-version = "12.0-beta1"
-url = "https://github.com/rcedgar/usearch12/releases/download/v12.0-beta1/usearch_win_12.0-beta.exe"
-sha256 = "7b84c7fdbedcd7a635cf00b811a2e0ba25b982908ac031e8dd82807ab347c8ac"
-format = "file"
-files = [
-    { dest = "usearch.exe", sha256 = "7b84c7fdbedcd7a635cf00b811a2e0ba25b982908ac031e8dd82807ab347c8ac" },
-]
 
 # 只安裝實際用到的 blastn.exe、makeblastdb.exe 與 blastn 執行時需要的 nghttp2.dll
 # (實測: 少了 nghttp2.dll blastn 無法啟動; makeblastdb 不需要額外 dll)

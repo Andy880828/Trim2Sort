@@ -63,7 +63,7 @@ def test_ngs_primer_trimming_drops_zero_length_reads(tmp_path: Path, cutadapt: P
     out_dir.mkdir()
     processor = NGSProcessor(
         cutadapt_path=str(cutadapt),
-        usearch_path="",
+        vsearch_path="",
         blastn_path="",
         database_path="",
         database_selector="",
@@ -156,7 +156,7 @@ def test_sanger_cutadapt_rejects_empty_primer_file(tmp_path: Path, cutadapt: Pat
 
 
 def _capture_vsearch_commands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]:
-    """執行 VsearchProcessor 的各步驟但不真的呼叫 vsearch, 回傳它組出來的指令"""
+    """執行 NGSProcessor 呼叫 vsearch 的步驟但不真的執行, 回傳它組出來的指令"""
     from src import ngs
 
     commands: list[list[str]] = []
@@ -166,7 +166,7 @@ def _capture_vsearch_commands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
         for name in ("A_primer_trimming", "B_merged", "C_quality", "D_length", "E_uniques")
     }
     folders |= {"F_OTUs": tmp_path / "F_OTUs", "G_OTUtable": tmp_path / "G_OTUtable"}
-    processor = ngs.VsearchProcessor(
+    processor = ngs.NGSProcessor(
         cutadapt_path="cutadapt",
         vsearch_path="vsearch",
         blastn_path="",
