@@ -1,6 +1,12 @@
 """英文翻譯: src/utils/tools.py、其他 utils 模組、dependencies/tools.toml 的 install_hint、scripts/make_blastndb_helper.py"""
 
 CORE: dict[str, str] = {
+    "TaiCOL 標為 invalid (可能是誤用名而不是真正的異名), 不採用": (
+        "Marked invalid in TaiCOL (possibly a misapplied name rather than a true synonym); not used"
+    ),
+    "TaiCOL 標為 invalid 而不採用 (見 skipped.csv): {count}": (
+        "Marked invalid in TaiCOL and not used (see skipped.csv): {count}"
+    ),
     # --- dependencies/tools.toml 的 install_hint (key 必須與 toml 的文字一字不差) ---
     "cutadapt 由 uv 安裝, 請在專案資料夾執行 uv sync (或重新執行 .bat)。": (
         "cutadapt is installed by uv. Run uv sync in the project folder (or run the .bat again)."
@@ -308,5 +314,201 @@ CORE: dict[str, str] = {
     ): (
         "{count} sequences map to multiple species (identical sequences from different species); "
         "BLAST will report only one of them; see the list at {path}"
+    ),
+    # --- scripts/update_ref.py ---
+    "(整列)": "(whole row)",
+    "學名正規化 (去頭尾空白、特殊空白換成一般空白、多重空白壓成一個)": (
+        "Scientific name normalized (trimmed, special spaces turned into plain spaces, "
+        "repeated spaces collapsed)"
+    ),
+    "正規化後與另一列的學名重複, 保留資訊較完整的一列, 這一列捨棄": (
+        "Duplicate of another row after normalization; the more complete row is kept, this one is dropped"
+    ),
+    "正規化後與另一列的學名重複, 這一列資訊較完整而保留": (
+        "Duplicate of another row after normalization; this row is more complete and is kept"
+    ),
+    "去除前後空白": "Leading/trailing whitespace removed",
+    "舊表中文名空白, 採用 TaiCOL": "Old Chinese name was empty; TaiCOL value adopted",
+    "舊表中文名含私用區壞字, 採用 TaiCOL": (
+        "Old Chinese name contained private-use (broken) characters; TaiCOL value adopted"
+    ),
+    "TaiCOL 判定此學名是異名, 填入現行有效名": (
+        "TaiCOL classifies this name as a synonym; current valid name filled in"
+    ),
+    "舊表有效名與 TaiCOL 不同, 採用 TaiCOL": "Old valid name differs from TaiCOL; TaiCOL adopted",
+    "有效名與學名相同, 依舊表慣例留空": (
+        "Valid name equals the scientific name; left empty following the old table's convention"
+    ),
+    "科與 TaiCOL 不同, 採用 TaiCOL": "Family differs from TaiCOL; TaiCOL adopted",
+    "科中文名與 TaiCOL 不同, 採用 TaiCOL": "Family Chinese name differs from TaiCOL; TaiCOL adopted",
+    "科已改為 TaiCOL 的科, 但 TaiCOL 沒有該科的中文名; 舊中文名屬於舊的科, 故清空": (
+        "Family changed to TaiCOL's family but TaiCOL has no Chinese name for it; "
+        "the old Chinese name belonged to the old family, so it was cleared"
+    ),
+    "新增: TaiCOL 的有效名, 舊表沒有": "Added: TaiCOL valid name missing from the old table",
+    "新增: TaiCOL 的異名, 舊表沒有 (中文名取自其有效名)": (
+        "Added: TaiCOL synonym missing from the old table (Chinese name taken from its valid name)"
+    ),
+    "同名異物: 此名稱同時是另一個有效名, 不新增異名列": (
+        "Homonym: this name is also a valid name elsewhere; no synonym row added"
+    ),
+    "此異名在 TaiCOL 對到多個不同的有效名, 無法判定, 不新增也不更新": (
+        "This synonym maps to several different valid names in TaiCOL; undecidable, not added or updated"
+    ),
+    "TaiCOL 有多個內容不同的同名有效名, 無法判定, 不新增也不更新": (
+        "TaiCOL has several valid names with this name but different content; "
+        "undecidable, not added or updated"
+    ),
+    "異名找不到對應的有效名列, 不新增": "No valid-name row found for this synonym; not added",
+    "同一個屬名在 NCBI 對到多個科, 不收錄進 genus 表": (
+        "This genus name maps to several families in NCBI; excluded from the genus sheet"
+    ),
+    "NCBI 的這個屬沒有 family 階層的祖先, 不收錄進 genus 表": (
+        "This NCBI genus has no family-rank ancestor; excluded from the genus sheet"
+    ),
+    "僅異體字或簡繁差異": "Only variant characters or simplified/traditional differences",
+    "僅差一字": "Differs by one character",
+    "部分字相同": "Some characters in common",
+    "完全不同": "Completely different",
+    "有效名不一致 (TaiCOL 視為有效名, 保留舊表的有效名)": (
+        "Valid name mismatch (TaiCOL treats it as valid; the old table's valid name is kept)"
+    ),
+    "TaiCOL 名錄": "TaiCOL checklist",
+    "NCBI 分類": "NCBI taxonomy",
+    "TaiCOL 名錄 v{version} ({released})": "TaiCOL checklist v{version} ({released})",
+    "TaiCOL API ({dates} 取得)": "TaiCOL API (fetched {dates})",
+    "舊表列數: {count}": "Rows in the old table: {count}",
+    "輸出的舊表列 (全部保留, 正規化後重複者除外): {count}": (
+        "Old-table rows in the output (all kept except normalized duplicates): {count}"
+    ),
+    "學名正規化後重複而捨棄的列: {count}": "Rows dropped as duplicates after normalization: {count}",
+    "學名經過正規化的列: {count}": "Rows whose scientific name was normalized: {count}",
+    "中文名與 TaiCOL 相同 (不動): {count}": "Chinese name same as TaiCOL (unchanged): {count}",
+    "採用 TaiCOL 中文名 (舊表空白): {count}": "TaiCOL Chinese name adopted (old was empty): {count}",
+    "採用 TaiCOL 中文名 (舊表含私用區壞字): {count}": (
+        "TaiCOL Chinese name adopted (old had private-use characters): {count}"
+    ),
+    "中文名不一致, 保留舊值並列入待確認 (review.csv): {count}": (
+        "Chinese name differs; old value kept and listed for review (review.csv): {count}"
+    ),
+    "TaiCOL 查得到但沒有中文名 (中文名不動): {count}": (
+        "Found in TaiCOL but without a Chinese name (name unchanged): {count}"
+    ),
+    "填入有效名 (舊表空白): {count}": "Valid name filled in (old was empty): {count}",
+    "更新有效名 (舊表與 TaiCOL 不同): {count}": "Valid name updated (old differed from TaiCOL): {count}",
+    "舊表有效名與 TaiCOL 判定不同, 保留舊值並列入待確認: {count}": (
+        "Old valid name conflicts with TaiCOL; old value kept and listed for review: {count}"
+    ),
+    "有效名與學名相同而清空: {count}": "Valid name cleared because it equals the scientific name: {count}",
+    "更新科 (Family): {count}": "Family updated: {count}",
+    "更新科中文名 (Family_cn): {count}": "Family_cn updated: {count}",
+    "科已更新但查無科中文名而清空: {count}": (
+        "Family updated but no family Chinese name available, so cleared: {count}"
+    ),
+    "科 / 科中文名 / 有效名去除前後空白: {count}": (
+        "Family / Family_cn / Valid_name whitespace trimmed: {count}"
+    ),
+    "新增列 - TaiCOL 有效名: {count}": "Added rows - TaiCOL valid names: {count}",
+    "新增列 - TaiCOL 異名: {count}": "Added rows - TaiCOL synonyms: {count}",
+    "同名異物而未新增 (見 skipped.csv): {count}": "Homonyms not added (see skipped.csv): {count}",
+    "無法判定而未新增 (見 skipped.csv): {count}": "Undecidable names not added (see skipped.csv): {count}",
+    "舊表有、來源查無的列 (原樣保留): {count}": (
+        "Old rows not found in the source (kept as they are): {count}"
+    ),
+    "舊表的列對到無法判定的名稱 (原樣保留): {count}": (
+        "Old rows matching undecidable names (kept as they are): {count}"
+    ),
+    "新表物種列數: {count}": "Species rows in the new table: {count}",
+    "新表有物種中文名的列: {count}": "Species rows with a Chinese name: {count}",
+    "屬表列數: {count}": "Rows in the genus sheet: {count}",
+    "屬表有科中文名的列: {count}": "Genus rows with a family Chinese name: {count}",
+    "屬名對到多個科而不收錄: {count}": "Genus names excluded for mapping to several families: {count}",
+    "屬沒有 family 階層而不收錄: {count}": "Genera excluded for lacking a family rank: {count}",
+    "科中文名: 快取 {cached} 個, 需查詢 {todo} 個": (
+        "Family Chinese names: {cached} cached, {todo} to query"
+    ),
+    "請求失敗: {url} ({error})": "Request failed: {url} ({error})",
+    "無資料": "no data",
+    "屬表有科中文名的比例: {ratio}": "Share of genus rows with a family Chinese name: {ratio}",
+    "TaiCOL 名錄 v{version} (發布 {released}): 魚類 {rows} 列, 可查學名 {names} 個": (
+        "TaiCOL checklist v{version} (released {released}): {rows} fish rows, {names} usable names"
+    ),
+    "讀取 NCBI taxdump (約需一分鐘)": "Reading the NCBI taxdump (takes about a minute)",
+    "TaiCOL 名錄: v{version}, 發布 {released}": "TaiCOL checklist: v{version}, released {released}",
+    "NCBI taxdump 日期: {date}": "NCBI taxdump date: {date}",
+    "輸出: {path}": "Output: {path}",
+    "續傳下載 {url} (已有 {size} 位元組)": "Resuming download of {url} ({size} bytes already present)",
+    "下載 {url}": "Downloading {url}",
+    "下載不完整: {url} 預期 {total} 位元組, 實際 {size}; 重跑會接著下載": (
+        "Incomplete download: {url} expected {total} bytes, got {size}; rerun to resume"
+    ),
+    "使用快取 ({days} 天前取得): {path}": "Using cache (fetched {days} days ago): {path}",
+    "快取已 {days} 天, 重新下載: {path}": "Cache is {days} days old, downloading again: {path}",
+    "離線模式但沒有快取: {path}": "Offline mode but no cache: {path}",
+    "離線模式但科中文名快取缺 {count} 個 (例: {name})": (
+        "Offline mode but {count} family names are missing from the cache (e.g. {name})"
+    ),
+    "{count} 個科查詢失敗 (例: {name}); 已查的結果有保留, 重跑會接著查": (
+        "{count} family lookups failed (e.g. {name}); finished results are kept, rerun to continue"
+    ),
+    "DwC-A 的 eml.xml 讀不到版本或發布日期: {path}": (
+        "Cannot read the version or release date from eml.xml in the DwC-A: {path}"
+    ),
+    "學名": "Scientific name",
+    "欄位": "Column",
+    "舊值": "Old value",
+    "新值": "New value",
+    "原因": "Reason",
+    "來源": "Source",
+    "現行有效名": "Current valid name",
+    "舊中文名": "Old Chinese name",
+    "TaiCOL 中文名": "TaiCOL Chinese name",
+    "差異類型": "Difference type",
+    "備註": "Note",
+    "項目": "Item",
+    "名稱": "Name",
+    "細節": "Detail",
+    "舊表缺少欄位 {columns}: {path}": "The old table lacks columns {columns}: {path}",
+    "由 TaiCOL 與 NCBI 更新中文名對照表 (不覆蓋舊檔, 另存新版)": (
+        "Update the Chinese-name reference table from TaiCOL and NCBI (saved as a new file)"
+    ),
+    "舊對照表路徑 (預設: docs/ 中最新的 ref_*.xlsx)": (
+        "Old reference table path (default: newest ref_*.xlsx in docs/)"
+    ),
+    "新對照表路徑 (預設: docs/ref_<今天日期>.xlsx)": (
+        "New reference table path (default: docs/ref_<today>.xlsx)"
+    ),
+    "下載快取與報告的位置 (預設: logs/ref_update/)": (
+        "Folder for download cache and reports (default: logs/ref_update/)"
+    ),
+    "只用快取, 不連網": "Use the cache only; no network",
+    "找不到舊對照表: {path}": "Old reference table not found: {path}",
+    "輸出與來源是同一個檔案 ({path}): 這份對照表就是今天產生的, 不需要再更新; 真的要重做請用 --output 指定另一個檔名": (
+        "The output is the same file as the source ({path}): this table was generated today and needs no update; "
+        "to rebuild it anyway, pass --output with another file name"
+    ),
+    "NCBI taxdump 找不到魚類分類群: {name}": "Fish taxon not found in the NCBI taxdump: {name}",
+    "下載失敗: {url} 回應 {code}": "Download failed: {url} returned {code}",
+    "下載失敗: {url} ({error})": "Download failed: {url} ({error})",
+    "科名格式異常, 不送出請求: {name}": "Unusual family name; request not sent: {name}",
+    "這次執行對 {host} 的請求已達上限 {limit}, 停止 (已查的結果有保留)": (
+        "Cumulative requests to {host} reached the limit of {limit}; stopping (finished results are kept)"
+    ),
+    "科中文名進度: {done} / {total}": "Family names progress: {done} / {total}",
+    "DwC-A 內容不符預期 (缺 taxon.txt 或 eml.xml): {path}": (
+        "Unexpected DwC-A content (taxon.txt or eml.xml missing): {path}"
+    ),
+    "taxdump 缺少 nodes.dmp: {path}": "taxdump lacks nodes.dmp: {path}",
+    "taxdump 缺少 names.dmp: {path}": "taxdump lacks names.dmp: {path}",
+    "對 {host} 的請求: 本次 {run} 個 (累計 {total} 個)": (
+        "Requests to {host}: {run} this run ({total} cumulative)"
+    ),
+    "對方拒絕請求, 已停止: {error}": "The server refused the request; stopped: {error}",
+    "更新對照表時發生未預期的錯誤": "Unexpected error while updating the reference table",
+    "{url} 回應 {code}, 已停止, 不重試也不繞過": (
+        "{url} returned {code}; stopped, no retry and no workaround"
+    ),
+    "下載中斷: {url} (已保留 {size} 位元組, 重跑會接著下載; 原因: {error})": (
+        "Download interrupted: {url} ({size} bytes kept, rerun to resume; cause: {error})"
     ),
 }

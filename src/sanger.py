@@ -16,7 +16,7 @@ import pandas as pd
 from PIL import Image
 
 from src.utils.background import BackgroundTask, ProgressReporter
-from src.utils.excel_utils import load_ref_table
+from src.utils.excel_utils import load_reference
 from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
@@ -235,6 +235,8 @@ class SangerReport:
     result_file: Path
     zh_file: Path | None  # None 表示沒有產生含中文名的版本, 原因在 warnings
     warnings: tuple[str, ...]
+    # 單純的提醒 (例如對照表該更新了): 顯示在總結裡, 但不把結果變成警告
+    notes: tuple[str, ...] = ()
 
     @property
     def all_ok(self) -> bool:
@@ -266,6 +268,7 @@ class SangerReport:
                 )
             )
         lines.extend(tr("※ {warning}", warning=warning) for warning in self.warnings)
+        lines.extend(f"・ {note}" for note in self.notes)
         lines.append(tr("結果檔: {path}", path=self.result_file))
         return "\n".join(lines)
 
@@ -419,11 +422,12 @@ def run_sanger_analysis(
     table, unmatched = build_sanger_result(blasted_txt, [sanger_sample_id(f) for f in ab1_files])
     table.to_excel(result_file, engine="openpyxl", index=False)
 
-    ref_table, warnings_ = load_ref_table(find_latest_ref_file())
-    if ref_table is None:
+    reference, warnings_ = load_reference(find_latest_ref_file())
+    stale = reference.staleness_note() if reference is not None else None
+    if reference is None:
         zh_path: Path | None = None
     else:
-        table_zh = table.merge(ref_table, how="left", on="Scientific_name").sort_values(by="No")
+        table_zh = reference.annotate(table).sort_values(by="No")
         table_zh.to_excel(zh_file, engine="openpyxl", index=False)
         zh_path = zh_file
 
@@ -434,6 +438,7 @@ def run_sanger_analysis(
         result_file=result_file,
         zh_file=zh_path,
         warnings=tuple(warnings_),
+        notes=(stale,) if stale else (),
     )
 
 

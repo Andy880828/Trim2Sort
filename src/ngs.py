@@ -28,8 +28,9 @@ from src.utils.excel_utils import (
     STAT_DUPE,
     STAT_FILTERED,
     STAT_NO_HIT,
+    Reference,
     highlight_row,
-    load_ref_table,
+    load_reference,
 )
 from src.utils.i18n import N_, tr
 from src.utils.logger_utils import get_logger
@@ -1218,6 +1219,8 @@ class AnalysisReport:
     outcomes: tuple[SampleOutcome, ...]
     warnings: tuple[str, ...]  # 不屬於單一樣本的注意事項 (例如沒有產生中文名版本)
     result_dir: Path
+    # 單純的提醒 (例如對照表該更新了): 會顯示在總結裡, 但不把「全部完成」變成警告
+    notes: tuple[str, ...] = ()
 
     @property
     def all_ok(self) -> bool:
@@ -1245,6 +1248,7 @@ class AnalysisReport:
                         )
                     )
         lines.extend(f"※ {warning}" for warning in self.warnings)
+        lines.extend(f"・ {note}" for note in self.notes)
         if counts[SampleStatus.OK]:
             lines.append(tr("結果位於: {path}", path=self.result_dir))
         if counts[SampleStatus.FAILED]:
@@ -1555,7 +1559,7 @@ class NGSProcessor:
         self.database_selector = database_selector
         self.config = config
         self.folders = folders
-        self.ref_table: pd.DataFrame | None = None
+        self.reference: Reference | None = None
 
     def run_analysis(
         self,
@@ -1593,8 +1597,9 @@ class NGSProcessor:
             (N_("BLAST 比對"), self._run_blast),
             (N_("整理結果"), self._write_result),
         ]
-        self.ref_table, ref_notes = load_ref_table(self.config.ref_path)
+        self.reference, ref_notes = load_reference(self.config.ref_path)
         warnings_: list[str] = list(ref_notes)
+        stale = self.reference.staleness_note() if self.reference is not None else None
         active = [SampleFiles.plan(sample, self.folders) for sample in samples]
         stopped: dict[str, SampleOutcome] = {}
 
@@ -1661,6 +1666,7 @@ class NGSProcessor:
         return AnalysisReport(
             outcomes=outcomes,
             warnings=tuple(warnings_),
+            notes=(stale,) if stale else (),
             result_dir=self.folders["I_sorted_blasts"],
         )
 
@@ -1939,8 +1945,8 @@ class NGSProcessor:
                 writer, index=False, sheet_name="Sheet1"
             )
 
-        if self.ref_table is not None:
-            table_zh = table.merge(self.ref_table, how="left", on="Scientific_name")
+        if self.reference is not None:
+            table_zh = self.reference.annotate(table)
             with pd.ExcelWriter(files.xlsx_zh, engine="openpyxl") as writer:
                 table_zh.style.apply(highlight_row, axis=1).to_excel(
                     writer, index=False, sheet_name="Sheet1"

@@ -1,6 +1,19 @@
 """英文翻譯: src/sanger.py、src/main.py、src/utils/ui_*.py、src/utils/background.py"""
 
 UI: dict[str, str] = {
+    "這份中文名對照表沒有記錄產生日期 (舊格式), 無法判斷是否過期; 更新方式見使用說明的「中文名對照表」": (
+        "This Chinese name table has no generation date (old format), so its age is unknown; "
+        'see "Chinese name table" in the guide for how to update it'
+    ),
+    "中文名對照表產生於 {date}, 已經 {days} 天沒有更新; 學名與中文名會隨分類修訂而過時, 更新方式見使用說明的「中文名對照表」": (
+        "The Chinese name table was generated on {date} and has not been updated for {days} days; "
+        "scientific and Chinese names go out of date as taxonomy is revised - "
+        'see "Chinese name table" in the guide for how to update it'
+    ),
+    "中文名對照表的產生日期無法辨識: {value}": "Unrecognized generation date in the Chinese name table: {value}",
+    "中文名對照表的 genus 工作表欄位不完整, 這次不使用屬對科的對照": (
+        "The genus sheet of the Chinese name table is missing columns; the genus-to-family lookup is not used this time"
+    ),
     "無法設定視窗圖示: {error}": "Could not set the window icon: {error}",
     "分析進行中": "Analysis in progress",
     "分析進行中不能切換語言, 請等分析結束後再切換。": (

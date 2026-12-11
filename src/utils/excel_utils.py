@@ -3,6 +3,8 @@
 Excel-related utility functions.
 """
 
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -38,7 +40,87 @@ def highlight_row(row: pd.Series) -> list[str]:
     return [f"background-color: {color}"] * len(row)
 
 
-def load_ref_table(ref_path: str | Path | None) -> tuple[pd.DataFrame | None, list[str]]:
+# 對照表超過這麼多天沒有重新產生就提醒使用者。
+# 依據: 主要來源 (臺灣物種名錄 TaiCOL) 大約一年發布一版; 物種的學名、歸屬的科與中文名會隨分類修訂而改變,
+# BLAST 資料庫用的是 NCBI 當下的名稱, 對照表太舊時會越來越多物種對不到。
+REF_STALE_AFTER_DAYS = 365
+
+
+@dataclass(frozen=True)
+class Reference:
+    """中文名對照表 (ref) 的內容, NGS 與 Sanger 共用
+
+    The Chinese-name reference table shared by the NGS and Sanger workflows.
+
+    species: 第一個工作表, 以 Scientific_name 對照中文名、科名等。
+    genera: `genus` 工作表 (Genus / Family / Family_cn); 舊格式的對照表沒有這一張。
+    generated_at: `about` 工作表記錄的產生時間; 舊格式沒有, 為 None (代表「不知道」, 不是「很新」)。
+    """
+
+    path: Path
+    species: pd.DataFrame
+    genera: pd.DataFrame | None
+    generated_at: datetime | None
+
+    def annotate(self, table: pd.DataFrame) -> pd.DataFrame:
+        """把對照表的欄位併到結果表 (以 Scientific_name 對照)
+
+        Add the reference columns to a result table.
+
+        對照表以臺灣的魚為主, 資料庫裡其他地區的魚多半查不到。物種查不到時改用學名的第一個字 (屬名)
+        到 genus 表補上科與科中文名: 至少讓使用者知道是哪一類的魚。這種列的物種中文名仍是空白,
+        不會把別種的中文名套上去。
+        """
+        merged = table.merge(self.species, how="left", on="Scientific_name")
+        if self.genera is None or "Family" not in merged.columns:
+            return merged
+        missing = merged["Family"].isna() & merged["Scientific_name"].notna()
+        if not missing.any():
+            return merged
+        genus = merged.loc[missing, "Scientific_name"].astype(str).str.split().str[0]
+        lookup = self.genera.drop_duplicates(subset=["Genus"]).set_index("Genus")
+        for column in ("Family", "Family_cn"):
+            if column in lookup.columns and column in merged.columns:
+                merged.loc[missing, column] = genus.map(lookup[column])
+        return merged
+
+    def staleness_note(self, today: datetime | None = None) -> str | None:
+        """對照表需要提醒使用者更新時的說明; 不需要提醒時回傳 None
+
+        Explain why the table may be out of date, or None when no reminder is needed.
+        """
+        if self.generated_at is None:
+            return tr(
+                "這份中文名對照表沒有記錄產生日期 (舊格式), 無法判斷是否過期; "
+                "更新方式見使用說明的「中文名對照表」"
+            )
+        age = ((today or datetime.now()) - self.generated_at).days
+        if age <= REF_STALE_AFTER_DAYS:
+            return None
+        return tr(
+            "中文名對照表產生於 {date}, 已經 {days} 天沒有更新; 學名與中文名會隨分類修訂而過時, "
+            "更新方式見使用說明的「中文名對照表」",
+            date=self.generated_at.strftime("%Y-%m-%d"),
+            days=age,
+        )
+
+
+def _read_generated_at(sheets: dict[str, pd.DataFrame]) -> datetime | None:
+    """從 about 工作表讀出產生時間; 沒有這張表或格式不對時回傳 None"""
+    about = sheets.get("about")
+    if about is None or not {"key", "value"} <= set(about.columns):
+        return None
+    values = about.loc[about["key"] == "generated_at", "value"]
+    if values.empty:
+        return None
+    try:
+        return datetime.fromisoformat(str(values.iloc[0])).replace(tzinfo=None)
+    except ValueError:
+        logger.warning(tr("中文名對照表的產生日期無法辨識: {value}", value=values.iloc[0]))
+        return None
+
+
+def load_reference(ref_path: str | Path | None) -> tuple[Reference | None, list[str]]:
     """讀取中文名對照表 (ref), NGS 與 Sanger 共用
 
     Load the Chinese-name reference table shared by the NGS and Sanger workflows.
@@ -50,12 +132,13 @@ def load_ref_table(ref_path: str | Path | None) -> tuple[pd.DataFrame | None, li
         ref_path (str | Path | None): ref 檔路徑, 空值表示未設定 / Reference file path.
 
     Returns:
-        tuple[pd.DataFrame | None, list[str]]: (對照表或 None, 要告知使用者的說明)
+        tuple[Reference | None, list[str]]: (對照表或 None, 要告知使用者的說明)
     """
     if not ref_path:
         return None, [tr("沒有設定中文名對照表 (ref), 這次不會產生含中文名的版本")]
     try:
-        ref = pd.read_excel(ref_path, engine="openpyxl")
+        sheets = pd.read_excel(ref_path, engine="openpyxl", sheet_name=None)
+        ref = next(iter(sheets.values()))
     except Exception as e:
         logger.exception(tr("讀取中文名對照表失敗: {path}", path=ref_path))
         return None, [
@@ -85,4 +168,14 @@ def load_ref_table(ref_path: str | Path | None) -> tuple[pd.DataFrame | None, li
                 count=duplicated,
             )
         )
-    return ref, notes
+    genera = sheets.get("genus")
+    if genera is not None and not {"Genus", "Family", "Family_cn"} <= set(genera.columns):
+        notes.append(tr("中文名對照表的 genus 工作表欄位不完整, 這次不使用屬對科的對照"))
+        genera = None
+    reference = Reference(
+        path=Path(ref_path),
+        species=ref,
+        genera=genera,
+        generated_at=_read_generated_at(sheets),
+    )
+    return reference, notes

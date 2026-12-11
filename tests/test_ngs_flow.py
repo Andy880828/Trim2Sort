@@ -13,7 +13,14 @@ import pytest
 
 from src import ngs
 from src.utils.background import BackgroundTask, TaskCancelled
-from src.utils.excel_utils import STAT_DUPE, STAT_FILTERED, STAT_NO_HIT, load_ref_table
+from src.utils.excel_utils import (
+    REF_STALE_AFTER_DAYS,
+    STAT_DUPE,
+    STAT_FILTERED,
+    STAT_NO_HIT,
+    Reference,
+    load_reference,
+)
 
 
 def _paths(*names: str) -> list[Path]:
@@ -221,17 +228,17 @@ def test_ref_with_duplicate_names_does_not_duplicate_rows(tmp_path: Path) -> Non
     pd.DataFrame(
         {"Scientific_name": ["Aus bus", "Aus bus", "Cus dus"], "Chinese_name": ["甲", "甲二", "丙"]}
     ).to_excel(ref, index=False)
-    table, notes = load_ref_table(ref)
-    assert table is not None
-    assert list(table["Chinese_name"]) == ["甲", "丙"]
+    reference, notes = load_reference(ref)
+    assert reference is not None
+    assert list(reference.species["Chinese_name"]) == ["甲", "丙"]
     assert any("1 筆重複" in note for note in notes)
 
 
 def test_unreadable_ref_returns_note_instead_of_raising(tmp_path: Path) -> None:
     broken = tmp_path / "ref.xlsx"
     broken.write_text("not an excel file")
-    table, notes = load_ref_table(broken)
-    assert table is None and len(notes) == 1 and "讀取失敗" in notes[0]
+    reference, notes = load_reference(broken)
+    assert reference is None and len(notes) == 1 and "讀取失敗" in notes[0]
 
 
 # ---------- 結果表 ----------
@@ -493,3 +500,97 @@ def test_pairing_error_exposes_each_problem() -> None:
     with pytest.raises(ngs.SamplePairingError) as empty:
         ngs.pair_samples([])
     assert len(empty.value.problems) == 1
+
+
+# ---------- 中文名對照表: 屬對科的後備與過期提醒 ----------
+
+
+def _reference(generated_at=None, with_genera=True) -> Reference:
+    species = pd.DataFrame(
+        {
+            "Family": ["Carangidae"],
+            "Family_cn": ["鰺科"],
+            "Scientific_name": ["Seriola rivoliana"],
+            "Scientific_name_cn": ["長鰭鰤"],
+        }
+    )
+    genera = pd.DataFrame(
+        {
+            "Genus": ["Seriola", "Gadus"],
+            "Family": ["Carangidae", "Gadidae"],
+            "Family_cn": ["鰺科", None],
+        }
+    )
+    return Reference(Path("ref.xlsx"), species, genera if with_genera else None, generated_at)
+
+
+def test_unknown_species_falls_back_to_family_by_genus() -> None:
+    """對照表沒有的物種: 用屬名補上科, 但絕不可以套上別種的中文名"""
+    table = pd.DataFrame(
+        {
+            "Scientific_name": [
+                "Seriola rivoliana",
+                "Seriola dumerili",
+                "Gadus morhua",
+                "N/A",
+                "Xus yus",
+            ]
+        }
+    )
+    result = _reference().annotate(table).set_index("Scientific_name")
+    assert result.loc["Seriola rivoliana", "Scientific_name_cn"] == "長鰭鰤"
+    # 同屬的另一種: 只有科, 沒有物種中文名
+    assert result.loc["Seriola dumerili", "Family_cn"] == "鰺科"
+    assert pd.isna(result.loc["Seriola dumerili", "Scientific_name_cn"])
+    # 科沒有中文名時只填科的學名
+    assert result.loc["Gadus morhua", "Family"] == "Gadidae"
+    assert pd.isna(result.loc["Gadus morhua", "Family_cn"])
+    # 屬也查不到: 維持空白
+    assert pd.isna(result.loc["Xus yus", "Family"]) and pd.isna(result.loc["N/A", "Family"])
+    assert len(result) == len(table)
+
+
+def test_old_format_reference_still_works_without_genus_sheet() -> None:
+    table = pd.DataFrame({"Scientific_name": ["Seriola rivoliana", "Seriola dumerili"]})
+    result = _reference(with_genera=False).annotate(table)
+    assert list(result["Family_cn"].fillna("")) == ["鰺科", ""]
+
+
+def test_staleness_note_distinguishes_fresh_old_and_unknown() -> None:
+    """產生日期查不到 (舊格式) 不等於「很新」: 也要提醒"""
+    from datetime import datetime, timedelta
+
+    today = datetime(2026, 12, 12)
+    fresh = _reference(today - timedelta(days=REF_STALE_AFTER_DAYS))
+    old = _reference(today - timedelta(days=REF_STALE_AFTER_DAYS + 1))
+    assert fresh.staleness_note(today) is None
+    assert "沒有更新" in (old.staleness_note(today) or "")
+    assert "無法判斷是否過期" in (_reference(None).staleness_note(today) or "")
+
+
+def test_reference_reads_genus_and_about_sheets(tmp_path: Path) -> None:
+    path = tmp_path / "ref_new.xlsx"
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        source = _reference()
+        assert source.genera is not None
+        source.species.to_excel(writer, sheet_name="ref", index=False)
+        source.genera.to_excel(writer, sheet_name="genus", index=False)
+        pd.DataFrame({"key": ["generated_at"], "value": ["2026-12-12T10:00:00"]}).to_excel(
+            writer, sheet_name="about", index=False
+        )
+    reference, notes = load_reference(path)
+    assert reference is not None and not notes
+    assert reference.genera is not None and len(reference.genera) == 2
+    assert reference.generated_at is not None and reference.generated_at.year == 2026
+
+
+def test_stale_reference_is_a_note_not_a_warning(tmp_path: Path) -> None:
+    """對照表該更新只是提醒: 要出現在總結裡, 但不可把「全部完成」變成警告"""
+    report = ngs.AnalysisReport(
+        outcomes=(ngs.SampleOutcome("s", ngs.SampleStatus.OK),),
+        warnings=(),
+        result_dir=tmp_path,
+        notes=("對照表該更新了",),
+    )
+    assert report.all_ok
+    assert "對照表該更新了" in report.summary()
