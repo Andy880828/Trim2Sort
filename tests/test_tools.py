@@ -604,3 +604,26 @@ def test_ensure_package_extracts_from_zip(tmp_path: Path, monkeypatch: pytest.Mo
     assert (deps_dir / "bin" / "demo.exe").read_bytes() == b"exe"
     # 只安裝清單列出的檔案
     assert not (deps_dir / "bin" / "unused.dll").exists()
+
+
+def test_ensure_tools_reports_corrupt_zip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """損壞的 zip 要變成回報訊息, 不可往外丟 (BadZipFile 不是 OSError)"""
+    deps_dir = tmp_path / "dependencies"
+    deps_dir.mkdir()
+    broken = tmp_path / "broken.zip"
+    broken.write_bytes(b"not a zip")
+    package = tools.Package(
+        name="demo",
+        version="1.0",
+        url="https://example.invalid/demo.zip",
+        sha256="0" * 64,
+        format="zip",
+        files=(tools.PackageFile("demo.exe", "bin/demo.exe", "0" * 64),),
+    )
+    registry = tools.Registry(tools={}, packages={"demo": package})
+    monkeypatch.setattr(tools, "get_dependencies_dir", lambda: deps_dir)
+    monkeypatch.setattr(tools, "load_registry", lambda: registry)
+    monkeypatch.setattr(tools, "_download", _stub_download(broken))
+
+    errors = tools.ensure_tools()
+    assert len(errors) == 1 and "BadZipFile" in errors[0]

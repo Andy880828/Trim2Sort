@@ -5,7 +5,7 @@
 ## §0 接手速覽
 
 - **分支**：`feat/tool-management`（由 `main@d668480` 分出，未 push）；VSEARCH 評估在 `eval/vsearch`。
-- **驗證基準**：`uv run pytest` 43 passed；`uv run ruff check .` 與 `uv run ruff format --check .` 皆通過。
+- **驗證基準**：`uv run pytest` 44 passed；`uv run ruff check .` 與 `uv run ruff format --check .` 皆通過。
 - **等使用者決定的事**（見下方「待決定」）：Sanger 是否移除 Trimmomatic、是否把執行檔移出 git、是否採用 VSEARCH、MitoFish 標頭怎麼處理。
 - **動手前只要讀**：本檔的進度表與「待決定」；工具相關改動先讀 `dependencies/tools.toml` 開頭的註解。
 

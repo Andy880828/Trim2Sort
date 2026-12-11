@@ -709,7 +709,7 @@ def ensure_tools() -> list[str]:
         except ToolError as e:
             logger.error(f"{package.name} 準備失敗: {e}")
             errors.append(f"{package.name}: {e}")
-        except (OSError, tarfile.TarError, ValueError) as e:
+        except (OSError, tarfile.TarError, zipfile.BadZipFile, ValueError) as e:
             # 磁碟已滿、沒有寫入權限、封存檔損壞等: 同樣回報給呼叫端, 不能讓程式在視窗出現前就崩潰
             logger.exception(f"{package.name} 安裝失敗")
             errors.append(f"{package.name}: 安裝失敗 ({type(e).__name__}: {e})")
