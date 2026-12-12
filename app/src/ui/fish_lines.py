@@ -103,6 +103,31 @@ LINES: dict[str, str] = {
     "form-error-1": N_("有一格標紅了，先看那一格。"),  # (審查新增)
 }
 
+# --- 資料庫頁的句子 (全部未審: 使用者規定新對白要先審, 審過再移進 LINES 並從這裡拿掉) ---
+# 編號: db-* 是建庫、dbm-* 是併庫; db-1-1 ~ db-4-1 與 dbm-1-1 ~ dbm-2-1 是各步驟的說明。
+UNREVIEWED_LINES: dict[str, str] = {
+    "db-blank-1": N_("建庫要準備三樣：序列 FASTA、accession2taxid、taxdb。"),
+    "db-blank-2": N_("每一格下面都寫了這是什麼、去哪裡拿。"),
+    "db-half-1": N_("還缺幾格，填完我才能檢查。"),
+    "db-ready-1": N_("檢查都過了。看過「將要做什麼」再開始。"),
+    "db-ready-2": N_("我不會默默略過對不上的序列，有就全部列出來。"),
+    "db-unmapped-1": N_("有 {n} 條序列對不到 taxid，補進序列對照表再建。"),
+    "dbm-blank-1": N_("合併要兩個以上的資料庫，名稱不能和來源重複。"),
+    "dbm-ready-1": N_("會先複製再產生別名檔，要複製多少寫在下面。"),
+    "db-1-1": N_("在 accession2taxid 裡找每條序列的 taxid，檔案很大，要一陣子。"),
+    "db-2-1": N_("標頭有多個 accession 的，我只留一個，並寫進報告。"),
+    "db-3-1": N_("用 makeblastdb 建立資料庫。"),
+    "db-4-1": N_("把資料庫和 taxdb 放進輸出資料夾。"),
+    "dbm-1-1": N_("把來源資料庫複製到輸出資料夾，檔案大就要等一下。"),
+    "dbm-2-1": N_("別名檔只是一份清單，把幾個資料庫串成一個。"),
+    "db-done-1": N_("建好了，資料庫共 {n} 條序列。"),
+    "dbm-done-1": N_("併好了。到 NGS 頁選這個資料夾就看得到。"),
+    "db-cancelled-1": N_("已停止，這次產生的檔案都清掉了。"),
+}
+LINES.update(UNREVIEWED_LINES)
+# 尚未經使用者審過的句子編號 (含較早加入的 form-error-1); 審過後從這裡拿掉
+UNREVIEWED_IDS = frozenset(UNREVIEWED_LINES) | {"form-error-1"}
+
 # --- 選句的計時與機率 ---
 START_LINE_SECONDS = 8  # 開跑句顯示多久, 之後換成步驟說明
 STEP_SECOND_LINE_SECONDS = 20  # 同一步進行滿這麼久, 步驟說明換成第 2 句
@@ -118,6 +143,10 @@ FIELD_DATABASE = "database"
 FIELD_SAMPLES = "samples"
 FIELD_OUTPUTS = "outputs"
 FORM_FIELDS = (FIELD_DATABASE, FIELD_SAMPLES, FIELD_OUTPUTS)
+
+# 資料庫頁的操作代號 (pick_db_* 的 op)
+DB_BUILD = "build"
+DB_MERGE = "merge"
 
 # 公告句 (橫幅說明、對照表過期) 的代號 → 候選句編號
 NOTICE_LINES: dict[str, tuple[str, ...]] = {
@@ -326,6 +355,72 @@ def pick_flow_error(
 ) -> Say:
     """流程錯誤 (不是單一樣本失敗)"""
     return _say(Mood.FAIL, choose_line(["fail-1", "fail-2", "fail-3"], rng, held, avoid))
+
+
+def db_form_candidates(
+    op: str, missing: Collection[str], required: int, errors: bool = False, unmapped: int = 0
+) -> list[str]:
+    """資料庫頁還沒開始時的候選句編號
+
+    有欄位標紅 → 對不到 taxid 的序列 (unmapped > 0) 用 db-unmapped-1, 其餘 form-error-1;
+    必填欄位全缺 (len(missing) == required) → blank; 還缺幾格 → db-half-1 (建庫與併庫相同);
+    都填了 → ready。
+    """
+    if op not in (DB_BUILD, DB_MERGE):
+        raise ValueError(f"unknown database operation: {op!r}")
+    if errors:
+        return ["db-unmapped-1" if unmapped > 0 else "form-error-1"]
+    if not missing:
+        return ["db-ready-1", "db-ready-2"] if op == DB_BUILD else ["dbm-ready-1"]
+    if len(missing) >= required:
+        return ["db-blank-1", "db-blank-2"] if op == DB_BUILD else ["dbm-blank-1"]
+    return ["db-half-1"]
+
+
+def pick_db_form(
+    op: str,
+    missing: Collection[str],
+    required: int,
+    errors: bool = False,
+    unmapped: int = 0,
+    rng: Rng | None = None,
+    held: Say | None = None,
+    avoid: str | None = None,
+) -> Say:
+    """資料庫頁還沒開始時 (候選見 db_form_candidates)"""
+    line_id = choose_line(
+        db_form_candidates(op, missing, required, errors, unmapped), rng, held, avoid
+    )
+    return _say(Mood.IDLE, line_id, n=unmapped)
+
+
+def pick_db_running(
+    op: str,
+    step: int,
+    idle_for: float,
+    cancelling_for: float | None = None,
+) -> Say:
+    """資料庫頁執行中: step 從 0 起算; 優先序同 pick_running (取消中 > 久等 > 步驟說明)"""
+    if cancelling_for is not None:
+        index = min(int(cancelling_for // CANCEL_STEP_SECONDS), len(_CANCELLING_IDS) - 1)
+        return _say(Mood.CANCELLING, _CANCELLING_IDS[index])
+    if idle_for >= WAIT_AFTER_SECONDS:
+        rounds = int((idle_for - WAIT_AFTER_SECONDS) // WAIT_ROTATE_SECONDS)
+        return _say(Mood.WAIT, _WAIT_IDS[rounds % len(_WAIT_IDS)])
+    prefix = "db" if op == DB_BUILD else "dbm"
+    return _say(Mood.WORK, f"{prefix}-{step + 1}-1")
+
+
+def pick_db_done(op: str, sequences: int | None = None) -> Say:
+    """資料庫頁完成: 建庫說序列數, 併庫提示到 NGS 頁選"""
+    if op == DB_BUILD:
+        return _say(Mood.DONE, "db-done-1", n=sequences)
+    return _say(Mood.DONE, "dbm-done-1")
+
+
+def pick_db_cancelled() -> Say:
+    """資料庫頁已取消 (後端已清掉這次產生的檔案)"""
+    return _say(Mood.CANCELLING, "db-cancelled-1")
 
 
 def notice_text(key: str, rng: Rng | None = None) -> str:

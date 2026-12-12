@@ -797,8 +797,41 @@ def test_mode_switch_entry_and_shortcuts(window: MainWindow) -> None:
     assert rail.title_label.text() == "Sanger 分析"
     assert rail.switch_item.text() == "切換到 NGS"
     assert window.header.crumb[0] == "Sanger"
-    assert {s.key().toString() for s in window._shortcuts} == {"Ctrl+1", "Ctrl+2", "Ctrl+L", "F1"}
+    assert {s.key().toString() for s in window._shortcuts} == {
+        "Ctrl+1",
+        "Ctrl+2",
+        "Ctrl+3",
+        "Ctrl+L",
+        "F1",
+    }
     window.select_mode("ngs")
+    assert window.current_mode == "ngs"
+
+
+def test_database_is_a_primary_entry_next_to_ngs_and_sanger_stays_secondary(
+    window: MainWindow,
+) -> None:
+    """資料庫與 NGS 同層 (側邊欄項目); Sanger 仍只有「切換到 …」; 三個頁面互相到得了"""
+    rail = window.rail
+    assert rail.entry_keys == ["database"], "NGS 頁: 另一個主要入口是資料庫"
+    assert rail.entry("database").text() == "資料庫"
+    QTest.mouseClick(rail.entry("database"), Qt.MouseButton.LeftButton)
+    assert window.current_mode == "database"
+    assert rail.title_label.text() == "資料庫"
+    assert rail.entry_keys == ["ngs"], "資料庫頁: 主要入口是 NGS"
+    assert rail.switch_item.text() == "切換到 Sanger"
+    assert window.header.crumb[0] == "資料庫"
+    QTest.mouseClick(rail.entry("ngs"), Qt.MouseButton.LeftButton)
+    assert window.current_mode == "ngs"
+    window.select_mode("sanger")
+    assert rail.entry_keys == ["database"], "Sanger 頁: 回 NGS 走「切換到 NGS」, 資料庫走主要入口"
+    assert rail.switch_item.text() == "切換到 NGS"
+
+
+def test_primary_entries_are_disabled_while_running(window: MainWindow) -> None:
+    ngs(window).set_running(True)
+    assert not window.rail.entry("database").isEnabled()
+    window.select_mode("database")
     assert window.current_mode == "ngs"
 
 

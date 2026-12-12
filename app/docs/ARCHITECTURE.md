@@ -65,6 +65,19 @@
 - **taxdb**：檢查階段就解開並確認可讀（序列對照表的 taxid 要靠它反查學名），暫存在系統暫存資料夾；`BuildRun.discard()` 清掉。
 - 工具：建庫用 `makeblastdb`、合併用 `blastdb_aliastool`，路徑一律經 `utils/tools.py`。
 
+### 資料庫頁（`ui/database_page.py`）
+
+`DatabasePage` 是第三個頁面（`mode_key="database"`），直接繼承 `AnalysisPageBase` 而不是 `AnalysisPage`：
+後者的骨架是「樣本資料夾 → 分析 → 結果表」，資料庫頁沒有樣本與結果表，只重用它的元件（`StepRow`、`ActionBar`、`ProgressPanel`、`RunSummary`、`SectionHeader`、`Segment`）與外殼介面。
+
+- **流程**：欄位變動 → 背景執行緒呼叫 `prepare_build()`／`prepare_merge()`（舊的檢查先取消，過期結果丟掉並 `discard()`）→ 通過就顯示 `summary`（「將要做什麼」）→ 按開始才呼叫 `run()`（`TaskRunner`）。
+  欄位問題由 `FieldProblem.field` 對到 `StepRow`；輸出資料夾已有同名資料庫（`code="exists"`）是唯一會跳確認框的情形，同意才以 `allow_overwrite=True` 重新檢查。
+  介面不傳 `allow_unmapped`（只給命令列）；`run()` 丟出 `unmapped` 時回到設定頁，完整清單寫在 FASTA 欄位下方。
+- **每格一行說明**：`HINTS` 是唯一來源，欄位沒有檢查結果時顯示在回饋行；有結果就由結果取代。
+- **區塊標題**用 `SectionHeader`，右側 `trailing` 版面留給之後的說明按鈕。
+- **導覽**：側邊欄的「主要入口」（`page_base.PRIMARY_MODES`：NGS、資料庫）在分頁項目之後，Sanger 仍是「切換到 …」的次要入口。
+- **蝦虎**：資料庫頁的句子在 `fish_lines.UNREVIEWED_LINES`（使用者還沒審），審過後移進 `LINES`。
+
 ## 唯一決定點
 
 改這些值只改一處，其他地方一律引用。

@@ -18,6 +18,7 @@ from typing import ClassVar
 
 from PySide6.QtCore import (
     QEvent,
+    QMimeData,
     QObject,
     QRect,
     QRectF,
@@ -82,6 +83,7 @@ from src.ui.widgets import (
     StatusLine,
     Toast,
     dropped_folder,
+    dropped_path,
     label,
     set_role,
 )
@@ -357,11 +359,15 @@ class _StepFace(QWidget):
         tx = SIZE["row_title_x"] - B
         right = w - (SIZE["row_pad"] - B)
         limit = float(right)
-        if row.path_field is not None and row.browse_button is not None:
-            button_w = row.browse_button.sizeHint().width()
-            button_h = SIZE["btn_small_h"]
-            row.browse_button.setGeometry(right - button_w, (h - button_h) // 2, button_w, button_h)
-            path_right = right - button_w - SIZE["row_path_gap"]
+        if row.path_field is not None:
+            path_right = right
+            if row.browse_button is not None:  # 文字列 (kind="text") 沒有「選擇」鈕
+                button_w = row.browse_button.sizeHint().width()
+                button_h = SIZE["btn_small_h"]
+                row.browse_button.setGeometry(
+                    right - button_w, (h - button_h) // 2, button_w, button_h
+                )
+                path_right = right - button_w - SIZE["row_path_gap"]
             title_w = text_width(row.title, 14)
             share = (w - tx) * SIZE["row_fb_share_pct"] / 100
             start = tx + max(title_w, min(self._fb_widths(), share)) + SIZE["row_val_gap"]
@@ -444,7 +450,8 @@ class _StepFace(QWidget):
 class StepRow(QWidget):
     """一個步驟: 編號圓 (或無編號)、標題、右側路徑欄 + 「選擇」或下拉值、回饋行、可展開的清單
 
-    kind="path" 是資料夾列 (路徑欄 + 選擇); kind="drop" 是下拉列 (dropdown)。
+    kind="path" 是資料夾列 (路徑欄 + 選擇); kind="file" 是檔案列 (選擇開檔案對話框, 也接受拖入資料夾);
+    kind="text" 是文字列 (只有輸入欄, 例如資料庫名稱); kind="drop" 是下拉列 (dropdown)。
     編號圓的狀態 (done / now / todo / error) 由頁面依欄位是否完成設定 (set_state)。
     """
 
@@ -467,19 +474,21 @@ class StepRow(QWidget):
         self.path_field: PathField | None = None
         self.browse_button: Button | None = None
         self.dropdown: Dropdown | None = None
+        self.kind = kind
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         self.face = _StepFace(self)
         outer.addWidget(self.face)
 
-        if kind == "path":
-            self.path_field = PathField(parent=self.face)
+        if kind in ("path", "file", "text"):
+            self.path_field = PathField(placeholder, parent=self.face)
             self.path_field.committed.connect(self.committed)
             self.path_field.textChanged.connect(lambda _t: self.face.place())
             self.path_field.installEventFilter(self)
-            self.browse_button = Button(tr("選擇"), ButtonKind.SMALL, parent=self.face)
-            self.browse_button.clicked.connect(self.browse_clicked)
+            if kind != "text":
+                self.browse_button = Button(tr("選擇"), ButtonKind.SMALL, parent=self.face)
+                self.browse_button.clicked.connect(self.browse_clicked)
         else:
             self.dropdown = Dropdown(placeholder or tr("尚未選擇"), self.face)
             self.dropdown.currentIndexChanged.connect(lambda _i: self.face.place())
@@ -584,16 +593,31 @@ class StepRow(QWidget):
         chosen = QFileDialog.getExistingDirectory(self, title, start)
         return chosen or None
 
-    # --- 拖放: 整列接受資料夾 (拖到任何地方都等同拖到路徑欄) ---
+    def browse_file(self, title: str, name_filter: str = "") -> str | None:
+        """開檔案選擇對話框 (起點為目前路徑所在的資料夾); 取消回傳 None"""
+        start = ""
+        if self.path_field is not None and self.path_field.path():
+            current = Path(self.path_field.path())
+            folder = current if current.is_dir() else current.parent
+            start = str(folder) if folder.is_dir() else ""
+        chosen, _selected = QFileDialog.getOpenFileName(self, title, start, name_filter)
+        return chosen or None
+
+    # --- 拖放: 整列接受資料夾 (檔案列也接受檔案); 拖到任何地方都等同拖到路徑欄 ---
+
+    def _dropped(self, mime: QMimeData) -> str:
+        if self.kind == "file":
+            return dropped_path(mime)
+        return dropped_folder(mime) if self.kind == "path" else ""
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if self.path_field is not None and dropped_folder(event.mimeData()):
+        if self.path_field is not None and self._dropped(event.mimeData()):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dropEvent(self, event: QDropEvent) -> None:
-        folder = dropped_folder(event.mimeData())
+        folder = self._dropped(event.mimeData())
         if self.path_field is None or not folder:
             event.ignore()
             return
@@ -1138,6 +1162,20 @@ def section_label(text: str) -> QLabel:
     set_role(widget, "section")
     widget.setFixedHeight(SIZE["section_h"])
     return widget
+
+
+class SectionHeader(QWidget):
+    """區段標題列: 標題在左, 右側留給之後的小圖示按鈕 (說明「?」; 加進 trailing 即可), 高度與 section_label 相同"""
+
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(SIZE["section_h"])
+        self.trailing = QHBoxLayout(self)
+        self.trailing.setContentsMargins(0, 0, 0, 0)
+        self.trailing.setSpacing(SPACE["sm"])
+        self.title = section_label(text)
+        self.trailing.addWidget(self.title)
+        self.trailing.addStretch(1)
 
 
 class AnalysisPage(AnalysisPageBase):
@@ -2016,9 +2054,11 @@ __all__ = [
     "RefRow",
     "RunSummary",
     "SampleScan",
+    "SectionHeader",
     "StatusLine",
     "StepInfo",
     "StepRow",
     "format_elapsed",
+    "section_label",
     "step_index_for",
 ]

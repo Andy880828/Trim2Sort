@@ -11,6 +11,7 @@ from placeholder_page import PlaceholderPage
 import pytest
 
 from src.ui import fish_lines, main_window
+from src.utils.i18n import tr
 
 
 class PlaceholderNgs(PlaceholderPage):
@@ -23,6 +24,15 @@ class PlaceholderSanger(PlaceholderPage):
     mode_key: ClassVar[str] = "sanger"
     mode_name: ClassVar[str] = "Sanger"
     title_text: ClassVar[str] = "Sanger page (placeholder)"
+
+
+class PlaceholderDatabase(PlaceholderPage):
+    mode_key: ClassVar[str] = "database"
+    mode_name: ClassVar[str] = "Database"
+    title_text: ClassVar[str] = "Database page (placeholder)"
+
+    def mode_title(self) -> str:
+        return tr("資料庫")  # 與真頁面相同的鍵
 
 
 class _FirstChoice:
@@ -47,4 +57,5 @@ def _placeholder_pages_for_shell_tests(
     if request.module.__name__.endswith("test_ui_shell"):
         monkeypatch.setattr(main_window, "NgsPage", PlaceholderNgs)
         monkeypatch.setattr(main_window, "SangerPage", PlaceholderSanger)
+        monkeypatch.setattr(main_window, "DatabasePage", PlaceholderDatabase)
     yield

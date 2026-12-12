@@ -52,7 +52,7 @@ from PySide6.QtWidgets import (
 
 from src.ui import icons, paint, theme, tokens
 from src.ui.paint import text_width
-from src.ui.tokens import RADIUS, SIZE, SPACE
+from src.ui.tokens import RADIUS, SIZE, SPACE, TYPE
 from src.utils.i18n import tr
 
 # 橫幅種類 → 圖示與標題顏色 (唯一決定點)
@@ -368,6 +368,14 @@ def dropped_folder(mime: QMimeData) -> str:
     return ""
 
 
+def dropped_path(mime: QMimeData) -> str:
+    """拖放內容裡的第一個本機檔案或資料夾 (系統分隔符號); 沒有則為空字串。檔案列用"""
+    for url in mime.urls():
+        if url.isLocalFile():
+            return QDir.toNativeSeparators(url.toLocalFile())
+    return ""
+
+
 class PathField(QLineEdit):
     """無框路徑欄: 平時右對齊顯示中段省略的路徑, hover 出現框, 取得焦點時顯示完整路徑可編輯
 
@@ -514,6 +522,51 @@ class PathField(QLineEdit):
         self.setText(folder)
         self._committed = folder
         self.committed.emit(folder)
+
+
+# --- 分段選項 ---
+
+
+class Segment(QAbstractButton):
+    """分段選項的一格 (自繪): 選取 = RAISED 底 + INK 字, 其餘 TEXT_MUTED"""
+
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setText(text)
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        style = TYPE["button_small"]
+        self.setFixedSize(
+            round(text_width(text, style.px, style.weight)) + 2 * SIZE["btn_pad"],
+            SIZE["btn_small_h"],
+        )
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = self.rect()
+        fill = (
+            tokens.RAISED if self.isChecked() else tokens.CONTROL_HOVER if self.underMouse() else ""
+        )
+        if fill:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(fill))
+            painter.drawRoundedRect(rect, RADIUS["small"], RADIUS["small"])
+        style = TYPE["button_small"]
+        painter.setFont(theme.font_px(style.px, style.weight))
+        painter.setPen(QColor(tokens.INK if self.isChecked() else tokens.TEXT_MUTED))
+        painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), self.text())
+        if self.hasFocus():
+            half = SIZE["focus_border"] / 2
+            painter.setPen(QPen(QColor(tokens.INK), SIZE["focus_border"]))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(
+                rect.adjusted(round(half), round(half), -round(half), -round(half)),
+                RADIUS["small"],
+                RADIUS["small"],
+            )
 
 
 # --- 橫幅 ---

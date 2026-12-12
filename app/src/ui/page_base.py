@@ -25,12 +25,22 @@ from src.utils.excel_utils import REF_STALE_AFTER_DAYS
 from src.utils.i18n import tr
 from src.utils.tools import ToolStatus
 
-# 類型代碼 → 專有名詞 (標頭路徑的第一段; 兩種語言相同, 不翻譯)
+# 類型代碼 → 專有名詞 (標頭路徑的第一段; 兩種語言相同, 不翻譯); 資料庫頁不是專有名詞, 用 mode_name() 取名稱
 MODE_NAMES = {"ngs": "NGS", "sanger": "Sanger"}
+# 主要入口 (側邊欄同層); 其餘 (Sanger) 是次要入口, 只出現在「切換到 …」
+PRIMARY_MODES = ("ngs", "database")
+MODE_DATABASE = "database"
+
+
+def mode_name(mode: str) -> str:
+    """類型的顯示名稱 (標頭路徑的第一段、「切換到 …」): NGS 與 Sanger 是專有名詞, 資料庫要翻譯"""
+    return tr("資料庫") if mode == MODE_DATABASE else MODE_NAMES[mode]
+
 
 # 分頁代碼 (導覽項目與標頭路徑的第二段)
 TAB_ANALYSIS = "analysis"
 TAB_RESULTS = "results"
+TAB_DATABASE = "database"  # 資料庫頁只有一個分頁 (建立與合併用頁內的分段控制切換)
 
 
 @dataclass(frozen=True)

@@ -52,11 +52,18 @@ from PySide6.QtWidgets import (
 )
 
 from src.ui import icons, paint, theme, tokens
+from src.ui.database_page import DatabasePage
 from src.ui.doc_viewer import DocSource, DocViewer
 from src.ui.fish_lines import notice_text
 from src.ui.log_panel import LogPanel, QtLogHandler
 from src.ui.ngs_page import NgsPage
-from src.ui.page_base import MODE_NAMES, AnalysisPageBase, RefStatus, classify_ref
+from src.ui.page_base import (
+    PRIMARY_MODES,
+    AnalysisPageBase,
+    RefStatus,
+    classify_ref,
+    mode_name,
+)
 from src.ui.rail import Rail
 from src.ui.sanger_page import SangerPage
 from src.ui.tokens import SIZE
@@ -99,7 +106,9 @@ TITLEBAR_PROBE_Y = 10
 # 啟動永遠進這個類型 (不還原上次停在哪)
 DEFAULT_MODE = "ngs"
 # 目前類型 → 切換入口的圖示 (NGS 頁顯示層析峰, 因為入口通往 Sanger; 反之亦然)
-SWITCH_ICONS = {"ngs": "wave", "sanger": "dna"}
+SWITCH_ICONS = {"ngs": "wave", "sanger": "dna", "database": "wave"}
+# 主要入口的圖示 (側邊欄分頁之後的項目)
+ENTRY_ICONS = {"ngs": "flask", "database": "database"}
 
 # 版本選單的項目代碼
 GUIDE_KEY = "guide"  # 說明視窗的兩份文件
@@ -526,7 +535,10 @@ class MainWindow(QMainWindow):
 
         self.pages: dict[str, AnalysisPageBase] = {}
         self.scrolls: dict[str, PageScroll] = {}
-        for page in (NgsPage(self), SangerPage(self)):
+        self._current = (
+            DEFAULT_MODE  # 頁面建好時捲動區的範圍變化就會觸發 _relayout_chrome, 要先有目前類型
+        )
+        for page in (NgsPage(self), SangerPage(self), DatabasePage(self)):
             self.pages[page.mode_key] = page
             scroll = PageScroll(page)
             self.scrolls[page.mode_key] = scroll
@@ -547,13 +559,13 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.work, 1)
         self.rail.tab_selected.connect(self._on_tab_selected)
         self.rail.switch_requested.connect(self._on_switch_requested)
+        self.rail.mode_selected.connect(self.select_mode)
         self.rail.guide_requested.connect(self.open_guide)
         self.rail.version_clicked.connect(self._show_version_menu)
         self.rail.language_clicked.connect(self._show_language_menu)
         self.rail.companion.clicked.connect(self._on_companion_clicked)
         self.log_panel.open_changed.connect(lambda _open: self._relayout_chrome())
 
-        self._current = DEFAULT_MODE
         self._add_shortcuts()
         self._refresh_ref()
         for page in self.pages.values():  # 頁面建好時對照表還沒選, 這裡補上
@@ -573,6 +585,7 @@ class MainWindow(QMainWindow):
         bindings: list[tuple[str, object]] = [
             ("Ctrl+1", lambda: self.select_mode("ngs")),
             ("Ctrl+2", lambda: self.select_mode("sanger")),
+            ("Ctrl+3", lambda: self.select_mode("database")),
             ("Ctrl+L", lambda: self.show_log(animate=False)),
             ("F1", self.open_guide),
         ]
@@ -666,7 +679,12 @@ class MainWindow(QMainWindow):
         return next((p for p in self.pages.values() if p.is_running()), None)
 
     def _other_mode(self) -> str:
-        return "sanger" if self._current == "ngs" else "ngs"
+        """「切換到 …」的目標: 主要入口 (NGS、資料庫) 通往 Sanger, Sanger 回到 NGS"""
+        return "sanger" if self._current in PRIMARY_MODES else "ngs"
+
+    def _entry_modes(self) -> list[str]:
+        """側邊欄分頁之後的主要入口: 除了目前頁面與「切換到 …」目標之外的主要入口"""
+        return [m for m in PRIMARY_MODES if m not in (self._current, self._other_mode())]
 
     def _on_switch_requested(self) -> None:
         self.select_mode(self._other_mode())
@@ -689,7 +707,10 @@ class MainWindow(QMainWindow):
         """把頁面提供的內容 (標題、分頁、事實、神情與句子) 同步到側邊欄與標頭"""
         tabs = page.tabs()
         current = page.current_tab()
-        other = MODE_NAMES[self._other_mode()]
+        other = mode_name(self._other_mode())
+        self.rail.set_entries(
+            [(m, self.pages[m].mode_title(), ENTRY_ICONS[m]) for m in self._entry_modes()]
+        )
         self.rail.set_mode(
             page.mode_title(),
             tr("切換到 {mode}", mode=other),
@@ -699,7 +720,7 @@ class MainWindow(QMainWindow):
         self.rail.set_running(page.is_running())
         self.rail.set_say(page.say(), animate=self.isVisible())
         label = next((t.label for t in tabs if t.key == current), "")
-        self.header.set_crumb(MODE_NAMES[page.mode_key], label)
+        self.header.set_crumb(mode_name(page.mode_key), label)
         self.header.set_fact(page.header_fact())
 
     def _on_running_changed(self, page: AnalysisPageBase, running: bool) -> None:

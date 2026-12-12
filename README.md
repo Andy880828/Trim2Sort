@@ -123,6 +123,52 @@ Sanger 的資料庫固定放在啟動檔所在的資料夾底下（不是 `app/`
 - 樣本編號取自 ab1 檔名，去掉 `_Primer-Added`；每個樣本取最佳的一筆比對。
 - 修剪後沒有剩下序列、或沒有比對結果的樣本，列在表格最前面，只有編號。
 
+## 資料庫
+
+NGS 與 Sanger 都要用 BLAST 資料庫。每個人需要的序列不同，所以程式不替你下載或挑選，只負責檢查你準備好的檔案、再建庫或合併。
+側邊欄按「資料庫」（`Ctrl+3`），頁面上方切換「建立資料庫」與「合併資料庫」。每一格下面有一行說明，建庫與合併開始前都會先列出「將要做什麼」。
+
+### 建立資料庫
+
+需要準備的東西：
+
+| 項目 | 是什麼 | 去哪裡拿 |
+| --- | --- | --- |
+| 序列 FASTA | 要建庫的序列；標頭以 accession 開頭 | NCBI Nucleotide 搜尋後下載 FASTA；也可以自己加序列（見下一節） |
+| `accession2taxid` | accession 對應 taxid 的表，用來查每條序列的物種 | NCBI FTP `pub/taxonomy/accession2taxid/` 的 `nucl_gb.accession2taxid.gz`（2 GB 以上，不用解壓縮） |
+| `taxdb` | taxid 轉成學名 | NCBI FTP `blast/db/` 的 `taxdb.tar.gz`（不用解壓縮） |
+
+步驟：
+
+1. 選好 FASTA、`accession2taxid`、`taxdb`，填資料庫名稱（英數字、底線、連字號，開頭是英數字）與輸出資料夾。路徑都不可以有中文。
+2. 欄位下方會顯示檢查結果；有錯的欄位會標紅並寫出原因，不能開始。
+3. 檢查通過後，下方的「將要做什麼」列出序列數、各來源的 taxid 數、要讀的檔案與磁碟空間。確認後按「開始建庫」。
+4. 輸出資料夾已有同名資料庫時，開始前會問是否覆蓋。
+5. 完成後結果頁列出序列數、taxid 數與紀錄檔，可以直接開啟輸出資料夾。取消或失敗不會留下半成品。
+
+每條序列都必須對得到 taxid。對不到的會全部列出並拒絕建庫，不會默默略過。
+
+### 自己加序列
+
+FASTA 裡可以放自己的序列，標頭用自己取的編號，例如 `>LiaoLab1 Rhinogobius nantaiensis partial sequence; mitochondrial`。
+這些序列查不到 accession，要另給「序列對照表」指定 taxid：
+
+- 兩欄，依序是序列編號與 taxid，格式 CSV、TSV 或 xlsx。第一列如果是標題會被略過，畫面上會說明。
+- 對照表只收 taxid，不收學名。到 NCBI Taxonomy 查物種的 taxid；程式會用 `taxdb` 反查學名，列在欄位下方的「確認學名」讓你核對有沒有填錯。
+- 對照表裡 taxdb 查不到的 taxid、重複的編號、FASTA 裡沒有的編號，都會被擋下並列出。
+- 序列都由對照表指定時，`accession2taxid` 可以不填。
+
+### 合併資料庫
+
+臨時要加幾條序列時，先把它們做成一個小資料庫，再和主資料庫合併，不必重建大庫。
+
+1. 切到「合併資料庫」，選來源：每一列選一個資料庫的 `.nal` 或 `.ndb` 檔，或只放一個資料庫的資料夾。至少兩個，最多六個。
+2. 填合併後的名稱（不可與來源同名）與輸出資料夾。輸出資料夾要先存在，而且要有 `taxdb.btd`、`taxdb.bti`，或來源的資料夾裡有，程式會一起複製。
+3. 「將要做什麼」會寫出要複製多少檔案與容量。來源已經在輸出資料夾的不複製，不在的整個複製進來。按「開始合併」。
+4. 合併只產生一個 `.nal` 別名檔與紀錄檔，不改動來源資料庫。
+
+合併完成後，到 NGS 頁把「資料庫資料夾」選成這個輸出資料夾，「使用的資料庫」選單會出現「(Combined) 合併後的名稱」。
+
 ## 常見問題
 
 ### 第一次 BLAST 比對為什麼特別久？
@@ -201,7 +247,7 @@ Sanger 的資料庫固定放在啟動檔所在的資料夾底下（不是 `app/`
 | --- | --- |
 | `Ctrl+Enter` | 開始分析（欄位齊全時） |
 | `Ctrl+O` | 在「結果」分頁開啟結果資料夾 |
-| `Ctrl+1`／`Ctrl+2` | 切到 NGS／Sanger |
+| `Ctrl+1`／`Ctrl+2`／`Ctrl+3` | 切到 NGS／Sanger／資料庫 |
 | `Ctrl+,` | NGS 設定 |
 | `Ctrl+L` | 開關 Log |
 | `F1` | 使用說明 |
@@ -359,6 +405,7 @@ uv run --group ref python scripts/update_ref.py --old 實驗室原表.xlsx
 uv run python scripts/make_blastndb_helper.py
 ```
 
+介面的「資料庫」頁做同樣的事（見「資料庫」）；腳本適合批次或沒有介面的環境。
 需要序列 FASTA、NCBI 的 `nucl_gb.accession2taxid.gz`、`taxdb.tar.gz`、資料庫名稱與輸出資料夾，路徑都不可以有中文。
 也可以用 `--fasta`、`--accession2taxid`、`--taxdb`、`--title`、`--output` 直接指定。不需要修改腳本內容。
 

@@ -8,7 +8,7 @@
 
 - 版本 5.0.0（第二版介面：深色、側邊欄、蝦虎；資料夾重整；新圖示），在分支 `feat/qt-ui`，**尚未合併到 `main`、尚未 push**：等使用者驗收。
   `origin/main` 是 4.5.0。合併並 push 之後，實驗室電腦下次執行 `.bat` 會自動轉換資料夾結構並在 `app/.venv` 重裝套件。
-- 驗證基準（在 `app/` 底下執行）：`uv run pytest` 842 passed、1 skipped（整套約 2–4 分鐘）；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過。
+- 驗證基準（在 `app/` 底下執行）：`uv run pytest` 869 passed、1 skipped（整套約 2–4 分鐘）；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過。
 - 八輪工作都已完成，明細在下方「進度」。
 
 **下一輪（使用者指定的三個方向；候選項目是主線整理的，先和使用者確認範圍再動手）**
@@ -221,7 +221,7 @@ NCBI 異名補列的兩次修正（都是主線抽查發現）：先是複製到
 | ✅ 完成並驗證 | 9.1 來源查詢 | `update_ref.py` 的 `fetch_ecof`／`fetch_fishdb`、連續失敗 5 次就停 | `pytest tests/test_update_ref.py` 109 → 116；探針 3 項；魚類名錄 142 頁 3,539 筆已取得；**ECoF 查到 1,035／6,502 個名稱時被封鎖（403），程式照設計停下** |
 | ✅ 完成並驗證 | 9.2 對照表規則重做 | `ref/ref_20261213.xlsx`（`ref` 6,880 列、`genus` 5,426 列）。有效名 ECoF（已查到的）→ FishBase v26.06 → WoRMS；**科全表依 FishBase**（ECoF 只查到 1,027／6,675 個學名，逐列混用會把同一群魚分到兩個科）；中文名 魚類名錄 → 舊表 → TaiCOL；用字更正與輸出前守門；GBIF 移除；`pyarrow` 放在 `ref` 相依群組 | `pytest` 795 → 814；獨立驗證腳本（`logs/round9/verify_ref.py`）：舊表學名 0 遺失、有值的棲地與分布 0 改動、科與 FishBase 相同 6,535／不同 0、屬表與物種表矛盾 0、一科一個中文名、沒有「鳚」與簡體字、名錄有的 3,528 種中文名與名錄相同 3,511（其餘 17 是用字更正）、以輸出為基礎表重跑逐格相同；3CH 實跑 ZOTU 69／物種 39。相對舊表：科改 390 列、有效名改 405 列、中文名改 287 列（明細 `logs/ref_update/old_vs_new_final.csv`）；待確認 600 列（`review.csv`） |
 | ✅ 完成並驗證 | 9.3 Mac／Linux | 工具清單依平台列下載包（win-x64、linux-x64／arm64、macos-arm64／x64）；平台判斷只在 `path_utils.get_platform_key()`；開檔收成 `open_with_default_app`；入口檔 `execute.sh`、`execute(開啟請按我).command`；記憶體偵測補上 macOS／Linux | Windows `pytest` 756 → 795，守門探針逐項會紅。Linux（ubuntu:24.04 x86_64 容器，從 commit clone）：`execute.sh` 走完更新、裝 uv、`uv sync`、下載並驗證 BLAST+ 與 VSEARCH、開視窗；四個工具通過；`pytest` 781 passed、1 failed（表頭長短版依字寬，已改測試，待最後一輪容器複驗）；3CH ZOTU 69／物種 39 是子 agent 的回報，主線尚未重跑。**macOS 與 Linux arm64 未實測**（見「已知未覆蓋」） |
-| 🔄 進行中 | 9.4 資料庫頁 | 後端 `src/blastdb.py`（`prepare_build`／`prepare_merge`：先檢查、回傳摘要、可取消；對不到 taxid 的序列全部列出並拒絕建庫；自有序列用「序列編號、taxid」對照表）；`blastdb_aliastool` 加進五個平台的工具清單；`make_blastndb_helper.py` 變成命令列外殼。**介面未做** | `pytest` 814 → 842；主線以 `add_on_species_1127.fasta` 實跑：不給對照表時列出 7 條自有序列並拒絕，補上後 32 條入庫。子 agent 回報（主線未重跑）：與既有庫 25 條 accession 的 taxid 逐欄相同；用既有 add_on 併庫後跑 3CH 與基準 0 格差異 |
+| ✅ 完成並驗證 | 9.4 資料庫頁 | 後端 `src/blastdb.py`（`prepare_build`／`prepare_merge`：先檢查、回傳摘要、可取消；對不到 taxid 的序列全部列出並拒絕建庫；自有序列用「序列編號、taxid」對照表）；`blastdb_aliastool` 加進五個平台的工具清單。介面 `src/ui/database_page.py`：側邊欄「資料庫」，分段切換建立與合併；檢查結果寫在欄位下方，開始前顯示「將要做什麼」；`ui_preview.py` 新增 20 個狀態 | `pytest` 814 → 869。主線以 `add_on_species_1127.fasta` 經後端實跑：不給對照表時列出 7 條自有序列並拒絕，補上後 32 條入庫；主線看過中文截圖 4 張。子 agent 回報（主線未重跑）：經頁面物件建庫 32 條、併出 `(Combined) Mix_UI` 54,779 條並在 NGS 頁選單看得到、執行中取消後沒有半成品；後端包以既有 add_on 併庫後跑 3CH 與基準 0 格差異。未驗的項目見「已知未覆蓋」 |
 | ⬜ 未開始 | 9.5 說明卡片 | 區塊標題旁的「?」，點擊跳出說明與外部連結，全程式約 15–20 個 | 截圖；連結逐一請求確認存在；i18n 稽核 |
 | ⬜ 未開始 | 9.6 影片 | HyperFrames 合成三支（NGS 流程、結果判讀、建庫與併庫），無旁白、中文字幕；原始檔進 git、MP4 不進 | 逐支檢視輸出 |
 

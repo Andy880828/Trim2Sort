@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from typing import cast
 from unittest import mock
 
 # Windows 的 offscreen 平台沒有系統字型 (字會變成方框), 所以預設用真實視窗平台 (截圖時會短暫出現視窗)
@@ -31,10 +32,31 @@ from PySide6.QtCore import QCoreApplication, QPoint
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
+from src.blastdb import (
+    BuildResult,
+    BuildRun,
+    BuildSummary,
+    DatabaseJobError,
+    DatabasePreflightError,
+    FieldProblem,
+    MergeResult,
+    MergeRun,
+    MergeSummary,
+    SourceInfo,
+    TableEntry,
+)
 from src.ngs import AnalysisReport, SampleOutcome, SampleStatus, SpeciesShare
 from src.sanger import SangerReport
 from src.ui import fish_lines, main_window, ngs_page, tokens
-from src.ui.analysis import AnalysisPage, _RunInfo
+from src.ui.analysis import AnalysisPage, BarMode, _RunInfo
+from src.ui.database_page import (
+    BUILD_STEP_STARTS,
+    MERGE_STEP_STARTS,
+    STEP_LABELS_BUILD,
+    STEP_LABELS_MERGE,
+    DatabasePage,
+    step_for_fraction,
+)
 from src.ui.doc_viewer import DocViewer
 from src.ui.fish_lines import Say
 from src.ui.main_window import MainWindow, StartupInfo
@@ -588,6 +610,348 @@ def _fish_moods(window: MainWindow) -> QPixmap:
     return sheet
 
 
+# --- 資料庫頁: 假資料 (路徑與數字是示意; 不呼叫後端) ---
+
+DB_SHOWN = {
+    "fasta": r"D:\eDNA_Data\add_on_species_1127.fasta",
+    "accession2taxid": r"D:\eDNA_Data\nucl_gb.accession2taxid.gz",
+    "seq_table": r"D:\eDNA_Data\liaolab_table.tsv",
+    "taxdb": r"D:\eDNA_Data\taxdb.tar.gz",
+    "title": "12S_fish_v4",
+    "output": r"D:\eDNA_Data\db\12S_fish_v4",
+}
+DB_MERGE_SHOWN = {
+    "source1": r"D:\eDNA_Data\mix\12S_Osteichthyes.nal",
+    "source2": r"D:\eDNA_Data\db\12S_fish_v4\12S_fish_v4.ndb",
+    "name": "Mix_12S_v2",
+    "output": r"D:\eDNA_Data\db\Mix_12S_v2",
+}
+DB_TABLE = (
+    ("LiaoLab1", "1916782", "Rhinogobius nantaiensis"),
+    ("LiaoLab2", "1544531", "Rhinogobius leavelli"),
+    ("LiaoLab3", "63458", "Rhinogobius maculafasciatus"),
+    ("LiaoLab4", "241458", "Hemimyzon formosanus"),
+)
+
+
+def _db_page(window: MainWindow) -> DatabasePage:
+    window.select_mode("database")
+    page = window.pages["database"]
+    assert isinstance(page, DatabasePage)
+    return page
+
+
+def _db_set(page: DatabasePage, op: str, keys: tuple[str, ...]) -> None:
+    """切到操作並只填指定欄位 (顯示用的路徑; 不觸發檢查)"""
+    page.set_op(op)
+    shown = DB_SHOWN if op == "build" else DB_MERGE_SHOWN
+    for key in keys:
+        field = page._rows()[key].path_field
+        assert field is not None
+        field.set_path(shown[key])
+    page._refresh()
+
+
+def _build_summary(**overrides: object) -> BuildSummary:
+    values: dict[str, object] = {
+        "fasta_sequences": 32,
+        "from_table": 7,
+        "from_accession": 25,
+        "multi_header_sequences": 0,
+        "table_entries": tuple(TableEntry(*row) for row in DB_TABLE),
+        "table_header": ("seq_id", "taxid"),
+        "accession2taxid_path": Path(DB_SHOWN["accession2taxid"]),
+        "accession2taxid_bytes": 2_300_000_000,
+        "planned_files": (
+            "12S_fish_v4.ndb", "12S_fish_v4.nhr", "12S_fish_v4.nin", "12S_fish_v4.nog",
+            "12S_fish_v4.nsq", "12S_fish_v4_build_record.txt", "taxdb.btd", "taxdb.bti",
+        ),
+        "estimated_bytes": 640_000_000,
+        "free_bytes": 180_000_000_000,
+        "will_overwrite": (),
+    }  # fmt: skip
+    values.update(overrides)
+    return BuildSummary(**values)  # type: ignore[arg-type]
+
+
+def _merge_summary(**overrides: object) -> MergeSummary:
+    sources = (
+        SourceInfo(
+            "12S_Osteichthyes", Path(r"D:\eDNA_Data\mix"), "database", (), 4_500_000_000, True
+        ),
+        SourceInfo(
+            "12S_fish_v4",
+            Path(r"D:\eDNA_Data\db\12S_fish_v4"),
+            "database",
+            (),
+            4_200_000,
+            True,
+        ),
+    )
+    values: dict[str, object] = {
+        "sources": sources,
+        "copy_files": 14,
+        "copy_bytes": 4_700_000_000,
+        "taxdb_copied_from": None,
+        "free_bytes": 180_000_000_000,
+        "planned_files": ("Mix_12S_v2.nal", "Mix_12S_v2_merge_record.txt"),
+        "will_overwrite": (),
+    }
+    values.update(overrides)
+    return MergeSummary(**values)  # type: ignore[arg-type]
+
+
+def _db_build_ready(window: MainWindow) -> DatabasePage:
+    page = _db_page(window)
+    _db_set(page, "build", tuple(DB_SHOWN))
+    page._prepared = cast("BuildRun", _FakeBuildRun(_build_summary()))
+    page.apply_build_summary(_build_summary())
+    return page
+
+
+def _db_merge_ready(window: MainWindow) -> DatabasePage:
+    page = _db_page(window)
+    _db_set(page, "merge", tuple(DB_MERGE_SHOWN))
+    page._prepared = cast("MergeRun", _FakeBuildRun(_merge_summary()))
+    page.apply_merge_summary(_merge_summary())
+    return page
+
+
+class _FakeBuildRun:
+    """畫面用的假檢查結果 (只有摘要)"""
+
+    def __init__(self, summary: object) -> None:
+        self.summary = summary
+
+    def discard(self) -> None:
+        return None
+
+
+def _db_empty(window: MainWindow) -> None:
+    _db_page(window).set_op("build")
+
+
+def _db_partial(window: MainWindow) -> None:
+    _db_set(_db_page(window), "build", ("fasta", "taxdb"))
+
+
+def _problem(
+    field: str, code: str, title: str, message: str, items: tuple[str, ...] = ()
+) -> FieldProblem:
+    return FieldProblem(field, code, title, message, items)
+
+
+def _db_errors(window: MainWindow) -> None:
+    page = _db_page(window)
+    _db_set(page, "build", tuple(DB_SHOWN))
+    error = DatabasePreflightError(
+        (
+            _problem(
+                "seq_table",
+                "invalid",
+                tr("序列對照表有問題"),
+                tr("序列對照表的 taxid 在 taxdb 查不到：2 筆"),
+                ("LiaoLab5 (999999999)", "LiaoLab6 (0)"),
+            ),
+            _problem("taxdb", "invalid", tr("taxdb 不完整"), tr("taxdb.tar.gz 裡缺少 taxdb.bti")),
+        )
+    )
+    page._apply_problems(error)
+    page._refresh()
+    page._rows()["seq_table"].toggle_list()
+
+
+def _db_unmapped(window: MainWindow) -> None:
+    page = _db_page(window)
+    _db_set(page, "build", tuple(k for k in DB_SHOWN if k != "seq_table"))
+    items = tuple(f"LiaoLab{i}" for i in range(1, 8))
+    error = DatabasePreflightError(
+        (
+            _problem(
+                "fasta",
+                "unmapped",
+                tr("有序列對不到 taxid"),
+                tr("有 {count} 條序列對不到 taxid，完整清單寫在 12S_fish_v4_no_taxid.txt", count=7),
+                items,
+            ),
+        )
+    )
+    page._apply_problems(error)
+    page._sticky = (BarMode.BLOCKED, [("error", error.title)], False)
+    page._refresh()
+    page._rows()["fasta"].toggle_list()
+
+
+def _db_exists(window: MainWindow) -> None:
+    page = _db_page(window)
+    _db_set(page, "build", tuple(DB_SHOWN))
+    error = DatabasePreflightError(
+        (
+            _problem(
+                "output",
+                "exists",
+                tr("已有同名資料庫"),
+                tr("輸出資料夾已有名為 12S_fish_v4 的資料庫，會被覆蓋："),
+                ("12S_fish_v4.ndb", "12S_fish_v4.nin", "12S_fish_v4.nsq"),
+            ),
+        )
+    )
+    page._apply_problems(error)
+    page._refresh()
+
+
+def _db_checking(window: MainWindow) -> None:
+    page = _db_page(window)
+    _db_set(page, "build", tuple(DB_SHOWN))
+    page._preparing = True
+    page._refresh()
+
+
+def _db_ready(window: MainWindow) -> None:
+    _db_build_ready(window)
+
+
+def _db_ready_table(window: MainWindow) -> None:
+    page = _db_build_ready(window)
+    page._rows()["seq_table"].toggle_list()
+
+
+def _db_merge_empty(window: MainWindow) -> None:
+    _db_page(window).set_op("merge")
+
+
+def _db_merge_partial(window: MainWindow) -> None:
+    _db_set(_db_page(window), "merge", ("source1",))
+
+
+def _db_merge_ready_state(window: MainWindow) -> None:
+    _db_merge_ready(window)
+
+
+def _db_merge_error(window: MainWindow) -> None:
+    page = _db_page(window)
+    _db_set(page, "merge", tuple(DB_MERGE_SHOWN))
+    error = DatabasePreflightError(
+        (
+            _problem(
+                "sources",
+                "invalid",
+                tr("來源資料庫不可用"),
+                tr("來源 12S_fish_v4 不可用：\n12S_fish_v4 缺少 .nsq 檔案，資料庫不完整"),
+            ),
+            _problem(
+                "name",
+                "taken",
+                tr("名稱已被資料庫使用"),
+                tr("輸出資料夾已有名為 Mix_12S_v2 的資料庫，請換名稱"),
+            ),
+        )
+    )
+    page._apply_problems(error)
+    page._refresh()
+
+
+def _db_enter_running(
+    window: MainWindow,
+    op: str = "build",
+    fraction: float = 0.4,
+    text: str = "",
+    elapsed: float = 185.0,
+    cancelling: bool = False,
+) -> DatabasePage:
+    """直接把頁面擺成執行中 (不開始流程): 設定進行狀況後走和真的一樣的畫面更新"""
+    page = _db_ready_for(window, op)
+    base = 1000.0
+    now = base + elapsed
+    page._now = lambda: now
+    steps = STEP_LABELS_BUILD if op == "build" else STEP_LABELS_MERGE
+    starts = BUILD_STEP_STARTS if op == "build" else MERGE_STEP_STARTS
+    page._run_op, page._run_steps = op, steps
+    page._started, page._last_progress = base, now
+    page._fraction, page._text = fraction, text
+    page._step = step_for_fraction(fraction, starts)
+    page._cancel_requested_at = now - 5 if cancelling else None
+    page._prepared = None
+    page._running = True
+    page._view = "run"
+    page.progress.set_steps([(letter, tr(short)) for letter, short, _full in steps])
+    page.run_summary.set_items(*page._run_summary_items())
+    page._update_running()
+    page._sync_views()
+    page.running_changed.emit(True)
+    page.progress_changed.emit(fraction)
+    page.tabs_changed.emit()
+    page._publish()
+    window.bottom.set_progress(fraction, animate=False)
+    return page
+
+
+def _db_ready_for(window: MainWindow, op: str) -> DatabasePage:
+    return _db_build_ready(window) if op == "build" else _db_merge_ready(window)
+
+
+def _db_running(window: MainWindow) -> None:
+    _db_enter_running(window, text=tr("已讀取 {size}", size="1.1 GB"))
+
+
+def _db_cancelling(window: MainWindow) -> None:
+    _db_enter_running(window, cancelling=True)
+
+
+def _db_cancelled(window: MainWindow) -> None:
+    page = _db_enter_running(window)
+    page._on_cancelled()
+
+
+def _db_merge_running(window: MainWindow) -> None:
+    _db_enter_running(
+        window, op="merge", fraction=0.45, text=tr("複製 {name}", name="12S_Osteichthyes.nsq")
+    )
+
+
+def _db_done(window: MainWindow) -> None:
+    page = _db_build_ready(window)
+    out = Path(DB_SHOWN["output"])
+    result = BuildResult(
+        database_name="12S_fish_v4", output_dir=out, sequences=32, from_table=7, from_accession=25,
+        unmapped=0, taxid_count=29, taxid_without_name=0, multi_taxid_count=2,
+        multi_taxid_report=out / "12S_fish_v4_multi_taxid.tsv",
+        no_taxid_report=None, record_file=out / "12S_fish_v4_build_record.txt", files=(),
+    )  # fmt: skip
+    page._run_op = "build"
+    page._on_done(result)
+
+
+def _db_merge_done(window: MainWindow) -> None:
+    page = _db_merge_ready(window)
+    out = Path(DB_MERGE_SHOWN["output"])
+    result = MergeResult(
+        name="Mix_12S_v2", selector="(Combined) Mix_12S_v2", output_dir=out,
+        alias_file=out / "Mix_12S_v2.nal", members=("12S_Osteichthyes", "12S_fish_v4"),
+        copied_files=tuple(out / f"f{i}" for i in range(14)), copied_bytes=4_700_000_000,
+        record_file=out / "Mix_12S_v2_merge_record.txt", sequences=41234,
+    )  # fmt: skip
+    page._run_op = "merge"
+    page._on_done(result)
+
+
+def _db_failed(window: MainWindow) -> None:
+    page = _db_build_ready(window)
+    page._run_op = "build"
+    page._on_failed(
+        DatabaseJobError(
+            tr(
+                "建庫失敗（步驟：{step}）\n輸入：FASTA {fasta}，資料庫名稱 {title}，輸出資料夾 {output}\n原因：{error}",
+                step=tr("建立資料庫"),
+                fasta=DB_SHOWN["fasta"],
+                title="12S_fish_v4",
+                output=DB_SHOWN["output"],
+                error="makeblastdb: BLAST Database creation error",
+            )
+        )
+    )
+
+
 # 狀態名稱 → 畫面狀態 (新增狀態時在這裡加一列)
 STATES: dict[str, State] = {
     "default": State(),
@@ -613,6 +977,26 @@ STATES: dict[str, State] = {
     "ngs-cancelling": State(apply=_ngs_cancelling),
     "ngs-cancelled": State(apply=_ngs_cancelled),
     "sanger-ready": State(apply=_sanger_ready),
+    "db-empty": State(apply=_db_empty),
+    "db-partial": State(apply=_db_partial),
+    "db-errors": State(apply=_db_errors),
+    "db-unmapped": State(apply=_db_unmapped),
+    "db-exists": State(apply=_db_exists),
+    "db-checking": State(apply=_db_checking),
+    "db-ready": State(apply=_db_ready),
+    "db-ready-compact": State(size=COMPACT_SIZE, apply=_db_ready),
+    "db-ready-table": State(apply=_db_ready_table),
+    "db-running": State(apply=_db_running),
+    "db-cancelling": State(apply=_db_cancelling),
+    "db-cancelled": State(apply=_db_cancelled),
+    "db-done": State(apply=_db_done),
+    "db-failed": State(apply=_db_failed),
+    "db-merge-empty": State(apply=_db_merge_empty),
+    "db-merge-partial": State(apply=_db_merge_partial),
+    "db-merge-error": State(apply=_db_merge_error),
+    "db-merge-ready": State(apply=_db_merge_ready_state),
+    "db-merge-running": State(apply=_db_merge_running),
+    "db-merge-done": State(apply=_db_merge_done),
     "sanger-running": State(apply=_sanger_running),
     "results-ngs-all-ok": State(apply=_results_ngs("all-ok")),
     "results-ngs-long": State(apply=_results_ngs("long")),

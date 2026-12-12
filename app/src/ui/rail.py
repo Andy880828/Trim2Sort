@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QLabel, QVBo
 
 from src.ui import icons, paint, theme, tokens
 from src.ui.fish_lines import Mood, Say
-from src.ui.page_base import TAB_ANALYSIS, TAB_RESULTS, TabSpec
+from src.ui.page_base import TAB_ANALYSIS, TAB_DATABASE, TAB_RESULTS, TabSpec
 from src.ui.tokens import RADIUS, SIZE, SPACE
 from src.ui.widgets import IconButton, label
 from src.utils.i18n import tr
@@ -51,7 +51,11 @@ def load_logo() -> QPixmap:
     return result
 
 
-TAB_ICONS = {TAB_ANALYSIS: "flask", TAB_RESULTS: "grid"}  # 分頁代碼 → 側邊欄圖示
+TAB_ICONS = {
+    TAB_ANALYSIS: "flask",
+    TAB_RESULTS: "grid",
+    TAB_DATABASE: "database",
+}  # 分頁代碼 → 側邊欄圖示
 
 # --- 導覽項目 ---
 
@@ -493,12 +497,14 @@ class Rail(QFrame):
     訊號:
         tab_selected(key): 使用者點了導覽項目。
         switch_requested(): 使用者點了「切換到 …」。
+        mode_selected(key): 使用者點了另一個主要入口 (NGS 或資料庫; 與分頁項目同樣大小, 在分頁之後)。
         version_clicked() / language_clicked() / guide_requested(): 頁尾; 選單由主視窗建立並以
             version_anchor / language_anchor 為錨點。
     """
 
     tab_selected = Signal(str)
     switch_requested = Signal()
+    mode_selected = Signal(str)
     version_clicked = Signal()
     language_clicked = Signal()
     guide_requested = Signal()
@@ -508,6 +514,7 @@ class Rail(QFrame):
         self.setObjectName("Rail")
         self.setFixedWidth(SIZE["sidebar_w"])
         self._items: dict[str, NavItem] = {}
+        self._entries: dict[str, NavItem] = {}
         self._tabs: list[TabSpec] = []
         self._current = ""
         self._running = False
@@ -535,6 +542,12 @@ class Rail(QFrame):
         self.nav.setContentsMargins(SIZE["nav_inset"], 0, SIZE["nav_inset"], 0)
         self.nav.setSpacing(SIZE["nav_gap"])
         root.addLayout(self.nav)
+        root.addSpacing(SIZE["nav_switch_gap"] + SIZE["nav_gap"])
+
+        self.entries = QVBoxLayout()
+        self.entries.setContentsMargins(SIZE["nav_inset"], 0, SIZE["nav_inset"], 0)
+        self.entries.setSpacing(SIZE["nav_gap"])
+        root.addLayout(self.entries)
         root.addSpacing(SIZE["nav_switch_gap"] + SIZE["nav_gap"])
 
         switch_row = QVBoxLayout()
@@ -579,6 +592,7 @@ class Rail(QFrame):
             while self.nav.count():
                 item = self.nav.takeAt(0)
                 if item is not None and (widget := item.widget()) is not None:
+                    widget.hide()  # deleteLater 要等事件迴圈; 先藏起來才不會殘留在畫面上
                     widget.deleteLater()
             self._items = {}
             for tab in tabs:
@@ -587,6 +601,23 @@ class Rail(QFrame):
                 self.nav.addWidget(nav)
                 self._items[tab.key] = nav
         self._tabs, self._current = list(tabs), current
+        self._refresh()
+
+    def set_entries(self, entries: list[tuple[str, str, str]]) -> None:
+        """其他主要入口 (類型代碼, 已翻譯名稱, 圖示); 內容沒變就不重建"""
+        if [(k, i.text(), i.icon_name) for k, i in self._entries.items()] == entries:
+            return
+        while self.entries.count():
+            item = self.entries.takeAt(0)
+            if item is not None and (widget := item.widget()) is not None:
+                widget.hide()
+                widget.deleteLater()
+        self._entries = {}
+        for key, text, icon_name in entries:
+            entry = NavItem(key, text, icon_name)
+            entry.clicked.connect(lambda _checked=False, k=key: self.mode_selected.emit(k))
+            self.entries.addWidget(entry)
+            self._entries[key] = entry
         self._refresh()
 
     def set_running(self, running: bool) -> None:
@@ -605,6 +636,8 @@ class Rail(QFrame):
                 self._running and tab.key == TAB_ANALYSIS,
             )
         self.switch_item.setEnabled(not self._running)
+        for entry in self._entries.values():
+            entry.setEnabled(not self._running)
 
     def set_say(self, say: Say, animate: bool = True) -> None:
         self.companion.set_say(say, animate)
@@ -620,6 +653,14 @@ class Rail(QFrame):
 
     def item(self, key: str) -> NavItem:
         return self._items[key]
+
+    def entry(self, key: str) -> NavItem:
+        """其他主要入口的項目 (測試與主視窗用)"""
+        return self._entries[key]
+
+    @property
+    def entry_keys(self) -> list[str]:
+        return list(self._entries)
 
     @property
     def tab_keys(self) -> list[str]:

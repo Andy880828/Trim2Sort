@@ -20,8 +20,6 @@ from PySide6.QtGui import (
     QFontMetrics,
     QKeySequence,
     QPainter,
-    QPaintEvent,
-    QPen,
     QResizeEvent,
     QShortcut,
     QShowEvent,
@@ -31,7 +29,6 @@ from PySide6.QtGui import (
     QTextDocument,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton,
     QApplication,
     QFrame,
     QHBoxLayout,
@@ -51,7 +48,7 @@ from src.ui import doc_markdown, icons, theme, tokens
 from src.ui.doc_markdown import Heading
 from src.ui.paint import text_width
 from src.ui.tokens import RADIUS, SIZE, SPACE, TYPE
-from src.ui.widgets import Button, ButtonKind, IconButton, label, set_prop, set_role
+from src.ui.widgets import Button, ButtonKind, IconButton, Segment, label, set_prop, set_role
 from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 from src.utils.tools import get_window_title
@@ -234,51 +231,6 @@ class TocList(QListWidget):
         return None
 
 
-# --- 上方分段選項 ---
-
-
-class _Segment(QAbstractButton):
-    """分段選項的一格 (自繪): 選取 = RAISED 底 + INK 字, 其餘 TEXT_MUTED"""
-
-    def __init__(self, text: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setText(text)
-        self.setCheckable(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
-        style = TYPE["button_small"]
-        self.setFixedSize(
-            round(text_width(text, style.px, style.weight)) + 2 * SIZE["btn_pad"],
-            SIZE["btn_small_h"],
-        )
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = self.rect()
-        fill = (
-            tokens.RAISED if self.isChecked() else tokens.CONTROL_HOVER if self.underMouse() else ""
-        )
-        if fill:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(fill))
-            painter.drawRoundedRect(rect, RADIUS["small"], RADIUS["small"])
-        style = TYPE["button_small"]
-        painter.setFont(theme.font_px(style.px, style.weight))
-        painter.setPen(QColor(tokens.INK if self.isChecked() else tokens.TEXT_MUTED))
-        painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), self.text())
-        if self.hasFocus():
-            half = SIZE["focus_border"] / 2
-            painter.setPen(QPen(QColor(tokens.INK), SIZE["focus_border"]))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(
-                rect.adjusted(round(half), round(half), -round(half), -round(half)),
-                RADIUS["small"],
-                RADIUS["small"],
-            )
-
-
 # --- 一份文件的狀態 ---
 
 
@@ -356,9 +308,9 @@ class DocViewer(QWidget):
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(SPACE["lg"], 0, SPACE["md"], 0)
         layout.setSpacing(SPACE["sm"])
-        self._segments: dict[str, _Segment] = {}
+        self._segments: dict[str, Segment] = {}
         for source in self._sources.values():
-            segment = _Segment(source.title)
+            segment = Segment(source.title)
             segment.clicked.connect(lambda _checked=False, key=source.key: self.show_document(key))
             self._segments[source.key] = segment
             layout.addWidget(segment)
