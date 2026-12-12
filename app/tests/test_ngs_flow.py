@@ -580,6 +580,92 @@ def test_scan_databases_raises_oserror_when_unreadable(tmp_path: Path) -> None:
         ngs.scan_databases(tmp_path / "missing")
 
 
+def _make_db_files(folder: Path, *names: str, size: int = 10) -> None:
+    for name in names:
+        (folder / name).write_bytes(b"x" * size)
+
+
+def test_database_files_single_database_includes_volumes_and_taxdb(tmp_path: Path) -> None:
+    _make_db_files(
+        tmp_path, "a.nsq", "a.nin", "a.nhr", "a.00.nsq", "b.nsq", "a.njs", "taxdb.btd", "taxdb.bti"
+    )
+    names = [p.name for p in ngs.database_files(tmp_path, "a")]
+    # 只有 a 的檔案 (副檔名在清單內) 與 taxdb; b 與 .njs 不算
+    assert names == ["a.00.nsq", "a.nhr", "a.nin", "a.nsq", "taxdb.btd", "taxdb.bti"]
+
+
+def test_database_files_alias_reads_each_member(tmp_path: Path) -> None:
+    (tmp_path / "mix.nal").write_text('TITLE mix\nDBLIST "a" "b"\n')
+    _make_db_files(tmp_path, "a.nsq", "b.nsq", "c.nsq")
+    assert [p.name for p in ngs.database_files(tmp_path, "(Combined) mix")] == ["a.nsq", "b.nsq"]
+
+
+def test_database_files_nested_alias_and_cycle(tmp_path: Path) -> None:
+    (tmp_path / "top.nal").write_text("DBLIST mid c\n")
+    (tmp_path / "mid.nal").write_text("DBLIST a.00 a.01 top\n")  # 指回 top: 循環
+    _make_db_files(tmp_path, "a.00.nsq", "a.01.nsq", "c.nsq", "a.nsq")
+    names = [p.name for p in ngs.database_files(tmp_path, "(Combined) top")]
+    assert names == ["a.00.nsq", "a.01.nsq", "c.nsq"]
+
+
+def test_database_files_not_found_returns_empty(tmp_path: Path) -> None:
+    _make_db_files(tmp_path, "a.nsq", "taxdb.btd")
+    assert ngs.database_files(tmp_path, "missing") == []
+    assert ngs.database_files(tmp_path, "(Combined) missing") == []
+    with pytest.raises(OSError):
+        ngs.database_files(tmp_path / "nope", "a")
+
+
+def test_warm_database_reads_every_byte_and_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ngs, "WARM_CHUNK_BYTES", 4)
+    monkeypatch.setattr(ngs, "WARM_REPORT_INTERVAL", 0)
+    _make_db_files(tmp_path, "a.nsq", size=10)
+    _make_db_files(tmp_path, "b.nsq", size=7)
+    calls: list[tuple[int, int]] = []
+    done = ngs.warm_database(
+        [tmp_path / "a.nsq", tmp_path / "b.nsq"], report=lambda d, t: calls.append((d, t))
+    )
+    assert done == 17
+    assert calls and calls[-1] == (17, 17) and all(t == 17 for _, t in calls)
+    assert [d for d, _ in calls] == sorted(d for d, _ in calls)
+
+
+def test_warm_database_throttles_reports_but_always_reports_the_end(tmp_path: Path) -> None:
+    _make_db_files(tmp_path, "a.nsq", size=100)
+    calls: list[tuple[int, int]] = []
+    ngs.warm_database([tmp_path / "a.nsq"], report=lambda d, t: calls.append((d, t)))
+    assert calls == [(100, 100)]  # 一個區塊在 100 ms 內讀完: 只有結束時的那一次
+
+
+def test_warm_database_stops_when_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ngs, "WARM_CHUNK_BYTES", 4)
+    _make_db_files(tmp_path, "a.nsq", "b.nsq", size=10)
+    cancel = threading.Event()
+
+    def stop_after_first_chunk(done: int, _total: int) -> None:
+        if done >= 4:
+            cancel.set()
+
+    monkeypatch.setattr(ngs, "WARM_REPORT_INTERVAL", 0)
+    done = ngs.warm_database(
+        [tmp_path / "a.nsq", tmp_path / "b.nsq"], cancel=cancel, report=stop_after_first_chunk
+    )
+    assert done == 4  # 取消後不再讀下一個區塊, 也不開下一個檔案
+    assert ngs.warm_database([tmp_path / "a.nsq"], cancel=cancel) == 0
+
+
+def test_warm_database_continues_after_a_file_fails(tmp_path: Path) -> None:
+    _make_db_files(tmp_path, "a.nsq", size=10)
+    folder = tmp_path / "dir.nsq"
+    folder.mkdir()  # 開啟資料夾會失敗
+    done = ngs.warm_database([tmp_path / "gone.nsq", folder, tmp_path / "a.nsq"])
+    assert done == 10
+
+
 def test_has_taxdb_needs_both_files(tmp_path: Path) -> None:
     assert not ngs.has_taxdb(tmp_path)
     (tmp_path / "taxdb.btd").write_bytes(b"")
@@ -783,12 +869,14 @@ def test_outcome_fields_are_none_unless_the_sample_completed(
         ngs.SampleStatus.FAILED,
     ]
     for outcome in report.outcomes:  # 沒有算就是 None, 不是 0
-        assert (outcome.otus, outcome.species, outcome.reads, outcome.result_file) == (
-            None,
-            None,
-            None,
-            None,
-        )
+        assert (
+            outcome.otus,
+            outcome.species,
+            outcome.reads,
+            outcome.result_file,
+            outcome.no_hit_reads,
+            outcome.top_species,
+        ) == (None,) * 6
 
 
 def test_write_result_fills_outcome_for_completed_sample(
@@ -811,11 +899,18 @@ def test_outcome_result_file_points_to_the_chinese_name_version(
     assert outcome.result_file == files.xlsx_zh and files.xlsx_zh.is_file()
 
 
-def _run_with_blast_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_ref: bool):
+def _run_with_blast_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    with_ref: bool,
+    ref_data: dict[str, list[str]] | None = None,
+):
     processor = _processor(tmp_path)
     if with_ref:
         ref = tmp_path / "ref.xlsx"
-        pd.DataFrame({"Scientific_name": ["Aus bus"], "Family": ["F"]}).to_excel(ref, index=False)
+        pd.DataFrame(ref_data or {"Scientific_name": ["Aus bus"], "Family": ["F"]}).to_excel(
+            ref, index=False
+        )
         processor.config.ref_path = str(ref)
     folders = processor.folders
     for folder in folders.values():
@@ -843,6 +938,84 @@ def _run_with_blast_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_r
         monkeypatch.setattr(processor, label, lambda _files: None)
     (outcome,) = processor.run_analysis([sample]).outcomes
     return processor, files, outcome
+
+
+# ---------- 重點摘要 (NO HIT 讀數與前幾名物種) ----------
+
+
+def _summary_table(rows: list[tuple[str, str, float]]) -> pd.DataFrame:
+    """(Stat, 學名, 讀數) 轉成結果表; 讀數 nan 代表沒有讀數"""
+    stat, name, reads = ([row[i] for row in rows] for i in range(3))
+    return pd.DataFrame({"Stat": stat, "Scientific_name": name, "Reads": reads})
+
+
+def test_top_species_counts_only_representative_rows_and_adds_same_names() -> None:
+    table = _summary_table(
+        [
+            ("", "Aus bus", 10),
+            ("", "Aus bus", 5),  # 另一條 ZOTU, 同名相加
+            (STAT_DUPE, "Aus bus", float("nan")),
+            (STAT_DUPE, "Cus dus", 99),  # 不是代表列
+            (STAT_FILTERED, "Eus fus", 50),
+            (STAT_NO_HIT, "", 7),
+            ("", "N/A", 40),
+            ("", "", 40),
+            ("", "Gus hus", 2),
+        ]
+    )
+    _, top = ngs.summarize_result(table)
+    assert [(s.scientific_name, s.reads) for s in top] == [("Aus bus", 15), ("Gus hus", 2)]
+    assert all(isinstance(s.reads, int) for s in top)
+
+
+def test_top_species_keeps_five_and_breaks_ties_by_name() -> None:
+    names = ["G", "F", "E", "D", "C", "B", "A"]
+    table = _summary_table([("", f"Sp {n}", 3) for n in names] + [("", "Sp Z", 9)])
+    _, top = ngs.summarize_result(table)
+    assert [s.scientific_name for s in top] == ["Sp Z", "Sp A", "Sp B", "Sp C", "Sp D"]
+
+
+def test_top_species_chinese_name_is_none_when_unknown() -> None:
+    table = _summary_table([("", "Aus bus", 3), ("", "Cus dus", 2), ("", "Eus fus", 1)])
+    assert [s.chinese_name for s in ngs.summarize_result(table)[1]] == [None, None, None]
+    zh = table.assign(Scientific_name_cn=["甲", None, ""])  # 查不到: NaN 或空字串都是 None
+    assert [s.chinese_name for s in ngs.summarize_result(table, zh)[1]] == ["甲", None, None]
+    no_column = table.assign(Family="F")  # 對照表沒有物種中文名欄
+    assert [s.chinese_name for s in ngs.summarize_result(table, no_column)[1]] == [None] * 3
+
+
+def test_no_hit_reads_distinguishes_zero_from_present() -> None:
+    with_hits = _summary_table([("", "Aus bus", 10), (STAT_NO_HIT, "", 4), (STAT_NO_HIT, "", 3)])
+    assert ngs.summarize_result(with_hits)[0] == 7
+    without = _summary_table([("", "Aus bus", 10)])
+    assert ngs.summarize_result(without)[0] == 0
+    assert ngs.summarize_result(_summary_table([]))[1] == ()
+
+
+def test_write_result_fills_no_hit_and_top_species(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, outcome = _run_with_blast_rows(tmp_path, monkeypatch, with_ref=False)
+    assert outcome.no_hit_reads == 1  # Zotu5
+    assert outcome.top_species == (ngs.SpeciesShare("Aus bus", None, 15),)
+
+
+def test_top_species_uses_chinese_names_of_the_reference_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """補充表的中文名優先: 中文名要和 _zh_added.xlsx 裡的一致"""
+    ref_data = {"Scientific_name": ["Aus bus"], "Scientific_name_cn": ["內建名"]}
+    supplement = tmp_path / "supplement.xlsx"
+    pd.DataFrame({"Scientific_name": ["Aus bus"], "Scientific_name_cn": ["補充名"]}).to_excel(
+        supplement, index=False
+    )
+    monkeypatch.setattr(ngs, "get_user_ref_path", lambda: supplement)
+    _, files, outcome = _run_with_blast_rows(
+        tmp_path, monkeypatch, with_ref=True, ref_data=ref_data
+    )
+    assert outcome.top_species == (ngs.SpeciesShare("Aus bus", "補充名", 15),)
+    zh = pd.read_excel(files.xlsx_zh)
+    assert set(zh.loc[zh["Scientific_name"] == "Aus bus", "Scientific_name_cn"]) == {"補充名"}
 
 
 # ---------- 對照表工具 ----------

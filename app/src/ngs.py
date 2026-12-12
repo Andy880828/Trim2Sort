@@ -225,16 +225,30 @@ class SampleStatus(StrEnum):
 
 
 @dataclass(frozen=True)
+class SpeciesShare:
+    """一個物種在結果表中的讀數 (重點摘要用)
+
+    chinese_name 取自這次分析使用的對照表; 查不到 (或沒有對照表) 是 None, 不是空字串。
+    """
+
+    scientific_name: str
+    chinese_name: str | None
+    reads: int
+
+
+@dataclass(frozen=True)
 class SampleOutcome:
     """單一樣本的結果與原因
 
-    後四個欄位只在 status 為 OK 時有值; None 代表「沒有算」, 不是 0。
+    後六個欄位只在 status 為 OK 時有值; None 代表「沒有算」, 不是 0。
     otus: 結果表的列數 (含 *DUPE* / *FILTERED* / *NO HIT* 列)。
     species: 通過 Identity 門檻 (IDENTITY_THRESHOLD) 的不同學名數。結果表 Stat 欄為空白的列才是
         通過門檻的代表列 (*DUPE* 是同一條 ZOTU 的其他比對, *FILTERED* 未達門檻, *NO HIT* 沒有比對);
         只數代表列的 Scientific_name, 去重, 並排除 BLAST 查不到物種名時的 "N/A" 與空值。
     reads: 結果表 Reads 欄的總和 (沒有讀數的列不計)。
     result_file: 該樣本的結果檔; 有中文名版本時指向它, 否則是不含中文名的版本。
+    no_hit_reads: Stat 為 *NO HIT* 的列的讀數總和 (量出來是 0 就是 0)。
+    top_species: 讀數最多的物種, 至多 TOP_SPECIES_COUNT 個, 由多到少; 定義見 summarize_result()。
     """
 
     sample: str
@@ -244,6 +258,8 @@ class SampleOutcome:
     species: int | None = None
     reads: int | None = None
     result_file: Path | None = None
+    no_hit_reads: int | None = None
+    top_species: tuple[SpeciesShare, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -439,6 +455,106 @@ def scan_databases(database_dir: Path) -> list[str]:
     return names
 
 
+# 預讀的檔案副檔名。依據: BLAST+ 資料庫格式 (v5), blastn 比對時用到
+#   .nsq 序列 (佔絕大部分大小, 掃描比對主要讀它)、.nin 索引、.nhr 標頭 (輸出比對結果時讀)、
+#   .nog / .ndb / .not / .nos / .nto / .ntf 序號對應與物種對應等 metadata (很小, 順便讀)。
+# 另外 taxdb.btd / taxdb.bti 在輸出學名 (sscinames) 時讀。
+# 沒有用 Process Monitor 等工具實測 blastn 實際開了哪些檔; 讀多了只是多佔一點快取, 不影響結果。
+DATABASE_EXTENSIONS = ("nsq", "nin", "nhr", "nog", "ndb", "not", "nos", "nto", "ntf")
+TAXDB_FILES = ("taxdb.btd", "taxdb.bti")
+WARM_CHUNK_BYTES = 8 * 1024 * 1024
+WARM_REPORT_INTERVAL = 0.1  # 秒
+
+
+def _alias_members(nal: Path) -> list[str]:
+    """解析 .nal 別名檔 DBLIST 列出的資料庫名稱 (可加雙引號)"""
+    names: list[str] = []
+    for line in nal.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("DBLIST"):
+            names += [q or u for q, u in re.findall(r'"([^"]*)"|(\S+)', line[len("DBLIST") :])]
+    return names
+
+
+def database_files(database_dir: Path, selector: str) -> list[Path]:
+    """這個資料庫比對時會讀到的檔案 (序列、索引、標頭等各分卷檔), 找不到任何檔案回傳空清單
+
+    selector 是 scan_databases() 回傳的名稱。"(Combined) 名稱" 對應 .nal 別名檔: 解析 DBLIST,
+    成員若又是別名檔就遞迴展開 (已展開過的略過, 防止循環); 單一資料庫則是 `名稱.副檔名` 與分卷
+    `名稱.NN.副檔名` 的各檔。副檔名見 DATABASE_EXTENSIONS。資料庫資料夾有 taxdb 時一併列入。
+
+    Raises:
+        OSError: 資料夾或別名檔讀不到 / Folder or alias file cannot be read.
+    """
+    present = {f.name: f for f in database_dir.iterdir() if f.is_file()}
+    found: dict[str, Path] = {}
+
+    def add_files(name: str) -> None:
+        pattern = re.compile(rf"{re.escape(name)}(\.\d{{2}})?\.({'|'.join(DATABASE_EXTENSIONS)})")
+        found.update({n: f for n, f in present.items() if pattern.fullmatch(n)})
+
+    def expand(name: str, seen: set[str]) -> None:
+        if f"{name}.nal" not in present:
+            add_files(name)
+        elif name not in seen:  # 已展開過的別名檔略過, 防止循環
+            seen.add(name)
+            for member in _alias_members(present[f"{name}.nal"]):
+                expand(member, seen)
+
+    name = get_database_name(selector)
+    if not selector.startswith("(Combined) "):
+        add_files(name)
+    elif f"{name}.nal" in present:
+        expand(name, set())
+    if found:
+        found.update({n: present[n] for n in TAXDB_FILES if n in present})
+    return [found[name] for name in sorted(found)]
+
+
+def warm_database(
+    files: Sequence[Path],
+    cancel: threading.Event | None = None,
+    report: Callable[[int, int], None] | None = None,
+) -> int:
+    """循序把檔案讀過一遍 (固定大小區塊, 讀了就丟), 讓作業系統先把資料放進檔案快取; 回傳讀了多少位元組
+
+    只讀不寫, 不啟動任何外部程式。cancel 被 set 時在下一個區塊前停止, 回傳已讀的量 (不丟例外)。
+    report(已讀位元組, 總位元組) 最多約每 WARM_REPORT_INTERVAL 秒呼叫一次, 結束時再呼叫一次。
+    單一檔案讀取失敗記 log 後繼續下一個; 總位元組取自讀取前的檔案大小, 讀不到大小的檔案不計。
+    """
+    sizes: dict[Path, int] = {}
+    for path in files:
+        try:
+            sizes[path] = path.stat().st_size
+        except OSError as e:
+            logger.warning(tr("預讀略過 {name}: {error}", name=path.name, error=describe_error(e)))
+    total = sum(sizes.values())
+    done = 0
+    last_report = time.monotonic()
+
+    def notify(force: bool = False) -> None:
+        nonlocal last_report
+        now = time.monotonic()
+        if report is not None and (force or now - last_report >= WARM_REPORT_INTERVAL):
+            last_report = now
+            report(done, total)
+
+    for path in sizes:
+        try:
+            with path.open("rb", buffering=0) as handle:
+                while not (cancel is not None and cancel.is_set()):
+                    chunk = handle.read(WARM_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    done += len(chunk)
+                    notify()
+        except OSError as e:
+            logger.warning(tr("預讀失敗 {name}: {error}", name=path.name, error=describe_error(e)))
+        if cancel is not None and cancel.is_set():
+            break
+    notify(force=True)
+    return done
+
+
 def has_taxdb(database_dir: Path) -> bool:
     """資料庫資料夾內是否有物種名稱資料 (taxdb.btd 與 taxdb.bti 都在); 沒有時學名會是 N/A"""
     return (database_dir / "taxdb.btd").exists() and (database_dir / "taxdb.bti").exists()
@@ -584,6 +700,44 @@ def build_result_table(blast: pd.DataFrame, reads: pd.DataFrame) -> pd.DataFrame
     final = final.sort_values("OTU", key=natsort.natsort_keygen(), kind="stable")
     final["Scientific_name"] = final["Scientific_name"].astype(str)
     return final
+
+
+TOP_SPECIES_COUNT = 5
+
+
+def summarize_result(
+    table: pd.DataFrame, table_zh: pd.DataFrame | None = None
+) -> tuple[int, tuple[SpeciesShare, ...]]:
+    """從結果表算出重點摘要: (NO HIT 讀數, 讀數最多的物種)
+
+    Summarize a result table: (reads of *NO HIT* rows, top species by reads).
+
+    - no_hit_reads: Stat 為 *NO HIT* 的列的 Reads 總和 (沒有這種列就是 0)。
+    - top_species: 只算代表列 (Stat 空白, 即通過 Identity 門檻的最佳比對); 同一個學名出現在多條
+      ZOTU 時讀數相加; 排除學名為 "N/A"、空值的列。依讀數由多到少, 讀數相同時依學名排序,
+      取前 TOP_SPECIES_COUNT 個。
+    - 中文名取自 table_zh (Reference.annotate 的結果, 即寫進 _zh_added.xlsx 的同一份資料) 的
+      Scientific_name_cn; 查不到、空白或沒有 table_zh 時為 None。
+    讀數只用 table (table_zh 的合併可能讓列重複)。
+    """
+    stat = table["Stat"].fillna("")
+    reads = pd.to_numeric(table["Reads"], errors="coerce").fillna(0)
+    no_hit_reads = int(reads[stat == STAT_NO_HIT].sum())
+
+    names = table["Scientific_name"].astype(str)
+    representative = (stat == "") & ~names.isin(["", "N/A", "nan"])
+    totals = reads[representative].groupby(names[representative]).sum()
+    ranked = sorted(totals.items(), key=lambda item: (-item[1], item[0]))[:TOP_SPECIES_COUNT]
+
+    chinese: dict[str, str] = {}
+    if table_zh is not None and "Scientific_name_cn" in table_zh.columns:
+        for name, cn in zip(
+            table_zh["Scientific_name"], table_zh["Scientific_name_cn"], strict=True
+        ):
+            if isinstance(name, str) and isinstance(cn, str) and cn.strip():
+                chinese.setdefault(name, cn.strip())
+    top = tuple(SpeciesShare(name, chinese.get(name), int(count)) for name, count in ranked)
+    return no_hit_reads, top
 
 
 class NGSProcessor:
@@ -1017,6 +1171,7 @@ class NGSProcessor:
                 writer, index=False, sheet_name="Sheet1"
             )
 
+        table_zh = None
         if self.reference is not None:
             table_zh = self.reference.annotate(table)
             with pd.ExcelWriter(files.xlsx_zh, engine="openpyxl") as writer:
@@ -1025,6 +1180,7 @@ class NGSProcessor:
                 )
         logger.info(tr("已輸出結果: {name}", name=files.xlsx.name))
         names = table.loc[table["Stat"].fillna("") == "", "Scientific_name"].astype(str)
+        no_hit_reads, top_species = summarize_result(table, table_zh)
         self._results[files.sample.name] = SampleOutcome(
             files.sample.name,
             SampleStatus.OK,
@@ -1032,6 +1188,8 @@ class NGSProcessor:
             species=len(set(names) - {"", "N/A", "nan"}),
             reads=int(table["Reads"].sum()),
             result_file=files.xlsx_zh if self.reference is not None else files.xlsx,
+            no_hit_reads=no_hit_reads,
+            top_species=top_species,
         )
 
 

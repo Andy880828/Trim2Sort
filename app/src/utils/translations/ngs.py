@@ -142,4 +142,7 @@ NGS: dict[str, str] = {
         "Cannot read the generation date of the reference table: {path} ({error})"
     ),
     "無法建立補充表 {path}: {error}": "Cannot create the supplement table {path}: {error}",
+    # BLAST 資料庫預讀
+    "預讀略過 {name}: {error}": "Skipped {name} while preloading: {error}",
+    "預讀失敗 {name}: {error}": "Failed to preload {name}: {error}",
 }
