@@ -87,7 +87,10 @@ def trim_with_cutadapt(
     if not primers:
         # 沒有 primer 時 cutadapt 仍會執行 (只做品質修剪) 而不報錯, 結果會悄悄帶著 primer 去 BLAST
         raise ValueError(tr("primer 檔沒有任何序列：{path}", path=primer_path))
-    trimming_cmd = [str(cutadapt_exe), "--cores", str(WORKER_THREADS)]
+    # --cores 1: Sanger 一次只有幾十到幾百條 read, 單行程 0.3 秒內做完 (96 條實測; 20 核心要 2 秒,
+    # 輸出逐位元組相同)。多核心模式下任一個 worker 行程沒起來, cutadapt 5.2 的 reader 會永遠等它報到,
+    # 主行程也跟著等: 測試曾因此卡住 8 小時 (py-spy 堆疊停在 ReaderProcess.shutdown 的 queue.get)。
+    trimming_cmd = [str(cutadapt_exe), "--cores", "1"]
     # dict.fromkeys 去重且保留順序 (primer 檔內若有重複序列, cutadapt 會拒絕重複的 adapter)
     for primer in dict.fromkeys(primers):
         trimming_cmd += ["-g", primer, "-a", reverse_complement(primer)]

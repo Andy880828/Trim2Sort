@@ -164,6 +164,23 @@ def test_sanger_cutadapt_drops_all_low_quality_read(tmp_path: Path, cutadapt: Pa
     assert set(_read_fastq(output_fastq)) == {"good"}
 
 
+def test_sanger_cutadapt_runs_in_a_single_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sanger 的 cutadapt 固定單行程: 多核心模式少一個 worker 就永遠等下去 (原因見 trim_with_cutadapt)"""
+    commands: list[list[str]] = []
+    monkeypatch.setattr("src.sanger.run_command", commands.append)
+    trim_with_cutadapt(
+        tmp_path / "cutadapt",
+        tmp_path / "in.fastq",
+        tmp_path / "out.fastq",
+        tmp_path / "report.json",
+        get_primer_path("MiFish.fa"),
+    )
+    (command,) = commands
+    assert command[command.index("--cores") + 1] == "1"
+
+
 def _load_helper():
     path = get_app_root() / "scripts" / "make_blastndb_helper.py"
     spec = importlib.util.spec_from_file_location("make_blastndb_helper", path)
