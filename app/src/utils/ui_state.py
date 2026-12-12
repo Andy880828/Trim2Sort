@@ -29,9 +29,7 @@ SANGER_FOLDER_KEYS = ("samples_path", "outputs_path")
 SANGER_TEXT_KEYS = ("database",)
 # 語言是整個程式共用的設定, 直接放在最上層
 LANGUAGE_KEY = "language"
-# 上次停留的類型 (值是上面的 section 名稱) 與視窗位置大小, 同樣放在最上層
-MODES = (NGS_SECTION, SANGER_SECTION)
-MODE_KEY = "mode"
+# 視窗位置大小同樣放在最上層
 WINDOW_KEY = "window"
 WINDOW_FIELDS = ("x", "y", "width", "height")
 
@@ -157,27 +155,6 @@ def apply_saved_language() -> str:
     language = load_language()
     set_language(language)
     return language
-
-
-def load_mode() -> str | None:
-    """讀取上次停留的類型 (MODES 之一); 沒有記錄或值不認得時回傳 None
-
-    Load the last selected mode, or None.
-    """
-    value = _read_all().get(MODE_KEY)
-    return value if isinstance(value, str) and value in MODES else None
-
-
-def save_mode(mode: str) -> None:
-    """儲存目前停留的類型 (其他記錄保留)
-
-    Save the current mode, keeping the other records.
-    """
-    if mode not in MODES:
-        raise ValueError(f"unsupported mode: {mode!r}")
-    data = _read_all()
-    data[MODE_KEY] = mode
-    _write_all(data)
 
 
 def load_window() -> dict[str, int] | None:

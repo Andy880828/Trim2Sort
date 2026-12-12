@@ -1,21 +1,31 @@
-"""自繪函式: 陰影、墨跡置中的文字、編號圓、小魚、泡泡、里程碑、每樣本進度
+"""自繪函式: 陰影、墨跡置中的文字、編號圓、蝦虎、泡泡、里程碑、每樣本進度
 
 Painting helpers for custom-drawn widgets. Every function takes a QPainter; colors and sizes
 come from tokens.py. Ported from the approved design's src/paint.py (Canvas replaced by QPainter).
 
-小魚的美術是可抽換的: 對外只認 FishMood, 實際畫法由 FishArt 提供 (set_fish_art 換掉),
-呼叫端 (fish / FishView) 不用動。
+角色的美術是可抽換的: 對外只認 FishMood, 實際畫法由 FishArt 提供 (set_fish_art 換掉),
+預設是 BitmapFishArt (static/goby/ 的七張透明 PNG)。
 """
 
 from enum import StrEnum
-from typing import Protocol
+from pathlib import Path
+from typing import NamedTuple, Protocol
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFontMetricsF,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 
 from src.ui import icons, theme, tokens
 from src.ui.fish_lines import Mood
 from src.ui.tokens import MILESTONE, SIZE, TYPE, Shadow
+from src.utils.path_utils import get_app_root
 
 # --- 基本 ---
 
@@ -33,29 +43,44 @@ def text_width(text: str, px: int = 13, weight: int = 400, mono: bool = False) -
     return QFontMetricsF(theme.font_px(px, weight, mono)).horizontalAdvance(text)
 
 
-# 不可放在行首的全形標點 (逗號、句號、頓號、分號、冒號、驚嘆號、問號、右括號、右引號); 用碼點寫, 避免稽核把它當成沒翻譯的中文
-_NO_LINE_START = "".join(
-    chr(code) for code in (0xFF0C, 0x3002, 0x3001, 0xFF1B, 0xFF1A, 0xFF01, 0xFF1F, 0xFF09, 0x300D)
+# 可以換行的全形標點 (行尾可接) 與不可放在行首的標點; 用碼點寫, 避免稽核把它當成沒翻譯的中文
+_BREAK_AFTER = (
+    "".join(chr(code) for code in (0xFF0C, 0x3002, 0xFF1B, 0xFF1A, 0xFF01, 0xFF1F, 0x3001)) + " "
 )
+_NO_LINE_START = _BREAK_AFTER + "".join(chr(code) for code in (0xFF09, 0x300D))
 
 
 def wrap(text: str, max_w: float, px: int, weight: int = 400) -> list[str]:
-    """貪婪換行: 英文按單字、中文按字; 行首不放全形標點"""
+    """貪婪換行: 英文按單字; 中文先按短語 (全形標點與空白之後可斷), 放不下的短語才按字; 行首不放標點"""
     metrics = QFontMetricsF(theme.font_px(px, weight))
-    parts = text.split(" ") if text.isascii() else list(text)
-    sep = " " if text.isascii() else ""
+    if text.isascii():
+        parts, sep = text.split(" "), " "
+    else:
+        sep = ""
+        phrases: list[str] = []
+        current = ""
+        for ch in text:
+            current += ch
+            if ch in _BREAK_AFTER:
+                phrases.append(current)
+                current = ""
+        if current:
+            phrases.append(current)
+        parts = []
+        for phrase in phrases:
+            parts += [phrase] if metrics.horizontalAdvance(phrase) <= max_w else list(phrase)
     lines: list[str] = []
-    current = ""
+    line = ""
     for part in parts:
-        candidate = (current + sep + part) if current else part
-        if metrics.horizontalAdvance(candidate) <= max_w or not current or part in _NO_LINE_START:
-            current = candidate
+        candidate = (line + sep + part) if line else part
+        if metrics.horizontalAdvance(candidate) <= max_w or not line or part in _NO_LINE_START:
+            line = candidate
         else:
-            lines.append(current)
-            current = part
-    if current:
-        lines.append(current)
-    return lines
+            lines.append(line)
+            line = part
+    if line:
+        lines.append(line)
+    return [item.strip() for item in lines]
 
 
 def draw_text(
@@ -102,7 +127,7 @@ def draw_text(
 
 
 def soft_shadow(p: QPainter, x: float, y: float, w: float, h: float, r: float, s: Shadow) -> None:
-    """靜態柔和陰影: s.layers 層、每層外擴 0.5px、每層同樣透明度, 往下偏 s.dy
+    """靜態柔和陰影 (只給浮層: 選單與對話框): s.layers 層、往下偏 s.dy、疊起來的總不透明度 s.alpha
 
     只在 resize / 狀態改變時重畫; 不要用 QGraphicsDropShadowEffect。
     """
@@ -110,8 +135,8 @@ def soft_shadow(p: QPainter, x: float, y: float, w: float, h: float, r: float, s
     p.setPen(Qt.PenStyle.NoPen)
     alpha = max(1, round(s.alpha / s.layers))
     for i in range(s.layers):
-        spread = (s.layers - i) * 0.5
-        p.setBrush(QColor(*tokens.SHADOW_RGB, alpha))
+        spread = (s.layers - i) * tokens.SHADOW_SPREAD
+        p.setBrush(QColor(0, 0, 0, alpha))
         p.drawRoundedRect(
             QRectF(x - spread, y - spread + s.dy, w + 2 * spread, h + 2 * spread),
             r + spread,
@@ -171,10 +196,10 @@ def _line(p: QPainter, x1: float, y1: float, x2: float, y2: float, fg: str, w: f
 class BadgeState(StrEnum):
     """編號圓的四態"""
 
-    DONE = "done"  # 墨黑底白字
-    NOW = "now"  # 黃底墨字
-    TODO = "todo"  # 白底灰框灰字
-    ERROR = "error"  # 紅框紅字
+    DONE = "done"  # 中灰底 INK 字
+    NOW = "now"  # 黃底深字
+    TODO = "todo"  # 無底、灰框灰字
+    ERROR = "error"  # 暗紅底、紅框紅字
 
 
 def number_badge(
@@ -189,249 +214,195 @@ def number_badge(
     r = d / 2
     px = round(d * tokens.BADGE_FONT_RATIO)
     if state == BadgeState.DONE:
-        _circle(p, cx, cy, r, tokens.INK)
-        ink_text(p, cx, cy, n, px, tokens.SURFACE)
+        _circle(p, cx, cy, r, tokens.DONE_FILL)
+        ink_text(p, cx, cy, n, px, tokens.INK)
     elif state == BadgeState.NOW:
         _circle(p, cx, cy, r, tokens.BRAND_YELLOW)
-        ink_text(p, cx, cy, n, px, tokens.INK)
+        ink_text(p, cx, cy, n, px, tokens.ON_YELLOW)
     elif state == BadgeState.ERROR:
         _circle(p, cx, cy, r - 0.75, tokens.ERROR_BG, tokens.ERROR, 1.5)
         ink_text(p, cx, cy, n, px, tokens.ERROR)
     else:
-        _circle(p, cx, cy, r - 0.5, tokens.SURFACE, tokens.CONTROL_EDGE, 1)
-        ink_text(p, cx, cy, n, px, tokens.TEXT_FAINT, 600)
+        _circle(p, cx, cy, r - 0.5, None, tokens.CONTROL_EDGE, 1)
+        ink_text(p, cx, cy, n, px, tokens.TEXT_FAINT)
 
 
-# --- 小魚 ---
+# --- 蝦虎 ---
 
 
 FishMood = Mood  # 神情列舉定義在 fish_lines (和句子同一處)
 
 FISH_MOODS = tuple(FishMood)
 
+GOBY_REF = Mood.IDLE  # 縮放與置中的基準神情
+
 
 class FishArt(Protocol):
-    """小魚美術的抽換介面
+    """蝦虎美術的抽換介面
 
-    draw() 在 (0, 0) 起、寬 w、高 w * aspect 的框裡畫出該神情; 星星與泡泡可以超出框,
-    超出的比例由 overflow_right / overflow_y 告知 (佔 w 的比例), 讓 FishView 留邊。
+    座標框 (frame): 左上角 (0, 0)、寬 w、高 w * aspect, 對應基準神情 (idle) 的不透明外框;
+    石頭底邊落在框的底邊。各神情的圖以石頭對齊, 星星、泡泡可以超出框 (bounds 給實際範圍)。
     """
 
-    aspect: float
-    overflow_right: float
-    overflow_y: float
+    @property
+    def aspect(self) -> float:
+        """框的高寬比"""
+        ...
 
-    def draw(self, p: QPainter, w: float, mood: FishMood, extras: bool) -> None: ...
+    def draw(self, p: QPainter, w: float, mood: FishMood) -> None:
+        """在框 (左上角在 painter 原點) 裡畫出該神情"""
+        ...
 
+    def bounds(self, w: float, mood: FishMood) -> QRectF:
+        """該神情的圖實際畫出的矩形 (相對於框的左上角)"""
+        ...
 
-def _sparkle(p: QPainter, cx: float, cy: float, s: float, fg: str) -> None:
-    path = QPainterPath()
-    path.moveTo(cx, cy - s)
-    path.quadTo(cx, cy, cx + s, cy)
-    path.quadTo(cx, cy, cx, cy + s)
-    path.quadTo(cx, cy, cx - s, cy)
-    path.quadTo(cx, cy, cx, cy - s)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(color(fg))
-    p.drawPath(path)
-
-
-class VectorFishArt:
-    """預設的向量小魚 (扁平色塊, 朝右, 100x60 座標縮放)"""
-
-    aspect = 0.6
-    overflow_right = 0.19
-    overflow_y = 0.06
-
-    def draw(self, p: QPainter, w: float, mood: FishMood, extras: bool) -> None:
-        line_color = tokens.FISH_LINE
-        p.save()
-        k = w / 100
-        p.scale(k, k)
-        lw = max(2.2, 1.6 / k)  # 外框在螢幕上至少約 1.6px
-        pen = QPen(color(line_color), lw)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        thin = QPen(
-            color(line_color),
-            max(2.0, 1.4 / k),
-            Qt.PenStyle.SolidLine,
-            Qt.PenCapStyle.RoundCap,
-            Qt.PenJoinStyle.RoundJoin,
-        )
-        dorsal = QPainterPath()
-        dorsal.moveTo(46, 16)
-        dorsal.quadTo(56, 2, 70, 11)
-        dorsal.closeSubpath()
-        body = QPainterPath()
-        body.moveTo(93, 31)
-        body.cubicTo(84, 9, 50, 7, 30, 30)
-        body.cubicTo(50, 53, 84, 51, 93, 31)
-        tail = QPainterPath()
-        tail.moveTo(31, 30)
-        tail.lineTo(9, 15)
-        tail.quadTo(15, 30, 9, 45)
-        tail.closeSubpath()
-        p.setPen(pen)
-        p.setBrush(color(tokens.FISH_FIN))
-        p.drawPath(dorsal)
-        p.drawPath(tail)
-        p.setBrush(color(tokens.FISH_BODY))
-        p.drawPath(body)
-        p.save()
-        p.setClipPath(body)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(color(tokens.FISH_BELLY))
-        p.drawEllipse(QRectF(40, 34, 56, 30))
-        p.restore()
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(body)
-        pectoral = QPainterPath()
-        pectoral.moveTo(60, 36)
-        pectoral.quadTo(52, 44, 48, 42)
-        pectoral.quadTo(52, 36, 60, 36)
-        p.setBrush(color(tokens.FISH_FIN))
-        p.drawPath(pectoral)
-        if mood not in (FishMood.FAIL, FishMood.CANCELLING):
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(color(tokens.FISH_BLUSH, 110))
-            p.drawEllipse(QRectF(74, 33, 9, 5))
-
-        def eye(dx: float = 0.8, dy: float = 0.0, lid: float = 0.0) -> None:
-            p.setPen(QPen(color(line_color), max(2.0, 1.4 / k)))
-            p.setBrush(color(tokens.SURFACE))
-            p.drawEllipse(QPointF(79, 25), 6.2, 6.2)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(color(line_color))
-            p.drawEllipse(QPointF(79 + dx, 25 + dy), 3.4, 3.4)
-            p.setBrush(color(tokens.SURFACE))
-            p.drawEllipse(QPointF(78 + dx, 23.4 + dy), 1.1, 1.1)
-            if lid > 0:  # 半垂的眼皮: 身體色蓋住上半, 再畫一條墨線
-                top = 25 - 6.2
-                bottom = top + 12.4 * lid
-                lid_path = QPainterPath()
-                lid_path.addRect(QRectF(72, top - 1, 14, bottom - top + 1))
-                clip = QPainterPath()
-                clip.addEllipse(QPointF(79, 25), 6.9, 6.9)
-                p.setBrush(color(tokens.FISH_BODY))
-                p.drawPath(lid_path.intersected(clip))
-                p.setPen(thin)
-                p.drawLine(QPointF(73.4, bottom), QPointF(84.6, bottom))
-
-        def mouth(kind: str) -> None:
-            path = QPainterPath()
-            if kind == "smile":
-                path.moveTo(86.5, 34.5)
-                path.quadTo(89.5, 37.5, 92, 34)
-            elif kind == "flat":
-                path.moveTo(87, 35.5)
-                path.lineTo(91.5, 35.5)
-            elif kind == "o":
-                p.setPen(thin)
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawEllipse(QPointF(89.2, 35.4), 1.7, 1.9)
-                return
-            elif kind == "frown":
-                path.moveTo(86.5, 37)
-                path.quadTo(89.5, 34, 92, 37.2)
-            elif kind == "open":
-                path.moveTo(85.5, 35)
-                path.quadTo(89.5, 41, 92, 34.2)
-                path.closeSubpath()
-                p.setPen(QPen(color(line_color), 2.0))
-                p.setBrush(color(line_color))
-                p.drawPath(path)
-                return
-            p.setPen(thin)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(path)
-
-        def bubbles(points: tuple[tuple[float, float, float], ...]) -> None:
-            if not extras:
-                return
-            p.setPen(QPen(color(tokens.FISH_BUBBLE), max(2.2, 1.4 / k)))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            for bx, by, br in points:
-                p.drawEllipse(QPointF(bx, by), br, br)
-
-        if mood == FishMood.IDLE:
-            eye()
-            mouth("smile")
-        elif mood == FishMood.WORK:
-            eye(2.2, 1.6)
-            mouth("flat")
-            bubbles(((104, 18, 3.0), (110, 6, 4.2), (101, -2, 2.2)))
-        elif mood == FishMood.WAIT:
-            eye(1.6, 1.4, lid=0.42)
-            mouth("flat")
-            bubbles(((105, 14, 3.6),))
-        elif mood == FishMood.CANCELLING:
-            eye(-1.4, 0)
-            mouth("o")
-        elif mood == FishMood.DONE:
-            happy = QPainterPath()
-            happy.moveTo(74.8, 26.5)
-            happy.quadTo(79, 19.8, 83.2, 26.5)
-            p.setPen(pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(happy)
-            mouth("open")
-            if extras:
-                _sparkle(p, 104, 8, 6.5, tokens.BRAND_YELLOW)
-                _sparkle(p, 112, 22, 3.6, line_color)
-        elif mood == FishMood.PARTIAL:
-            eye(0.8, 0)
-            mouth("smile")
-            if extras:
-                _sparkle(p, 106, 10, 6.0, tokens.BRAND_YELLOW)
-        else:  # FAIL: 斜眉 + 下彎嘴, 不哭
-            eye(0.4, 1.2)
-            p.setPen(thin)
-            p.drawLine(QPointF(73.5, 14.5), QPointF(84, 17.5))
-            mouth("frown")
-        p.restore()
+    def head_x(self, w: float, mood: FishMood) -> float:
+        """頭部的 x (相對於框的左緣); 泡泡尾巴對準這裡"""
+        ...
 
 
-_fish_art: FishArt = VectorFishArt()
+class _Measure(NamedTuple):
+    """一張圖的量測結果 (原圖像素; alpha > 128 才算不透明)"""
+
+    image: QImage
+    stone_x: float  # 石頭 (圖底 15% 高度內的不透明像素) 的水平中心
+    top: float  # 第一個不透明列
+    base: float  # 最後一個不透明列的下緣
+    left: float  # 不透明外框左緣
+    right: float  # 不透明外框右緣
+
+
+_ALPHA_SOLID = 128
+_STONE_ROWS = 0.15  # 石頭 = 圖底部這個比例的高度
+
+
+def measure_goby(image: QImage) -> _Measure:
+    """量一張蝦虎圖的不透明外框與石頭位置"""
+    argb = image.convertToFormat(QImage.Format.Format_ARGB32)
+    width, height = argb.width(), argb.height()
+    alpha = bytes(argb.constBits())[3::4]  # ARGB32 在小端是 BGRA: 第 4 個位元組是 alpha
+    left, right, top, base = width, 0, height, 0
+    stone: list[int] = []
+    for y in range(height):
+        row = alpha[y * width : (y + 1) * width]
+        xs = [x for x, a in enumerate(row) if a > _ALPHA_SOLID]
+        if not xs:
+            continue
+        left, right = min(left, xs[0]), max(right, xs[-1])
+        top, base = min(top, y), max(base, y + 1)
+        if y >= height * (1 - _STONE_ROWS):
+            stone += [xs[0], xs[-1]]
+    if not stone:
+        raise ValueError("goby image has no opaque stone pixels")
+    return _Measure(argb, (min(stone) + max(stone)) / 2, top, base, left, right + 1)
+
+
+class BitmapFishArt:
+    """蝦虎的點陣圖美術 (規格 §6): 七張透明 PNG, 同一縮放比、以石頭對齊
+
+    s = 顯示寬 / idle 的不透明外框寬 (七張共用, 神情切換時大小不變); 每張圖的石頭底邊貼齊框底,
+    石頭水平中心落在 idle 的石頭位置, 所以 idle 整隻置中、其他神情的石頭完全不動。
+    縮好的 QPixmap 依 (神情, 顯示寬, devicePixelRatio) 快取, 平滑縮放。
+    """
+
+    def __init__(self, folder: Path | None = None) -> None:
+        self._folder = folder if folder is not None else get_app_root() / "static" / "goby"
+        self._measures: dict[FishMood, _Measure] = {}
+        self._pixmaps: dict[tuple[FishMood, float, float], QPixmap] = {}
+
+    def measure(self, mood: FishMood) -> _Measure:
+        """載入並量測一張圖 (快取); 檔案缺漏或讀不出來直接丟例外, 不默默換圖"""
+        if mood not in self._measures:
+            path = self._folder / f"{mood.value}.png"
+            image = QImage(str(path))
+            if image.isNull():
+                raise FileNotFoundError(f"cannot load goby image: {path}")
+            self._measures[mood] = measure_goby(image)
+        return self._measures[mood]
+
+    @property
+    def aspect(self) -> float:
+        ref = self.measure(GOBY_REF)
+        return (ref.base - ref.top) / (ref.right - ref.left)
+
+    def bounds(self, w: float, mood: FishMood) -> QRectF:
+        ref, cur = self.measure(GOBY_REF), self.measure(mood)
+        scale = w / (ref.right - ref.left)
+        frame_h = (ref.base - ref.top) * scale
+        x = (ref.stone_x - ref.left) * scale - cur.stone_x * scale
+        y = frame_h - cur.base * scale
+        return QRectF(x, y, cur.image.width() * scale, cur.image.height() * scale)
+
+    def head_x(self, w: float, mood: FishMood) -> float:
+        rect = self.bounds(w, mood)
+        return rect.left() + rect.width() * SIZE["goby_head_pct"] / 100
+
+    def _pixmap(self, mood: FishMood, rect: QRectF, ratio: float) -> QPixmap:
+        key = (mood, round(rect.width(), 2), ratio)
+        if key not in self._pixmaps:
+            image = self.measure(mood).image.scaled(
+                round(rect.width() * ratio),
+                round(rect.height() * ratio),
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            pixmap = QPixmap.fromImage(image)
+            pixmap.setDevicePixelRatio(ratio)
+            self._pixmaps[key] = pixmap
+        return self._pixmaps[key]
+
+    def draw(self, p: QPainter, w: float, mood: FishMood) -> None:
+        rect = self.bounds(w, mood)
+        ratio = p.device().devicePixelRatioF()
+        p.drawPixmap(rect.topLeft(), self._pixmap(mood, rect, ratio))
+
+
+_fish_art: FishArt = BitmapFishArt()
 
 
 def set_fish_art(art: FishArt) -> None:
-    """換掉小魚美術 (全程式唯一的來源)"""
+    """換掉蝦虎美術 (全程式唯一的來源)"""
     global _fish_art
     _fish_art = art
 
 
 def fish_art() -> FishArt:
-    """目前的小魚美術"""
+    """目前的蝦虎美術"""
     return _fish_art
 
 
-def fish(
-    p: QPainter,
-    x: float,
-    y: float,
-    w: float,
-    mood: str = FishMood.IDLE,
-    extras: bool | None = None,
-) -> None:
-    """畫小魚, 左上角 (x, y)、寬 w; extras 預設 w >= 40 才畫泡泡與星星"""
-    if extras is None:
-        extras = w >= SIZE["fish_no_extras_below"]
+def fish(p: QPainter, x: float, y: float, w: float, mood: str = FishMood.IDLE) -> None:
+    """畫蝦虎, 框的左上角 (x, y)、寬 w"""
     p.save()
     p.translate(x, y)
-    _fish_art.draw(p, w, FishMood(mood), extras)
+    _fish_art.draw(p, w, FishMood(mood))
     p.restore()
 
 
 # --- 泡泡 ---
 
 
+def _balanced_lines(text: str, inner: float, px: int, weight: int) -> list[str]:
+    """換行; 英文在行數不變下取最窄的寬度 (比較均衡), 中文已按短語斷"""
+    lines = wrap(text, inner, px, weight)
+    if len(lines) > 1 and text.isascii():
+        low, high = inner * 0.4, inner
+        for _ in range(12):
+            mid = (low + high) / 2
+            if len(wrap(text, mid, px, weight)) <= len(lines):
+                high = mid
+            else:
+                low = mid
+        lines = wrap(text, high, px, weight)
+    return lines
+
+
 def bubble_lines(text: str, max_w: float) -> list[str]:
-    """泡泡的換行結果; 最多 2 行, 第二行放不下時以省略號收尾"""
+    """泡泡的換行結果; 最多 bubble_max_lines 行, 最後一行放不下時以省略號收尾"""
     b = TYPE["bubble"]
     inner = max_w - 2 * SIZE["bubble_pad_x"]
-    lines = wrap(text, inner, b.px, b.weight)
+    lines = _balanced_lines(text, inner, b.px, b.weight)
     limit = SIZE["bubble_max_lines"]
     if len(lines) > limit:
         rest = "".join(lines[limit - 1 :]) if not text.isascii() else " ".join(lines[limit - 1 :])
@@ -457,12 +428,13 @@ def bubble(
     y: float,
     max_w: float,
     text: str,
-    tail: str = "left",
+    tail: str = "down",
+    tail_x: float = 0.66,
     opacity: float = 1.0,
 ) -> tuple[float, float]:
     """畫對話泡泡並回傳 (寬, 高); (x, y) 是本體左上角, 不含尾巴
 
-    tail: left (距頂 min(高/2, 18), 指向左邊的小魚) / up (頂端置中) / none。
+    tail: down (尾巴在底邊朝下, 位置為本體寬的 tail_x 比例, 指向下方的蝦虎頭) / none。
     """
     b = TYPE["bubble"]
     lines = bubble_lines(text, max_w)
@@ -471,18 +443,12 @@ def bubble(
     p.save()
     p.setOpacity(p.opacity() * opacity)
     _round_rect(p, x, y, w, h, tokens.BUBBLE, tokens.RADIUS["bubble"])
-    path = QPainterPath()
-    if tail == "left":
-        cy = y + min(h / 2, 18)
-        path.moveTo(x + 1, cy - tail_len)
-        path.lineTo(x - tail_len + 1, cy)
-        path.lineTo(x + 1, cy + tail_len)
-    elif tail == "up":
-        cx = x + w / 2
-        path.moveTo(cx - tail_len, y + 1)
-        path.lineTo(cx, y - tail_len + 1)
-        path.lineTo(cx + tail_len, y + 1)
-    if tail != "none":
+    if tail == "down":
+        tip = x + w * tail_x
+        path = QPainterPath()
+        path.moveTo(tip - tail_len, y + h - 1)
+        path.lineTo(tip, y + h + tail_len - 1)
+        path.lineTo(tip + tail_len, y + h - 1)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(color(tokens.BUBBLE))
         p.drawPath(path)
@@ -493,7 +459,7 @@ def bubble(
             y + SIZE["bubble_pad_y"] + i * b.line,
             line,
             b.px,
-            tokens.INK,
+            tokens.BUBBLE_TEXT,
             b.weight,
             w=w - 2 * SIZE["bubble_pad_x"],
             h=b.line,
@@ -528,6 +494,8 @@ def milestones(
     labels 是 (字母, 名稱)。halo_alpha 0-255 由呼吸動畫驅動。
     """
     m = MILESTONE
+    letter = TYPE["milestone_letter"]
+    label = TYPE["milestone_label"]
     count = len(labels)
     edge = m["halo_r"]
     gap = (w - 2 * edge) / (count - 1)
@@ -535,40 +503,33 @@ def milestones(
     running = state != MilestoneState.IDLE
     for i in range(count - 1):
         x1 = x + edge + i * gap
-        _line(
-            p,
-            x1,
-            cy,
-            x1 + gap,
-            cy,
-            tokens.INK if running and i < cur else tokens.SEPARATOR,
-            m["track"],
-        )
-    for i, (letter, name) in enumerate(labels):
+        track = tokens.DONE_TRACK if running and i < cur else tokens.TRACK
+        _line(p, x1, cy, x1 + gap, cy, track, m["track"])
+    for i, (mark, name) in enumerate(labels):
         cx = x + edge + i * gap
-        label_weight = 400
+        label_weight = label.weight
         if running and i < cur:
-            _circle(p, cx, cy, m["done_r"], tokens.INK)
-            icons.paint(p, "check", cx - 7, cy - 7, 14, tokens.BRAND_YELLOW, 2.2)
+            _circle(p, cx, cy, m["done_r"], tokens.DONE_FILL)
+            icons.paint(p, "check", cx - 6, cy - 6, 12, tokens.INK, 2.0)
             label_color = tokens.TEXT_MUTED
         elif running and i == cur:
             if state == MilestoneState.CANCEL:
-                _circle(p, cx, cy, m["now_r"], tokens.WARNING_BG, tokens.WARNING, 2)
-                ink_text(p, cx, cy, letter, 14, tokens.WARNING)
+                _circle(p, cx, cy, m["now_r"], tokens.WARNING_BG, tokens.WARNING, 1.5)
+                ink_text(p, cx, cy, mark, letter.px, tokens.WARNING, letter.weight)
                 label_color = tokens.WARNING
             else:
-                _circle(p, cx, cy, m["halo_r"], color(tokens.BUBBLE, halo_alpha))
+                _circle(p, cx, cy, m["halo_r"], color(tokens.YELLOW_TINT, halo_alpha))
                 _circle(p, cx, cy, m["now_r"], tokens.BRAND_YELLOW)
-                ink_text(p, cx, cy, letter, 14, tokens.INK)
+                ink_text(p, cx, cy, mark, letter.px, tokens.ON_YELLOW, letter.weight)
                 label_color = tokens.INK
             label_weight = 700
         else:
-            _circle(p, cx, cy, m["todo_r"], tokens.SURFACE, tokens.CONTROL_EDGE, 1.5)
-            ink_text(p, cx, cy, letter, 12, tokens.TEXT_FAINT)
+            _circle(p, cx, cy, m["todo_r"], tokens.PANEL, tokens.CONTROL_EDGE, 1.2)
+            ink_text(p, cx, cy, mark, letter.px, tokens.TEXT_FAINT, letter.weight)
             label_color = tokens.TEXT_FAINT
         draw_text(
-            p, cx, cy + m["label_gap"], name, TYPE["step_label"].px, label_color, label_weight,
-            align="c", h=TYPE["step_label"].line,
+            p, cx, cy + m["label_gap"], name, label.px, label_color, label_weight,
+            align="c", h=label.line,
         )  # fmt: skip
     return m["height"]
 
@@ -583,20 +544,22 @@ def sample_cells(
     current: bool = True,
     max_cells: int = SIZE["cell_max"],
 ) -> None:
-    """每樣本一格 (已完成 INK、目前 YELLOW、未到 SEPARATOR); total > max_cells 改成連續進度條"""
+    """每樣本一格 (已完成 DONE_TRACK、目前 YELLOW、未到 TRACK); total > max_cells 改成連續進度條"""
     if total <= 0:
         return
     h = SIZE["cell_h"]
     radius = h / 2
     if total > max_cells:
-        _round_rect(p, x, y, w, h, tokens.SEPARATOR, radius)
-        _round_rect(p, x, y, w * (done + (0.5 if current else 0)) / total, h, tokens.INK, radius)
+        _round_rect(p, x, y, w, h, tokens.TRACK, radius)
+        _round_rect(
+            p, x, y, w * (done + (0.5 if current else 0)) / total, h, tokens.DONE_TRACK, radius
+        )
         return
     gap = SIZE["cell_gap"]
     cell_w = (w - gap * (total - 1)) / total
     for i in range(total):
         if i < done:
-            fill = tokens.INK
+            fill = tokens.DONE_TRACK
         else:
-            fill = tokens.BRAND_YELLOW if current and i == done else tokens.SEPARATOR
+            fill = tokens.BRAND_YELLOW if current and i == done else tokens.TRACK
         _round_rect(p, x + i * (cell_w + gap), y, cell_w, h, fill, radius)

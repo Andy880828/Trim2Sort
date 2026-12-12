@@ -1,9 +1,10 @@
-"""主視窗: 左欄 + 工作區 (兩個分析頁) + 橫幅 + Log 面板 + 狀態列
+"""主視窗: 側邊欄 + 工作區 (標頭、橫幅、可捲動內容、Log 面板、底部列)
 
-Main window: rail, work area with the two analysis pages, banners, log panel and status bar.
+Main window: sidebar and the work area (header, banners, scrolling content, log panel, bottom bar).
 
-外殼負責啟動檢查橫幅、類型與視窗位置記憶、語言切換、快捷鍵、執行中的標題與提醒、
-分析中關視窗的確認; 頁面只透過 page_base.Shell 與它溝通。
+外殼負責啟動檢查橫幅、視窗位置記憶、語言切換、快捷鍵、執行中的標題與提醒、分析中關視窗的確認、
+緊湊模式的判定; 頁面只透過 page_base.Shell 與它溝通 (介面定義與每個方法的時機見 page_base.py)。
+工作區沒有獨立的狀態列: 提示顯示在頁面的底部列左側 (page.show_toast)。
 """
 
 from collections.abc import Sequence
@@ -12,33 +13,57 @@ import os
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import QPoint, QRect, QSize, QTimer
-from PySide6.QtGui import QCloseEvent, QGuiApplication, QKeySequence, QShortcut
+import pandas as pd
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QPoint,
+    QPointF,
+    QRect,
+    QSize,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+)
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QGuiApplication,
+    QKeySequence,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QResizeEvent,
+    QShortcut,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QHBoxLayout,
-    QLabel,
     QMainWindow,
     QMessageBox,
+    QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from src.ui import icons, tokens
+from src.ui import icons, paint, theme, tokens
 from src.ui.doc_viewer import DocViewer, read_document
+from src.ui.fish_lines import notice_text
 from src.ui.log_panel import LogPanel, QtLogHandler
 from src.ui.ngs_page import NgsPage
-from src.ui.page_base import AnalysisPageBase
+from src.ui.page_base import MODE_NAMES, AnalysisPageBase, RefStatus, classify_ref
 from src.ui.rail import Rail
 from src.ui.sanger_page import SangerPage
-from src.ui.tokens import SIZE, SPACE, WORK_PAD_TOP, WORK_PAD_X
-from src.ui.widgets import Banner, Toast, label, make_button
+from src.ui.tokens import SIZE
+from src.ui.widgets import Banner, PopupMenu
 from src.ui.worker import TaskRunner
 from src.utils import ui_state
 from src.utils.excel_utils import ensure_supplement_file, read_reference_date
-from src.utils.i18n import get_language, set_language, tr
+from src.utils.i18n import LANGUAGES, get_language, set_language, tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
     find_latest_ref_file,
@@ -56,7 +81,6 @@ from src.utils.tools import (
     format_outdated_warning,
     format_problems,
     get_app_version,
-    get_version_label,
     get_window_title,
     load_registry,
 )
@@ -69,7 +93,15 @@ STARTUP_CHECK_DELAY_MS = 200
 SHUTDOWN_POLL_MS = 200
 # 視窗標題列用來判斷「位置還在螢幕內」的點: 視窗水平中央、上緣下方這麼多像素
 TITLEBAR_PROBE_Y = 10
+# 啟動永遠進這個類型 (不還原上次停在哪)
+DEFAULT_MODE = "ngs"
+# 目前類型 → 切換入口的圖示 (NGS 頁顯示層析峰, 因為入口通往 Sanger; 反之亦然)
+SWITCH_ICONS = {"ngs": "wave", "sanger": "dna"}
 
+# 版本選單的項目代碼
+MENU_CHANGELOG = "changelog"
+MENU_REPORT = "report"
+MENU_LOG = "log"
 
 # --- 啟動檢查 ---
 
@@ -107,12 +139,13 @@ def collect_startup_info(download_errors: Sequence[str] = ()) -> StartupInfo:
 
 @dataclass(frozen=True)
 class BannerSpec:
-    """要顯示的一個橫幅 (已翻譯)"""
+    """要顯示的一個橫幅 (已翻譯); message 是標題後面的一句說明 (可為空)"""
 
     key: str
     kind: str
     title: str
     detail: str
+    message: str = ""
 
 
 def build_banner_specs(info: StartupInfo) -> list[BannerSpec]:
@@ -120,7 +153,11 @@ def build_banner_specs(info: StartupInfo) -> list[BannerSpec]:
     specs: list[BannerSpec] = []
     outdated = format_outdated_warning(info.app_version)
     if outdated:
-        specs.append(BannerSpec("outdated", "warning", tr("程式不是最新版本"), outdated))
+        specs.append(
+            BannerSpec(
+                "outdated", "warning", tr("程式不是最新版本"), outdated, notice_text("outdated")
+            )
+        )
     problems = format_problems(info.tool_statuses)
     download_text = "\n".join(info.download_errors)
     if problems:
@@ -130,7 +167,11 @@ def build_banner_specs(info: StartupInfo) -> list[BannerSpec]:
             detail += tr("\n\n自動下載失敗的原因:\n") + download_text
         specs.append(
             BannerSpec(
-                "tools", "error", tr("工具檢查失敗: {names}", names=names), append_version(detail)
+                "tools",
+                "error",
+                tr("工具檢查失敗: {names}", names=names),
+                append_version(detail),
+                notice_text("tools"),
             )
         )
     elif download_text:
@@ -179,6 +220,195 @@ def resolve_window_rect(saved: dict[str, int] | None, screens: Sequence[QRect]) 
     return QRect(x, y, width, height)
 
 
+def count_supplement_rows(path: Path) -> int | None:
+    """補充表有幾筆 (Scientific_name 有值的列); 檔案不存在或讀不出來回傳 None (不是 0 筆)"""
+    if not path.is_file():
+        return None
+    try:
+        table = pd.read_excel(path, engine="openpyxl", dtype=str)
+    except Exception as e:
+        logger.warning(tr("讀取補充表失敗: {path}", path=path) + f" ({e})")
+        return None
+    if "Scientific_name" not in table.columns:
+        return None
+    names = table["Scientific_name"].dropna().astype(str).str.strip()
+    return int((names != "").sum())
+
+
+# --- 工作區零件 ---
+
+
+class WorkspaceHeader(QWidget):
+    """工作區標頭 (高 44, 下緣 1px EDGE): 左「模式 > 分頁」, 右一項事實; 左右緣對齊內容欄"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(SIZE["header_h"])
+        self._mode = ""
+        self._page = ""
+        self._fact = ""
+        self._x0 = SIZE["col_margin"]
+        self._width = 0
+
+    @property
+    def crumb(self) -> tuple[str, str]:
+        return self._mode, self._page
+
+    @property
+    def fact(self) -> str:
+        return self._fact
+
+    def set_crumb(self, mode: str, page: str) -> None:
+        self._mode, self._page = mode, page
+        self.update()
+
+    def set_fact(self, text: str) -> None:
+        self._fact = text
+        self.update()
+
+    def set_column(self, x0: int, width: int) -> None:
+        self._x0, self._width = x0, width
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        height = self.height()
+        painter.fillRect(self.rect(), QColor(tokens.BG))
+        painter.setPen(QPen(QColor(tokens.EDGE), SIZE["border"]))
+        painter.drawLine(QPointF(0, height - 0.5), QPointF(self.width(), height - 0.5))
+        crumb, current = tokens.TYPE["crumb"], tokens.TYPE["crumb_current"]
+        x = self._x0
+        x += paint.draw_text(
+            painter, x, 0, self._mode, crumb.px, tokens.TEXT_FAINT, crumb.weight, h=height
+        )
+        icons.paint(painter, "chev_r", x + 4, (height - 14) / 2, 14, tokens.TEXT_DISABLED)
+        x += 4 + 14 + 4
+        advance = paint.draw_text(
+            painter, x, 0, self._page, current.px, tokens.INK, current.weight, h=height
+        )
+        if self._fact:
+            meta = tokens.TYPE["header_meta"]
+            left = x + advance + tokens.SPACE["lg"]
+            right = self._x0 + self._width
+            paint.draw_text(
+                painter, left, 0, self._fact, meta.px, tokens.TEXT_FAINT, meta.weight,
+                w=right - left, h=height, align="r", elide=right - left,
+            )  # fmt: skip
+
+
+class BottomBar(QWidget):
+    """底部容器 (高 52, 底 BG, 上緣 1px EDGE): 放頁面交出的動作列; 執行中上緣有 2px 黃色總進度
+
+    進度線由外殼依 progress_changed 畫 (240ms 平滑); 左右內距對齊內容欄。
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(SIZE["bar_h"])
+        self._layout = QHBoxLayout(self)  # QStackedLayout 不套用邊距, 所以外面包一層 box layout
+        self._layout.setContentsMargins(0, SIZE["border"], 0, 0)
+        self._stack = QStackedWidget()
+        self._layout.addWidget(self._stack)
+        self._fraction: float | None = None
+        self._shown = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setEasingCurve(theme.OUT_CUBIC)
+        self._anim.valueChanged.connect(self._on_step)
+
+    @property
+    def fraction(self) -> float | None:
+        """目標進度 (None = 沒有進度線)"""
+        return self._fraction
+
+    def add_bar(self, widget: QWidget) -> None:
+        self._stack.addWidget(widget)
+
+    def show_bar(self, widget: QWidget) -> None:
+        self._stack.setCurrentWidget(widget)
+
+    def set_column(self, left: int, right: int) -> None:
+        self._layout.setContentsMargins(left, SIZE["border"], right, 0)
+
+    def set_progress(self, fraction: float | None, animate: bool = True) -> None:
+        """總進度 (0-1) 或 None (不畫線)"""
+        self._anim.stop()
+        self._fraction = fraction
+        if fraction is None:
+            self._shown = 0.0
+            self.update()
+            return
+        ms = theme.motion_ms("track_fill") if animate else 0
+        if ms == 0:
+            self._shown = fraction
+            self.update()
+            return
+        self._anim.setDuration(ms)
+        self._anim.setStartValue(self._shown)
+        self._anim.setEndValue(float(fraction))
+        self._anim.start()
+
+    def _on_step(self, value: object) -> None:
+        if isinstance(value, float):
+            self._shown = value
+            self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(tokens.BG))
+        painter.setPen(QPen(QColor(tokens.EDGE), SIZE["border"]))
+        painter.drawLine(QPointF(0, 0.5), QPointF(self.width(), 0.5))
+        if self._fraction is not None:
+            painter.fillRect(
+                QRect(0, 0, round(self.width() * self._shown), SIZE["bar_progress_h"]),
+                QColor(tokens.BRAND_YELLOW),
+            )
+
+
+class ColumnHost(QWidget):
+    """捲動內容的容器: 頁面寬 = 內容欄寬、水平置中、頂端對齊
+
+    用左右邊距把頁面擠成內容欄寬 (邊距隨容器寬度改變), 不用固定寬: 固定寬會把容器的最小寬撐住,
+    視窗縮小時容器縮不回來。
+    """
+
+    def __init__(self, page: AnalysisPageBase) -> None:
+        super().__init__()
+        self.page = page
+        self._row = QHBoxLayout(self)
+        self._row.setSpacing(0)
+        self._row.addWidget(page)
+        self.refit()
+
+    def column_width(self, available: int | None = None) -> int:
+        """內容欄寬: min(頁面要的寬, 可用寬 - 2 * 欄邊距)"""
+        width = self.width() if available is None else available
+        return max(0, min(self.page.content_width(), width - 2 * SIZE["col_margin"]))
+
+    def refit(self) -> None:
+        """容器寬或頁面要的寬改變時, 重算左右邊距"""
+        margin = (
+            (self.width() - self.column_width()) // 2 if self.width() > 0 else SIZE["col_margin"]
+        )
+        self._row.setContentsMargins(margin, 0, margin, 0)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.refit()
+
+
+class PageScroll(QScrollArea):
+    """一頁的可捲動內容區 (只有這裡捲動)"""
+
+    def __init__(self, page: AnalysisPageBase) -> None:
+        super().__init__()
+        self.host = ColumnHost(page)
+        self.setWidget(self.host)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+
 # --- 主視窗 ---
 
 
@@ -203,66 +433,87 @@ class MainWindow(QMainWindow):
         self._dismissed: set[str] = set(dismissed or ())
         self._ref_override = ref_override
         self._ref_path = ""
+        self._ref_status = classify_ref("", None)
         self._rebuilding = False
         self._progress: float | None = None
         self._viewers: dict[str, DocViewer] = {}
+        self._compact = False
+        self._in_relayout = False
+        self._focus_set = False
         self.banners: list[Banner] = []
+        self._menus: list[PopupMenu] = []
 
         self.setWindowTitle(get_window_title("Trim2Sort"))
         self.setMinimumSize(QSize(SIZE["window_min_w"], SIZE["window_min_h"]))
 
         handler = QtLogHandler.install()
         central = QWidget()
+        central.setFocusPolicy(
+            Qt.FocusPolicy.ClickFocus
+        )  # 啟動時焦點放這裡, 不落在第一個按鈕上 (會出現焦點框)
         self.setCentralWidget(central)
         outer = QHBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # 先建工作區再建左欄: Tab 鍵依元件建立順序走, 左欄與狀態列要在最後
-        work = QWidget()
-        work.setObjectName("WorkArea")
-        work.setParent(central)
-        work_layout = QVBoxLayout(work)
+        # 先建工作區再建側邊欄: Tab 鍵依元件建立順序走, 側邊欄在最後
+        self.work = QWidget()
+        self.work.setObjectName("WorkArea")
+        work_layout = QVBoxLayout(self.work)
         work_layout.setContentsMargins(0, 0, 0, 0)
         work_layout.setSpacing(0)
+        self.header = WorkspaceHeader()
+        work_layout.addWidget(self.header)
         self.banner_area = QWidget()
         self.banner_layout = QVBoxLayout(self.banner_area)
-        self.banner_layout.setContentsMargins(WORK_PAD_X, WORK_PAD_TOP, WORK_PAD_X, 0)
-        self.banner_layout.setSpacing(SPACE["sm"])
+        self.banner_layout.setContentsMargins(
+            SIZE["col_margin"], SIZE["banner_top"], SIZE["col_margin"], 0
+        )
+        self.banner_layout.setSpacing(SIZE["banner_gap"])
         self.banner_area.hide()
         work_layout.addWidget(self.banner_area)
         self.stack = QStackedWidget()
+        self.stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         work_layout.addWidget(self.stack, 1)
         self.log_panel = LogPanel(handler)
         work_layout.addWidget(self.log_panel)
+        self.bottom = BottomBar()
+        work_layout.addWidget(self.bottom)
 
         self.pages: dict[str, AnalysisPageBase] = {}
+        self.scrolls: dict[str, PageScroll] = {}
         for page in (NgsPage(self), SangerPage(self)):
             self.pages[page.mode_key] = page
-            self.stack.addWidget(page)
+            scroll = PageScroll(page)
+            self.scrolls[page.mode_key] = scroll
+            self.stack.addWidget(scroll)
+            self.bottom.add_bar(page.bottom_bar())
             page.running_changed.connect(lambda r, p=page: self._on_running_changed(p, r))
             page.progress_changed.connect(self._on_progress)
             page.finished.connect(self._on_finished)
+            page.tabs_changed.connect(lambda p=page: self._on_page_changed(p))
+            page.header_changed.connect(lambda p=page: self._on_page_changed(p))
+            page.say_changed.connect(lambda p=page: self._on_page_changed(p))
+            scroll.verticalScrollBar().rangeChanged.connect(self._relayout_chrome)
+            scroll.viewport().installEventFilter(self)
+        self.work.installEventFilter(self)
 
-        self.rail = Rail(get_version_label())
-        self.rail.setParent(central)
+        self.rail = Rail()
         outer.addWidget(self.rail)
-        outer.addWidget(work, 1)
-        self.rail.mode_selected.connect(self.select_mode)
+        outer.addWidget(self.work, 1)
+        self.rail.tab_selected.connect(self._on_tab_selected)
+        self.rail.switch_requested.connect(self._on_switch_requested)
         self.rail.guide_requested.connect(self.open_guide)
-        self.rail.changelog_requested.connect(self.open_changelog)
-        self.rail.report_requested.connect(self.copy_diagnostics)
-        self.rail.supplement_requested.connect(self._open_supplement)
-        self.rail.change_ref_requested.connect(self._change_ref)
-        self.rail.language_selected.connect(self._on_language_selected)
+        self.rail.version_clicked.connect(self._show_version_menu)
+        self.rail.language_clicked.connect(self._show_language_menu)
+        self.log_panel.open_changed.connect(lambda _open: self._relayout_chrome())
 
-        self._build_status_bar()
+        self._current = DEFAULT_MODE
         self._add_shortcuts()
         self._refresh_ref()
-
-        mode = ui_state.load_mode() or "ngs"
-        self.select_mode(mode, remember=False)
+        self.select_mode(DEFAULT_MODE)
         self._apply_geometry()
+        self._refresh_footer()
 
         if startup is not None:
             self._apply_startup(startup)
@@ -271,34 +522,11 @@ class MainWindow(QMainWindow):
 
     # --- 建構 ---
 
-    def _build_status_bar(self) -> None:
-        bar = self.statusBar()
-        bar.setSizeGripEnabled(False)
-        bar.setFixedHeight(SIZE["statusbar_h"])
-        self.tools_title = label(tr("工具"))
-        self.tools_icon = QLabel()
-        self.tools_icon.setFixedSize(SIZE["icon"], SIZE["icon"])
-        self.tools_label = label("")
-        holder = QWidget()
-        row = QHBoxLayout(holder)
-        row.setContentsMargins(SPACE["md"], 0, 0, 0)
-        row.setSpacing(SPACE["xs"])
-        for widget in (self.tools_title, self.tools_icon, self.tools_label):
-            row.addWidget(widget)
-        bar.addWidget(holder)
-        self.toast_label = Toast()
-        bar.addPermanentWidget(self.toast_label)
-        self.log_button = make_button("Log", "status", "log", tooltip="Ctrl+L")
-        self.log_button.setCheckable(True)
-        self.log_button.clicked.connect(lambda: self._toggle_log(animate=True))
-        self.log_panel.open_changed.connect(self.log_button.setChecked)
-        bar.addPermanentWidget(self.log_button)
-
     def _add_shortcuts(self) -> None:
         bindings: list[tuple[str, object]] = [
             ("Ctrl+1", lambda: self.select_mode("ngs")),
             ("Ctrl+2", lambda: self.select_mode("sanger")),
-            ("Ctrl+L", lambda: self._toggle_log(animate=False)),
+            ("Ctrl+L", lambda: self.show_log(animate=False)),
             ("F1", self.open_guide),
         ]
         self._shortcuts: list[QShortcut] = []
@@ -315,13 +543,22 @@ class MainWindow(QMainWindow):
 
     # --- Shell 介面 ---
 
-    def toast(self, text: str) -> None:
-        """狀態列右側的短暫提示"""
-        self.toast_label.show_text(text)
+    @property
+    def page(self) -> AnalysisPageBase:
+        """目前顯示的頁面"""
+        return self.pages[self._current]
 
-    def show_log(self) -> None:
-        """展開 Log 面板"""
-        self.log_panel.set_open(True)
+    def toast(self, text: str) -> None:
+        """在目前頁面的動作列左側顯示短暫提示"""
+        self.page.show_toast(text)
+
+    def show_log(self, animate: bool = True) -> None:
+        """開關 Log 面板"""
+        self.log_panel.set_open(not self.log_panel.is_open, animate)
+
+    def is_compact(self) -> bool:
+        """緊湊模式 (內容可視高 < SIZE["compact_below"])"""
+        return self._compact
 
     def copy_diagnostics(self) -> None:
         """複製診斷資訊 (版本、環境、工具狀態) 到剪貼簿"""
@@ -338,6 +575,14 @@ class MainWindow(QMainWindow):
     def current_ref_path(self) -> str:
         """目前使用的對照表 (手動更換的優先, 否則自動選最新); 找不到時為空字串"""
         return self._ref_path
+
+    def ref_status(self) -> RefStatus:
+        """目前對照表的狀態"""
+        return self._ref_status
+
+    def supplement_count(self) -> int | None:
+        """補充表的筆數; 查不到為 None"""
+        return count_supplement_rows(get_user_ref_path())
 
     def tool_statuses(self) -> list[ToolStatus]:
         """啟動檢查的工具狀態 (還沒檢查過時先檢查一次)"""
@@ -356,33 +601,70 @@ class MainWindow(QMainWindow):
 
     # --- 類型與頁面 ---
 
-    def select_mode(self, mode: str, remember: bool = True) -> None:
-        """切到指定類型的頁面 (不做動畫; 另一頁的內容保留)"""
-        page = self.pages[mode]
-        self.stack.setCurrentWidget(page)
-        self.rail.set_current_mode(mode)
-        if remember:
-            ui_state.save_mode(mode)
+    def select_mode(self, mode: str) -> None:
+        """切到指定類型的頁面 (不做動畫; 另一頁的內容保留); 分析中不切換"""
+        if mode != self._current and self._running_page() is not None:
+            return
+        self._current = mode
+        self.stack.setCurrentWidget(self.scrolls[mode])
+        self.bottom.show_bar(self.page.bottom_bar())
+        self._sync_page(self.page)
+        self._relayout_chrome()
 
     @property
     def current_mode(self) -> str:
-        return self.rail.current_mode
+        return self._current
 
     def _running_page(self) -> AnalysisPageBase | None:
         return next((p for p in self.pages.values() if p.is_running()), None)
 
+    def _other_mode(self) -> str:
+        return "sanger" if self._current == "ngs" else "ngs"
+
+    def _on_switch_requested(self) -> None:
+        self.select_mode(self._other_mode())
+
+    def _on_tab_selected(self, key: str) -> None:
+        page = self.page
+        if key != page.current_tab():
+            page.set_current_tab(key)
+
+    def _on_page_changed(self, page: AnalysisPageBase) -> None:
+        if page is self.page:
+            self._sync_page(page)
+            self._relayout_chrome()
+
+    def _sync_page(self, page: AnalysisPageBase) -> None:
+        """把頁面提供的內容 (標題、分頁、事實、神情與句子) 同步到側邊欄與標頭"""
+        tabs = page.tabs()
+        current = page.current_tab()
+        other = MODE_NAMES[self._other_mode()]
+        self.rail.set_mode(
+            page.mode_title(),
+            tr("切換到 {mode}", mode=other),
+            SWITCH_ICONS[self._current],
+        )
+        self.rail.set_tabs(tabs, current)
+        self.rail.set_running(page.is_running())
+        self.rail.set_say(page.say(), animate=self.isVisible())
+        label = next((t.label for t in tabs if t.key == current), "")
+        self.header.set_crumb(MODE_NAMES[page.mode_key], label)
+        self.header.set_fact(page.header_fact())
+
     def _on_running_changed(self, page: AnalysisPageBase, running: bool) -> None:
         self._progress = None
+        self.bottom.set_progress(None)
         title = page.mode_title() if running else None
         for other in self.pages.values():
             if other is not page:
                 other.on_other_mode_running(title)
-        self.rail.set_running_mode(page.mode_key if running else None, title)
-        self.rail.set_language_enabled(not running)
+        if page is self.page:
+            self.rail.set_running(running)
         self._refresh_title()
 
     def _on_progress(self, fraction: object) -> None:
-        self._progress = fraction if isinstance(fraction, float | int) else None
+        self._progress = float(fraction) if isinstance(fraction, float | int) else None
+        self.bottom.set_progress(self._progress)
         self._refresh_title()
 
     def _on_finished(self, notify: bool) -> None:
@@ -408,6 +690,71 @@ class MainWindow(QMainWindow):
                 )
             )
 
+    # --- 版面: 內容欄、緊湊模式、Log 高度 ---
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize and (
+            watched is self.work or watched is self.scrolls[self._current].viewport()
+        ):
+            self._relayout_chrome()
+        return super().eventFilter(watched, event)
+
+    def content_column(self) -> tuple[int, int]:
+        """目前內容欄在工作區座標的 (左緣, 寬): 以目前頁面捲動區的可視寬置中, 寬 = min(頁面要的寬, 可視寬 - 48)"""
+        scroll = self.scrolls[self._current]
+        available = scroll.viewport().width() or self.work.width()
+        width = scroll.host.column_width(available)
+        return (available - width) // 2, width
+
+    def _relayout_chrome(self, *_args: object) -> None:
+        """內容欄寬變了 (視窗縮放、分頁切換、捲軸出現): 標頭、橫幅、底部列、Log 對齊, 並重判緊湊模式"""
+        if self._in_relayout:
+            return
+        self._in_relayout = True
+        try:
+            scroll = self.scrolls[self._current]
+            scroll.host.refit()
+            x0, width = self.content_column()
+            right = max(0, self.work.width() - x0 - width)
+            self.header.set_column(x0, width)
+            self.banner_layout.setContentsMargins(x0, SIZE["banner_top"], right, 0)
+            self.bottom.set_column(x0, right)
+            wide = min(SIZE["col_wide"], self.work.width() - 2 * SIZE["col_margin"])
+            log_margin = max(SIZE["col_margin"], (self.work.width() - wide) // 2)
+            self.log_panel.set_column_margin(log_margin)
+            self.log_panel.set_target_height(self._log_height())
+            self._update_compact()
+        finally:
+            self._in_relayout = False
+
+    def _log_height(self) -> int:
+        """Log 面板高: 200; 剩餘內容可視高會 < 300 時 160 (規格 §1)"""
+        banner_h = self.banner_area.height() if not self.banner_area.isHidden() else 0
+        free = self.work.height() - SIZE["header_h"] - banner_h - SIZE["bar_h"]
+        short = free - SIZE["log_h"] < SIZE["log_short_below"]
+        return SIZE["log_h_short"] if short else SIZE["log_h"]
+
+    def _update_compact(self) -> None:
+        height = self.scrolls[self._current].viewport().height()
+        if height <= 0:
+            return
+        compact = height < SIZE["compact_below"]
+        if compact != self._compact:
+            self._compact = compact
+            for page in self.pages.values():
+                page.set_compact(compact)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._focus_set:
+            self._focus_set = True
+            if (central := self.centralWidget()) is not None:
+                central.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.rail.set_small_goby(self.height() < SIZE["goby_small_below"])
+
     # --- 啟動檢查與橫幅 ---
 
     def _run_startup_check(self) -> None:
@@ -416,7 +763,7 @@ class MainWindow(QMainWindow):
 
     def _apply_startup(self, info: StartupInfo) -> None:
         self._startup = info
-        self._update_tools_summary(info.tool_statuses)
+        self._refresh_footer()
         for spec in build_banner_specs(info):
             self.add_banner(spec)
 
@@ -424,32 +771,78 @@ class MainWindow(QMainWindow):
         """在工作區頂端加一個橫幅 (本次執行已關閉過的同 key 橫幅不再出現)"""
         if spec.key in self._dismissed:
             return
-        banner = Banner(spec.kind, spec.title, spec.detail)
+        banner = Banner(spec.kind, spec.title, spec.detail, message=spec.message)
         banner.dismissed.connect(lambda key=spec.key: self._on_banner_dismissed(key))
+        banner.setProperty("key", spec.key)
         self.banner_layout.addWidget(banner)
         self.banners.append(banner)
         self.banner_area.setVisible(True)
+        self._relayout_chrome()
 
     def _on_banner_dismissed(self, key: str) -> None:
         self._dismissed.add(key)
         if all(banner.isHidden() for banner in self.banners):
             self.banner_area.hide()
+        self._relayout_chrome()
 
-    def _update_tools_summary(self, statuses: Sequence[ToolStatus]) -> None:
-        failed = [s.name for s in statuses if not s.ok]
-        if failed:
-            self.tools_icon.setPixmap(icons.pixmap("cross", tokens.ERROR))
-            self.tools_label.setText(" · ".join(failed))
-            self.tools_label.setStyleSheet(f"color: {tokens.ERROR};")
-        else:
-            self.tools_icon.setPixmap(icons.pixmap("check", tokens.SUCCESS))
-            self.tools_label.setText(" · ".join(s.name for s in statuses))
-            self.tools_label.setStyleSheet("")
+    # --- 頁尾與選單 ---
 
-    # --- Log 面板 ---
+    def _tools_ok(self) -> bool:
+        return self._startup is None or all(s.ok for s in self._startup.tool_statuses)
 
-    def _toggle_log(self, animate: bool) -> None:
-        self.log_panel.set_open(not self.log_panel.is_open, animate)
+    def _refresh_footer(self) -> None:
+        version = self._startup.app_version.version if self._startup else None
+        text = f"v{version}" if version else "Trim2Sort"
+        self.rail.set_version(text, tokens.SUCCESS if self._tools_ok() else tokens.ERROR)
+
+    def _show_menu(self, menu: PopupMenu, anchor: QWidget, align: str) -> None:
+        self._menus = [menu]  # 只留最近一個, 舊的交給 Qt 回收
+        menu.setParent(self, menu.windowFlags())
+        menu.popup(anchor, align, up=True)
+
+    def build_version_menu(self) -> PopupMenu:
+        """版本選單: 版本、工具狀態、更新日誌、回報問題、顯示 Log"""
+        menu = PopupMenu()
+        menu.min_width = SIZE["menu_version_w"]
+        info = self._startup
+        if info is not None:
+            menu.add_note(tr("Trim2Sort {label}", label=info.app_version.label))
+            failed = [s.name for s in info.tool_statuses if not s.ok]
+            if failed:
+                menu.add_note(tr("工具檢查失敗: {names}", names=", ".join(failed)), tokens.ERROR)
+            else:
+                names = ", ".join(s.name for s in info.tool_statuses)
+                menu.add_note(tr("工具正常: {names}", names=names), tokens.SUCCESS)
+            menu.add_separator()
+        menu.add_item(MENU_CHANGELOG, tr("更新日誌"))
+        menu.add_item(MENU_REPORT, tr("回報問題"))
+        menu.add_separator()
+        menu.add_item(MENU_LOG, tr("顯示 Log"), shortcut="Ctrl+L")
+        menu.triggered.connect(self._on_version_action)
+        return menu
+
+    def _show_version_menu(self) -> None:
+        self._show_menu(self.build_version_menu(), self.rail.version_anchor, "left")
+
+    def _on_version_action(self, key: str) -> None:
+        if key == MENU_CHANGELOG:
+            self.open_changelog()
+        elif key == MENU_REPORT:
+            self.copy_diagnostics()
+        elif key == MENU_LOG:
+            self.show_log()
+
+    def build_language_menu(self) -> PopupMenu:
+        """語言選單: 中文 / English, 目前項打勾"""
+        menu = PopupMenu()
+        menu.min_width = SIZE["menu_language_w"]
+        for code, name in LANGUAGES.items():
+            menu.add_item(code, name, checked=code == get_language())
+        menu.triggered.connect(self._on_language_selected)
+        return menu
+
+    def _show_language_menu(self) -> None:
+        self._show_menu(self.build_language_menu(), self.rail.language_anchor, "right")
 
     # --- 對照表 ---
 
@@ -457,9 +850,10 @@ class MainWindow(QMainWindow):
         path = self._ref_override or find_latest_ref_file()
         generated = read_reference_date(path) if path else None
         self._ref_path = path
-        self.rail.ref_card.set_ref(path, generated, manual=bool(self._ref_override))
+        self._ref_status = classify_ref(path, generated, manual=bool(self._ref_override))
 
-    def _change_ref(self) -> None:
+    def change_ref(self) -> None:
+        """跳出檔案選擇框更換對照表 (NGS 與 Sanger 共用, 重開程式後恢復自動選擇)"""
         path, _ = QFileDialog.getOpenFileName(
             self,
             tr("選擇中文名對照表"),
@@ -474,7 +868,8 @@ class MainWindow(QMainWindow):
         for page in self.pages.values():
             page.on_ref_changed()
 
-    def _open_supplement(self) -> None:
+    def open_supplement(self) -> None:
+        """用預設程式開啟補充表; 不存在就先建立空表"""
         path = get_user_ref_path()
         try:
             created = ensure_supplement_file(path)
@@ -487,6 +882,8 @@ class MainWindow(QMainWindow):
             return
         if created:
             self.toast(tr("已建立補充表"))
+            for page in self.pages.values():
+                page.on_ref_changed()
 
     # --- 文件與對話框 ---
 
@@ -519,12 +916,10 @@ class MainWindow(QMainWindow):
         if code == get_language():
             return
         if self._running_page() is not None or TaskRunner.any_running():
-            self.rail.language_switch.set_current(get_language())
             self.toast(tr("分析進行中不能切換語言"))
             return
         set_language(code)
         ui_state.save_language(code)
-        get_version_label.cache_clear()  # 版本標示裡有「本機有修改」這類會翻譯的片段
         logger.info(tr("介面語言已切換為 {language}", language=code))
         self._save_state()
         replacement = MainWindow(
@@ -544,7 +939,6 @@ class MainWindow(QMainWindow):
     # --- 關閉 ---
 
     def _save_state(self) -> None:
-        ui_state.save_mode(self.rail.current_mode)
         if not self.isMaximized():
             rect = self.geometry()
             ui_state.save_window(rect.x(), rect.y(), rect.width(), rect.height())

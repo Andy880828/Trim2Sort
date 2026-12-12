@@ -1,6 +1,7 @@
-"""新介面外殼 (src/ui) 的測試: tokens 對比度、背景工作、log handler、ui_state、語言切換、左欄對照表區、錯誤框版本標示
+"""新介面外殼 (src/ui) 的測試: 深色 tokens、側邊欄、工作區骨架、蝦虎陪伴區、選單、背景工作、log handler、ui_state
 
-不需要人操作: 用 offscreen 平台建立 QApplication。
+不需要人操作: 用 offscreen 平台建立 QApplication (沒有系統字型, 版面數值照樣有效)。
+外殼的頁面用 page_base.PlaceholderPage, 所以這裡測的是外殼與頁面之間的介面, 不是分析流程。
 """
 
 import ast
@@ -10,6 +11,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import threading
 import time
 from unittest import mock
@@ -18,20 +20,33 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QRect
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QApplication, QMessageBox, QPlainTextEdit
+from PySide6.QtCore import QCoreApplication, QPoint, QRect, Qt
+from PySide6.QtGui import QCloseEvent, QColor
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox, QPlainTextEdit, QWidget
 
-from src.ui import main_window, tokens
+from src.ui import fish_lines, main_window, paint, theme, tokens
+from src.ui.fish_lines import Mood
 from src.ui.log_panel import MAX_LINES, LogPanel, QtLogHandler, color_for_level
 from src.ui.main_window import (
     MainWindow,
     StartupInfo,
     build_banner_specs,
+    count_supplement_rows,
     resolve_window_rect,
 )
-from src.ui.rail import RefState, RefTableCard, classify_ref
+from src.ui.page_base import (
+    TAB_ANALYSIS,
+    TAB_RESULTS,
+    AnalysisPageBase,
+    PlaceholderPage,
+    RefState,
+    Shell,
+    classify_ref,
+)
+from src.ui.paint import BitmapFishArt
 from src.ui.theme import apply_theme
+from src.ui.widgets import IconButton
 from src.ui.worker import TaskRunner
 from src.utils import i18n, ui_state
 from src.utils.background import TaskCancelled
@@ -71,7 +86,7 @@ def wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> None:
     raise AssertionError("condition not met before timeout")
 
 
-# --- tokens 對比度 ---
+# --- 深色 tokens ---
 
 
 def luminance(color: str) -> float:
@@ -88,44 +103,111 @@ def contrast(a: str, b: str) -> float:
     return (la + 0.05) / (lb + 0.05)
 
 
-TEXT_PAIRS = [
-    (tokens.INK, tokens.SURFACE, 17.9),
-    (tokens.INK, tokens.BG, 16.7),
-    (tokens.TEXT_MUTED, tokens.BG, 5.7),
-    (tokens.TEXT_MUTED, tokens.SURFACE, 6.1),
-    (tokens.INK, tokens.SURFACE_HOVER, 16.0),
-    (tokens.INK, tokens.SURFACE_PRESS, 14.5),
-    (tokens.INK, tokens.BRAND_YELLOW, 12.7),
-    (tokens.INK, tokens.YELLOW_HOVER, 14.1),
-    (tokens.INK, tokens.YELLOW_PRESS, 10.7),
-    (tokens.RAIL_TEXT, tokens.RAIL_BG, 15.0),
-    (tokens.RAIL_MUTED, tokens.RAIL_BG, 6.1),
-    (tokens.RAIL_MUTED, tokens.RAIL_HOVER, 5.2),
-    (tokens.SUCCESS, tokens.SUCCESS_BG, 5.7),
-    (tokens.SUCCESS, tokens.SURFACE, 6.5),
-    (tokens.WARNING, tokens.WARNING_BG, 5.4),
-    (tokens.ERROR, tokens.ERROR_BG, 5.8),
-    (tokens.STEP_DONE_TEXT, tokens.STEP_DONE_BG, 17.9),
-    (tokens.INK, tokens.SELECTION_BG, 16.6),  # 實測值
+SURFACES = (tokens.SIDEBAR, tokens.BG, tokens.PANEL, tokens.RAISED)  # 規格 §4.1 的四階表面
+# token 名稱 → 在 (SIDEBAR, BG, PANEL, RAISED) 上的對比 (規格 §4.1 表)
+SPEC_CONTRAST: dict[str, tuple[float, float, float, float]] = {
+    "INK": (15.4, 14.8, 14.0, 12.5),
+    "TEXT_MUTED": (9.0, 8.6, 8.2, 7.3),
+    "TEXT_FAINT": (6.1, 5.8, 5.5, 4.9),
+    "TEXT_DISABLED": (3.0, 2.9, 2.7, 2.4),
+    "BRAND_YELLOW": (13.3, 12.7, 12.1, 10.7),
+    "SUCCESS": (10.0, 9.6, 9.1, 8.1),
+    "WARNING": (9.3, 8.9, 8.5, 7.5),
+    "ERROR": (8.2, 7.9, 7.5, 6.6),
+}
+# (前景, 背景, 規格記錄的對比)
+SPEC_PAIRS = [
+    (tokens.ON_YELLOW, tokens.BRAND_YELLOW, 12.7),
+    (tokens.WARNING, tokens.WARNING_BG, 7.7),
+    (tokens.ERROR, tokens.ERROR_BG, 7.0),
+    (tokens.BUBBLE_TEXT, tokens.BUBBLE, 11.6),
+    (tokens.DONE_TRACK, tokens.PANEL, 3.6),
+    (tokens.INPUT_EDGE, tokens.PANEL, 3.6),
 ]
 
 
-@pytest.mark.parametrize(("fg", "bg", "expected"), TEXT_PAIRS)
-def test_text_contrast_meets_wcag_and_matches_pinned_value(
-    fg: str, bg: str, expected: float
-) -> None:
-    ratio = contrast(fg, bg)
-    assert ratio >= 4.5, f"{fg} on {bg}: {ratio:.2f}"
-    assert abs(ratio - expected) < 0.15, f"配色表記錄 {expected}, 實測 {ratio:.2f}"
+@pytest.mark.parametrize("name", sorted(SPEC_CONTRAST))
+def test_dark_token_contrast_matches_spec_on_all_surfaces(name: str) -> None:
+    color = getattr(tokens, name)
+    for surface, expected in zip(SURFACES, SPEC_CONTRAST[name], strict=True):
+        ratio = contrast(color, surface)
+        assert abs(ratio - expected) < 0.15, (
+            f"{name} on {surface}: 規格 {expected}, 實測 {ratio:.2f}"
+        )
 
 
-def test_non_text_border_contrast() -> None:
-    assert contrast(tokens.BORDER_INPUT, tokens.SURFACE) >= 3.0
+@pytest.mark.parametrize(("fg", "bg", "expected"), SPEC_PAIRS)
+def test_dark_token_pairs_match_spec(fg: str, bg: str, expected: float) -> None:
+    assert abs(contrast(fg, bg) - expected) < 0.15
 
 
-def test_rail_dots_visible_on_dark_rail() -> None:
-    for color in (tokens.RAIL_DOT_OK, tokens.RAIL_DOT_WARN, tokens.RAIL_DOT_ERROR):
-        assert contrast(color, tokens.RAIL_BG) >= 3.0
+def test_text_tokens_meet_wcag_everywhere_except_disabled() -> None:
+    for name in ("INK", "TEXT_MUTED", "TEXT_FAINT", "SUCCESS", "WARNING", "ERROR"):
+        for surface in SURFACES:
+            assert contrast(getattr(tokens, name), surface) >= 4.5, (name, surface)
+    assert contrast(tokens.ON_YELLOW, tokens.BRAND_YELLOW) >= 4.5
+    assert contrast(tokens.INPUT_EDGE, tokens.PANEL) >= 3.0, "欄位 hover 框是非文字元素, 要 3:1"
+
+
+def test_surfaces_get_lighter_going_up() -> None:
+    lums = [luminance(c) for c in SURFACES]
+    assert lums == sorted(lums) and len(set(lums)) == 4
+
+
+def test_no_light_theme_tokens_remain() -> None:
+    """舊的淺色與 RAIL_* token 已移除: 全程式只有一套深色"""
+    leftovers = [
+        name
+        for name in vars(tokens)
+        if name.startswith(("RAIL_", "FISH_", "STEP_", "SEG_", "BORDER_", "SURFACE"))
+        or name in {"SELECTION_BG", "CARD_BG", "YELLOW_EDGE", "FOCUS"}
+    ]
+    assert leftovers == []
+
+
+def test_font_weights_are_only_regular_and_bold() -> None:
+    assert {style.weight for style in tokens.TYPE.values()} <= {400, 700}
+    assert min(style.px for style in tokens.TYPE.values()) >= 11
+    with pytest.raises(ValueError):
+        theme.font_px(13, 600)
+
+
+HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}\b")
+
+
+def test_ui_sources_have_no_hex_color_literals_outside_tokens() -> None:
+    """顏色只能出自 tokens.py (規格 §4)"""
+    files = sorted((get_app_root() / "src" / "ui").glob("*.py"))
+    assert len(files) > 10, "掃不到原始碼: 稽核會變成永遠通過"
+    offenders = [
+        f"{path.name}: {match}"
+        for path in files
+        if path.name != "tokens.py"
+        for match in HEX_COLOR.findall(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+    assert HEX_COLOR.findall('x = "#112233"'), "偵測規則自身: 要抓得到色碼"
+
+
+def test_qss_is_dark_and_covers_common_widgets(app: QApplication) -> None:
+    qss = theme.build_qss()
+    for selector in (
+        "QToolTip",
+        "QScrollBar",
+        "QComboBox QAbstractItemView",
+        "QTableView",
+        "QTextBrowser",
+        "QPlainTextEdit",
+        "QDialog",
+        "QMessageBox",
+    ):
+        assert selector in qss, selector
+    backgrounds = re.findall(r"background(?:-color)?:\s*(#[0-9A-Fa-f]{6})", qss)
+    assert len(backgrounds) > 10, "沒有掃到底色: 這個測試沒有在量"
+    yellows = {tokens.BRAND_YELLOW, tokens.YELLOW_HOVER, tokens.YELLOW_PRESS}
+    light = [c for c in backgrounds if luminance(c) > 0.1 and c not in yellows]
+    assert set(light) <= {tokens.TEXT_FAINT}, f"QSS 裡有淺色底: {light}"  # 捲軸把手 hover
+    assert QApplication.palette().window().color().name().upper() == tokens.BG
 
 
 # --- TaskRunner ---
@@ -251,7 +333,7 @@ def test_log_handler_delivers_from_other_thread_with_colors(app: QApplication) -
         (False, True, False),
         (False, False, True),
     ]
-    assert color_for_level(logging.INFO) == tokens.INK
+    assert color_for_level(logging.INFO) == tokens.TEXT_MUTED
     assert color_for_level(logging.WARNING) == tokens.WARNING
     assert color_for_level(logging.ERROR) == tokens.ERROR
     assert color_for_level(logging.CRITICAL) == tokens.ERROR
@@ -369,21 +451,6 @@ def test_save_failure_is_logged_not_raised(
     assert "無法儲存介面記錄" in caplog.text
 
 
-# --- ui_state: 類型與視窗位置 ---
-
-
-def test_ui_state_mode_roundtrip_and_validation(state_file: Path) -> None:
-    assert ui_state.load_mode() is None
-    ui_state.save_language("en")
-    ui_state.save_mode("sanger")
-    assert ui_state.load_mode() == "sanger"
-    assert ui_state.load_language() == "en", "寫入新鍵不可蓋掉既有的鍵"
-    state_file.write_text('{"mode": "other"}', encoding="utf-8")
-    assert ui_state.load_mode() is None
-    with pytest.raises(ValueError):
-        ui_state.save_mode("other")
-
-
 def test_ui_state_window_roundtrip_and_validation(state_file: Path) -> None:
     assert ui_state.load_window() is None
     ui_state.save_window(10, 20, 1000, 600)
@@ -434,7 +501,7 @@ def test_window_rect_second_screen_position_is_valid() -> None:
     assert resolve_window_rect(saved, [SCREEN]).x() != 2000
 
 
-# --- 左欄對照表區 ---
+# --- 對照表狀態 ---
 
 
 def test_classify_ref_four_states(tmp_path: Path) -> None:
@@ -456,24 +523,6 @@ def test_classify_ref_four_states(tmp_path: Path) -> None:
         assert (missing.state, missing.text) == (RefState.MISSING, "找不到對照表")
 
 
-def test_ref_card_shows_state_and_manual_suffix(app: QApplication, tmp_path: Path) -> None:
-    ref = tmp_path / "ref_x.xlsx"
-    ref.write_bytes(b"")
-    card = RefTableCard()
-    status = card.set_ref(str(ref), datetime.now() - timedelta(days=800), manual=True)
-    assert status.state == RefState.STALE
-    assert card.name_label.text() == "ref_x.xlsx"
-    assert not card.manual_label.isHidden()
-    assert not card.date_label.isHidden()
-    assert card.dot.color() == tokens.RAIL_DOT_WARN.upper()
-    card.set_ref("", None, manual=False)
-    assert card.name_label.isHidden() and card.manual_label.isHidden()
-    assert card.dot.color() == tokens.RAIL_DOT_ERROR.upper()
-
-
-# --- 橫幅 ---
-
-
 def fake_info(
     problem: str | None = None, behind: int = 0, errors: list[str] | None = None
 ) -> StartupInfo:
@@ -492,100 +541,10 @@ def test_banner_specs_follow_startup_result() -> None:
     failed = build_banner_specs(fake_info("not found", errors=["dl failed"]))
     assert [(s.key, s.kind) for s in failed] == [("tools", "error")]
     assert failed[0].title == "工具檢查失敗: vsearch"
+    assert failed[0].message, "橫幅標題後面要有一句白話說明"
     assert "dl failed" in failed[0].detail, "下載失敗原因要附在工具失敗的詳細內容"
     download = build_banner_specs(fake_info(errors=["dl failed"]))
     assert [(s.key, s.kind) for s in download] == [("download", "warning")]
-
-
-# --- 主視窗 ---
-
-
-@pytest.fixture
-def patched_ref(tmp_path: Path) -> Iterator[Path]:
-    ref = tmp_path / "ref_20261212.xlsx"
-    ref.write_bytes(b"")
-    with (
-        mock.patch.object(main_window, "find_latest_ref_file", lambda: str(ref)),
-        mock.patch.object(main_window, "read_reference_date", lambda _p: datetime.now()),
-    ):
-        yield ref
-
-
-def close_all() -> None:
-    for window in list(MainWindow._alive):
-        window._rebuilding = True  # 測試收尾: 不跳確認框
-        window.close()
-    QCoreApplication.processEvents()
-
-
-def test_language_switch_rebuilds_window_in_english(
-    app: QApplication, state_file: Path, patched_ref: Path
-) -> None:
-    window = MainWindow(fake_info())
-    window.show()
-    assert window.rail.guide_button.text() == "使用說明"
-    assert window.rail.ref_card.supplement_button.text() == "補充表"
-    window._on_language_selected("en")
-    try:
-        assert len(MainWindow._alive) == 1
-        new = MainWindow._alive[0]
-        assert new is not window
-        assert new.rail.guide_button.text() == "Guide"
-        assert new.rail.ref_card.supplement_button.text() == "Supplement"
-        assert new.rail.report_button.text() == "Report a problem"
-        assert new.rail.items["ngs"]._subtitle == "eDNA · paired-end FASTQ"
-        assert new.rail.language_switch.current() == "en"
-        assert ui_state.load_language() == "en"
-    finally:
-        close_all()
-
-
-def test_mode_and_window_are_saved_and_restored(
-    app: QApplication, state_file: Path, patched_ref: Path
-) -> None:
-    window = MainWindow(fake_info())
-    window.show()
-    window.select_mode("sanger")
-    window.close()
-    assert ui_state.load_mode() == "sanger"
-    assert ui_state.load_window() is not None
-    again = MainWindow(fake_info())
-    try:
-        assert again.current_mode == "sanger"
-        assert again.stack.currentWidget() is again.pages["sanger"]
-    finally:
-        close_all()
-
-
-def test_running_page_updates_title_rail_and_language_switch(
-    app: QApplication, state_file: Path, patched_ref: Path
-) -> None:
-    window = MainWindow(fake_info())
-    try:
-        page = window.pages["ngs"]
-        other = window.pages["sanger"]
-        seen: list[str | None] = []
-        with (
-            mock.patch.object(other, "on_other_mode_running", side_effect=seen.append),
-            mock.patch.object(page, "is_running", return_value=True),
-        ):
-            page.running_changed.emit(True)
-            page.progress_changed.emit(0.42)
-            assert window.windowTitle().startswith("42% · NGS - Trim2Sort")
-            assert seen == ["NGS"]
-            assert not window.rail.language_switch.isEnabled()
-            assert window.rail.language_switch.toolTip() == "分析進行中不能切換語言"
-            assert window.rail.items["ngs"].running
-        with (
-            mock.patch.object(other, "on_other_mode_running", side_effect=seen.append),
-            mock.patch.object(page, "is_running", return_value=False),
-        ):
-            page.running_changed.emit(False)
-            assert window.windowTitle() == main_window.get_window_title("Trim2Sort")
-            assert seen == ["NGS", None]
-            assert window.rail.language_switch.isEnabled()
-    finally:
-        close_all()
 
 
 # --- 錯誤框附版本標示 ---
@@ -673,11 +632,740 @@ def test_log_panel_wraps_long_lines(app: QApplication) -> None:
     assert panel.edit.lineWrapMode() == QPlainTextEdit.LineWrapMode.WidgetWidth
 
 
-def test_missing_ref_is_two_short_lines_not_one_long_sentence(app: QApplication) -> None:
-    """窄欄裡一整句會斷在「中文名」中間: 拆成狀態行與說明行"""
-    status = classify_ref("", None)
-    assert (status.text, status.second_line) == ("找不到對照表", "結果不會有中文名")
-    card = RefTableCard()
-    card.set_ref("", None, manual=False)
-    assert card.status_label.text() == "找不到對照表"
-    assert card.date_label.text() == "結果不會有中文名" and not card.date_label.isHidden()
+# --- 主視窗: 共用設定 ---
+
+
+@pytest.fixture
+def patched_ref(tmp_path: Path) -> Iterator[Path]:
+    ref = tmp_path / "ref_20261212.xlsx"
+    ref.write_bytes(b"")
+    with (
+        mock.patch.object(main_window, "find_latest_ref_file", lambda: str(ref)),
+        mock.patch.object(main_window, "read_reference_date", lambda _p: datetime.now()),
+    ):
+        yield ref
+
+
+def close_all() -> None:
+    for window in list(MainWindow._alive):
+        window._rebuilding = True  # 測試收尾: 不跳確認框
+        window.close()
+    QCoreApplication.processEvents()
+
+
+@pytest.fixture
+def window(app: QApplication, state_file: Path, patched_ref: Path) -> Iterator[MainWindow]:
+    win = MainWindow(fake_info())
+    win.setGeometry(20, 20, 1040, 660)
+    win.show()
+    QCoreApplication.processEvents()
+    yield win
+    close_all()
+
+
+def ngs(win: MainWindow) -> PlaceholderPage:
+    page = win.pages["ngs"]
+    assert isinstance(page, PlaceholderPage)
+    return page
+
+
+def resize_and_settle(win: MainWindow, width: int, height: int) -> None:
+    win.resize(width, height)
+    for _ in range(3):
+        QCoreApplication.processEvents()
+
+
+# --- 介面: Shell 與頁面 ---
+
+PAGE_API = (
+    "mode_title",
+    "tabs",
+    "current_tab",
+    "set_current_tab",
+    "header_fact",
+    "content_width",
+    "bottom_bar",
+    "say",
+    "set_compact",
+    "show_toast",
+    "is_running",
+    "request_stop",
+    "on_other_mode_running",
+    "on_ref_changed",
+)
+PAGE_SIGNALS = (
+    "running_changed",
+    "progress_changed",
+    "finished",
+    "tabs_changed",
+    "header_changed",
+    "say_changed",
+)
+SHELL_API = (
+    "show_log",
+    "copy_diagnostics",
+    "current_ref_path",
+    "ref_status",
+    "change_ref",
+    "open_supplement",
+    "supplement_count",
+    "tool_statuses",
+    "open_guide",
+    "is_compact",
+)
+
+
+def test_page_and_shell_interface_is_complete() -> None:
+    for name in PAGE_API:
+        assert callable(getattr(AnalysisPageBase, name)), name
+    for name in PAGE_SIGNALS:
+        assert hasattr(AnalysisPageBase, name), name
+    shell_members = {n for n in vars(Shell) if not n.startswith("_")}
+    assert shell_members == set(SHELL_API), "Shell 的成員與文件列的不同: 改了介面要一起改這裡"
+    for name in SHELL_API:
+        assert callable(getattr(MainWindow, name)), name
+
+
+def test_base_methods_are_abstract() -> None:
+    page = AnalysisPageBase.__new__(AnalysisPageBase)
+    for name in PAGE_API:
+        method = getattr(page, name)
+        args = (0,) if name in {"set_compact", "show_toast", "set_current_tab"} else ()
+        if name == "on_other_mode_running":
+            args = (None,)
+        with pytest.raises(NotImplementedError):
+            method(*args)
+
+
+# --- 側邊欄 ---
+
+
+def test_nav_items_follow_page_tabs(window: MainWindow) -> None:
+    page = ngs(window)
+    rail = window.rail
+    assert rail.tab_keys == [TAB_ANALYSIS, TAB_RESULTS]
+    assert [rail.item(k).text() for k in rail.tab_keys] == ["分析", "結果"]
+    assert not rail.item(TAB_RESULTS).isEnabled(), "沒有結果時停用"
+    assert rail.item(TAB_RESULTS).count is None
+    assert rail.item(TAB_ANALYSIS).selected and not rail.item(TAB_RESULTS).selected
+    page.set_result_count(10)
+    assert rail.item(TAB_RESULTS).isEnabled() and rail.item(TAB_RESULTS).count == 10
+    page.set_current_tab(TAB_RESULTS)
+    assert rail.item(TAB_RESULTS).selected and not rail.item(TAB_ANALYSIS).selected
+    assert window.header.crumb == ("NGS", "結果")
+    assert not rail.item(TAB_ANALYSIS).running
+
+
+def test_running_shows_yellow_dot_and_disables_results_and_switch(window: MainWindow) -> None:
+    page = ngs(window)
+    page.set_result_count(10)
+    rail = window.rail
+    assert rail.switch_item.isEnabled()
+    page.set_running(True)
+    assert rail.item(TAB_ANALYSIS).running
+    assert not rail.item(TAB_RESULTS).isEnabled(), "執行中結果停用"
+    assert not rail.switch_item.isEnabled(), "執行中切換入口停用"
+    image = rail.item(TAB_ANALYSIS).grab().toImage()
+    dot = image.pixelColor(image.width() - 16 - 1, image.height() // 2)
+    assert dot.name().upper() == tokens.BRAND_YELLOW
+    page.set_running(False)
+    assert not rail.item(TAB_ANALYSIS).running and rail.switch_item.isEnabled()
+
+
+def test_clicking_a_nav_item_switches_the_page_tab(window: MainWindow) -> None:
+    page = ngs(window)
+    page.set_result_count(3)
+    QTest.mouseClick(window.rail.item(TAB_RESULTS), Qt.MouseButton.LeftButton)
+    assert page.current_tab() == TAB_RESULTS
+    QTest.mouseClick(window.rail.item(TAB_ANALYSIS), Qt.MouseButton.LeftButton)
+    assert page.current_tab() == TAB_ANALYSIS
+
+
+def test_disabled_nav_item_ignores_clicks(window: MainWindow) -> None:
+    QTest.mouseClick(window.rail.item(TAB_RESULTS), Qt.MouseButton.LeftButton)
+    assert ngs(window).current_tab() == TAB_ANALYSIS
+
+
+def test_mode_switch_entry_and_shortcuts(window: MainWindow) -> None:
+    rail = window.rail
+    assert window.current_mode == "ngs", "啟動進 NGS"
+    assert rail.title_label.text() == "NGS 分析"
+    assert rail.switch_item.text() == "切換到 Sanger"
+    QTest.mouseClick(rail.switch_item, Qt.MouseButton.LeftButton)
+    assert window.current_mode == "sanger"
+    assert window.stack.currentWidget() is window.scrolls["sanger"]
+    assert rail.title_label.text() == "Sanger 分析"
+    assert rail.switch_item.text() == "切換到 NGS"
+    assert window.header.crumb[0] == "Sanger"
+    assert {s.key().toString() for s in window._shortcuts} == {"Ctrl+1", "Ctrl+2", "Ctrl+L", "F1"}
+    window.select_mode("ngs")
+    assert window.current_mode == "ngs"
+
+
+def test_mode_cannot_change_while_running(window: MainWindow) -> None:
+    ngs(window).set_running(True)
+    window.select_mode("sanger")
+    assert window.current_mode == "ngs"
+    QTest.mouseClick(window.rail.switch_item, Qt.MouseButton.LeftButton)
+    assert window.current_mode == "ngs"
+
+
+def test_startup_always_opens_ngs_even_if_state_says_sanger(
+    app: QApplication, state_file: Path, patched_ref: Path
+) -> None:
+    state_file.write_text(json.dumps({"mode": "sanger"}), encoding="utf-8")
+    win = MainWindow(fake_info())
+    try:
+        assert win.current_mode == "ngs"
+        assert win.stack.currentWidget() is win.scrolls["ngs"]
+    finally:
+        close_all()
+    assert not hasattr(ui_state, "load_mode"), "沒有使用者的 mode 記錄函式已移除"
+
+
+# --- 蝦虎陪伴區 ---
+
+
+def test_companion_shows_page_say_and_follows_say_changed(window: MainWindow) -> None:
+    page = ngs(window)
+    zone = window.rail.companion
+    assert zone.say == page.say()
+    assert window.rail.mood == Mood.IDLE
+    work = fish_lines.pick_running("ngs", "H", 20.0, 0.0, 0.0)
+    page.set_say(work)
+    assert zone.say is not None and zone.say.mood == Mood.WORK
+    assert zone.say.text == work.text
+    # 換到另一頁時顯示那一頁的句子
+    sanger = window.pages["sanger"]
+    assert isinstance(sanger, PlaceholderPage)
+    sanger.set_say(fish_lines.pick_flow_error())
+    window.select_mode("sanger")
+    assert zone.say is not None and zone.say.mood == Mood.FAIL
+    ngs(window).set_say(fish_lines.pick_cancelled())  # 不是目前頁: 不影響側邊欄
+    assert zone.say.mood == Mood.FAIL
+
+
+def test_companion_crossfades_when_say_changes(app: QApplication) -> None:
+    zone = window_free_zone()
+    zone.set_say(fish_lines.pick_form("ngs", ()), animate=False)
+    assert not zone.fading
+    zone.set_say(fish_lines.pick_flow_error())
+    if theme.animations_enabled():
+        assert zone.fading
+    zone.set_say(fish_lines.pick_flow_error(), animate=False)  # 相同內容: 不重新動畫
+    assert zone.say is not None and zone.say.mood == Mood.FAIL
+
+
+def window_free_zone():
+    from src.ui.rail import CompanionZone
+
+    zone = CompanionZone()
+    zone.resize(tokens.SIZE["sidebar_w"], 300)
+    return zone
+
+
+def test_bitmap_art_loads_all_seven_moods_with_one_scale(app: QApplication) -> None:
+    art = paint.fish_art()
+    assert isinstance(art, BitmapFishArt), "預設美術是點陣圖"
+    ref = art.measure(Mood.IDLE)
+    width = 150.0
+    scale = width / (ref.right - ref.left)
+    assert len(paint.FISH_MOODS) == 7
+    for mood in paint.FISH_MOODS:
+        measure = art.measure(mood)
+        rect = art.bounds(width, mood)
+        # 同一縮放比: 圖的顯示寬 = 原圖寬 * s (與神情無關)
+        assert abs(rect.width() - measure.image.width() * scale) < 1e-6, mood
+        assert abs(rect.height() - measure.image.height() * scale) < 1e-6, mood
+    assert abs(art.aspect - (ref.base - ref.top) / (ref.right - ref.left)) < 1e-9
+
+
+def test_bitmap_art_aligns_every_mood_on_the_stone(app: QApplication) -> None:
+    """石頭水平中心與底邊在七種神情下完全相同 (神情切換時石頭不跳)"""
+    art = paint.fish_art()
+    assert isinstance(art, BitmapFishArt)
+    width = 150.0
+    ref = art.measure(Mood.IDLE)
+    scale = width / (ref.right - ref.left)
+    stones = {}
+    for mood in paint.FISH_MOODS:
+        measure = art.measure(mood)
+        rect = art.bounds(width, mood)
+        stones[mood] = (rect.x() + measure.stone_x * scale, rect.y() + measure.base * scale)
+    first = stones[Mood.IDLE]
+    for mood, (x, y) in stones.items():
+        assert abs(x - first[0]) < 1e-6 and abs(y - first[1]) < 1e-6, f"{mood} 的石頭位置不同"
+    assert abs(first[1] - width * art.aspect) < 1e-6, "石頭底邊貼框底"
+    # idle 的不透明外框水平置中於框
+    idle = art.bounds(width, Mood.IDLE)
+    left = idle.x() + ref.left * scale
+    right = idle.x() + ref.right * scale
+    assert abs(left - 0) < 1e-6 and abs(right - width) < 1e-6
+
+
+def test_companion_placement_centers_fish_and_bubble(window: MainWindow) -> None:
+    zone = window.rail.companion
+    zone.set_say(fish_lines.pick_form("ngs", ()), animate=False)
+    say = zone.say
+    assert say is not None
+    place = zone.placement(say)
+    art = paint.fish_art()
+    assert isinstance(art, BitmapFishArt)
+    ref = art.measure(Mood.IDLE)
+    scale = zone.fish_width / (ref.right - ref.left)
+    # idle 蝦虎整隻水平置中於側邊欄 (側邊欄寬 = 元件寬)
+    center = place.fish.x() + (ref.left + ref.right) / 2 * scale
+    assert abs(center - zone.width() / 2) < 1.0
+    # 石頭底邊 = 元件底邊 - 12 (元件底邊就是頁尾上緣)
+    base = place.fish.y() + ref.base * scale
+    assert abs(base - (zone.height() - tokens.SIZE["goby_bottom"])) < 1.0
+    # 泡泡水平置中、不超過最大寬、底邊在蝦虎圖頂上方 4
+    assert abs(place.bubble.center().x() - zone.width() / 2) < 1.0
+    assert place.bubble.width() <= tokens.SIZE["sidebar_w"] - 2 * tokens.SIZE["sidebar_pad"]
+    assert abs(place.bubble.bottom() - (place.fish.top() - tokens.SIZE["bubble_gap"])) < 1e-6
+    assert (
+        tokens.SIZE["bubble_tail_min_pct"] / 100
+        <= place.tail
+        <= tokens.SIZE["bubble_tail_max_pct"] / 100
+    )
+
+
+def test_goby_gets_smaller_in_short_windows(window: MainWindow) -> None:
+    assert window.rail.companion.fish_width == tokens.SIZE["goby_w"]
+    resize_and_settle(window, 1000, 560)
+    assert window.rail.companion.fish_width == tokens.SIZE["goby_w_small"]
+    resize_and_settle(window, 1000, 700)
+    assert window.rail.companion.fish_width == tokens.SIZE["goby_w"]
+
+
+def test_companion_paints_something_at_the_bottom_of_the_sidebar(window: MainWindow) -> None:
+    window.rail.companion.set_say(fish_lines.pick_form("ngs", ()), animate=False)
+    image = window.rail.companion.grab().toImage()
+    bottom = [
+        image.pixelColor(x, y)
+        for y in range(image.height() - 60, image.height() - 12)
+        for x in range(0, image.width(), 3)
+    ]
+    assert any(c.name().upper() != tokens.SIDEBAR for c in bottom), "蝦虎沒畫出來"
+
+
+# --- 工作區骨架 ---
+
+
+def test_header_shows_page_fact_and_crumb(window: MainWindow) -> None:
+    page = ngs(window)
+    assert window.header.fact == ""
+    page.set_fact("MiFish-U · Q20")
+    assert window.header.fact == "MiFish-U · Q20"
+    assert window.header.crumb == ("NGS", "分析")
+    assert window.header.height() == tokens.SIZE["header_h"]
+
+
+def test_content_column_width_and_centering_rules(window: MainWindow) -> None:
+    resize_and_settle(window, 1040, 660)
+    x0, width = window.content_column()
+    assert width == min(tokens.SIZE["col_form"], window.scrolls["ngs"].viewport().width() - 48)
+    assert x0 == (window.scrolls["ngs"].viewport().width() - width) // 2
+    page = window.pages["ngs"]
+    assert page.width() == width, "頁面寬 = 內容欄寬"
+    assert page.mapTo(window.work, QPoint(0, 0)).x() == x0, "頁面左緣 = 內容欄左緣 (置中)"
+    ngs(window).set_result_count(1)
+    ngs(window).set_current_tab(TAB_RESULTS)
+    resize_and_settle(window, 1500, 700)
+    x0, width = window.content_column()
+    assert width == tokens.SIZE["col_wide"], "結果頁內容欄 960"
+    resize_and_settle(window, 900, 600)
+    x0, width = window.content_column()
+    assert width == window.scrolls["ngs"].viewport().width() - 2 * tokens.SIZE["col_margin"]
+    page = window.pages["ngs"]
+    assert page.width() == width, "頁面固定成內容欄寬"
+
+
+def test_banners_header_and_bottom_bar_align_with_the_content_column(window: MainWindow) -> None:
+    window.add_banner(main_window.BannerSpec("tools", "error", "標題", "細節", "一句說明"))
+    window.add_banner(main_window.BannerSpec("outdated", "warning", "標題二", "", ""))
+    resize_and_settle(window, 1040, 660)
+    x0, width = window.content_column()
+    for banner in window.banners:
+        left = banner.mapTo(window.work, QPoint(0, 0)).x()
+        assert left == x0 and banner.width() == width, "橫幅寬 = 內容欄寬"
+        assert banner.minimumHeight() == tokens.SIZE["banner_h"]
+    bar = window.pages["ngs"].bottom_bar()
+    assert bar.mapTo(window.work, QPoint(0, 0)).x() == x0 and bar.width() == width
+    assert window.header._x0 == x0 and window.header._width == width
+    first, second = window.banners
+    gap = second.mapTo(window.work, QPoint(0, 0)).y() - (
+        first.mapTo(window.work, QPoint(0, 0)).y() + first.height()
+    )
+    assert gap == tokens.SIZE["banner_gap"]
+    first.hide()
+    window._on_banner_dismissed("tools")
+    assert not window.banner_area.isHidden(), "還有一則時橫幅區不收"
+
+
+def test_dismissed_banner_does_not_come_back(window: MainWindow) -> None:
+    spec = main_window.BannerSpec("tools", "error", "t", "", "")
+    window._dismissed.add("tools")
+    window.add_banner(spec)
+    assert window.banners == []
+
+
+def test_bottom_bar_holds_page_bar_with_edge_and_progress_line(window: MainWindow) -> None:
+    page = ngs(window)
+    bar = window.bottom
+    assert bar.height() == tokens.SIZE["bar_h"]
+    assert bar.isAncestorOf(page.bottom_bar())
+    assert bar.fraction is None
+    page.progress_changed.emit(0.5)
+    bar.set_progress(0.5, animate=False)
+    assert bar.fraction == 0.5
+    image = bar.grab().toImage()
+    yellow = [
+        x
+        for x in range(image.width())
+        if image.pixelColor(x, 0).name().upper() == tokens.BRAND_YELLOW
+    ]
+    assert abs(len(yellow) - image.width() * 0.5) <= 2, "進度線長度 = 寬 * 進度"
+    assert image.pixelColor(image.width() - 1, 0).name().upper() == tokens.EDGE
+    assert image.pixelColor(10, 2).name().upper() == tokens.BG, "進度線只有 2px"
+    page.running_changed.emit(False)
+    assert bar.fraction is None
+
+
+def test_log_panel_toggle_and_height_rule(window: MainWindow) -> None:
+    resize_and_settle(window, 1040, 660)
+    assert not window.log_panel.is_open
+    window.show_log(animate=False)
+    assert window.log_panel.is_open and window.log_panel.height() == tokens.SIZE["log_h"]
+    window.show_log(animate=False)
+    assert not window.log_panel.is_open, "show_log 是開關"
+    resize_and_settle(window, 900, 540)
+    window.show_log(animate=False)
+    assert window.log_panel.height() == tokens.SIZE["log_h_short"], "剩餘可視高不足時用 160"
+    assert window.log_panel.parentWidget() is window.work
+    layout = window.work.layout()
+    assert layout is not None
+    assert layout.indexOf(window.log_panel) + 1 == layout.indexOf(window.bottom), (
+        "Log 在底部列正上方"
+    )
+
+
+def test_log_panel_aligns_to_the_wide_column(window: MainWindow) -> None:
+    resize_and_settle(window, 1040, 660)
+    window.show_log(animate=False)
+    resize_and_settle(window, 1040, 661)
+    margin = window.log_panel._layout.contentsMargins().left()
+    expected = (window.work.width() - (window.work.width() - 48)) // 2
+    assert margin == max(24, expected)
+
+
+def test_compact_mode_follows_visible_content_height(window: MainWindow) -> None:
+    seen: list[bool] = []
+    page = ngs(window)
+    with mock.patch.object(page, "set_compact", side_effect=seen.append):
+        resize_and_settle(window, 1040, 660)
+        assert not window.is_compact()
+        resize_and_settle(window, 1093, 545)
+        assert window.is_compact() and seen[-1] is True
+        resize_and_settle(window, 1040, 660)
+        window.show_log(animate=False)  # 開 Log 也會壓成緊湊
+        QCoreApplication.processEvents()
+        assert window.is_compact()
+        window.show_log(animate=False)
+        QCoreApplication.processEvents()
+        assert not window.is_compact() and seen[-1] is False
+    sanger = window.pages["sanger"]
+    with mock.patch.object(sanger, "set_compact") as notified:
+        resize_and_settle(window, 900, 540)
+        notified.assert_called_with(True)  # 每一頁都會收到通知
+
+
+def test_page_toast_is_shown_by_the_page(window: MainWindow) -> None:
+    window.toast("文字")
+    assert ngs(window).toasts == ["文字"]
+    window.copy_diagnostics()
+    assert ngs(window).toasts[-1] == "已複製診斷資訊"
+    assert QApplication.clipboard().text()
+
+
+# --- 頁尾與選單 ---
+
+
+def test_footer_version_dot_and_icon_buttons(window: MainWindow) -> None:
+    footer = window.rail.footer
+    assert footer.version_button.text() == "v4.5.0"
+    assert footer.height() == tokens.SIZE["footer_h"]
+    assert (footer.help_button.width(), footer.help_button.height()) == (28, 28)
+    assert footer.help_button.toolTip() == footer.help_button.accessibleName() == "使用說明"
+    assert footer.language_button.toolTip() == footer.language_button.accessibleName() == "語言"
+    assert (
+        footer.language_button.geometry().right() + 1
+        == footer.width() - tokens.SIZE["footer_right"]
+    )
+    image = footer.version_button.grab().toImage()
+    dots = {image.pixelColor(x, image.height() // 2).name().upper() for x in range(image.width())}
+    assert tokens.SUCCESS in dots
+
+
+def test_footer_dot_turns_red_when_a_tool_fails(
+    app: QApplication, state_file: Path, patched_ref: Path
+) -> None:
+    win = MainWindow(fake_info("not found"))
+    win.show()
+    try:
+        image = win.rail.footer.version_button.grab().toImage()
+        dots = {
+            image.pixelColor(x, image.height() // 2).name().upper() for x in range(image.width())
+        }
+        assert tokens.ERROR in dots and tokens.SUCCESS not in dots
+        menu = win.build_version_menu()
+        notes = [e for e in menu.entries() if e.kind == "note"]
+        assert notes[-1].dot == tokens.ERROR and "vsearch" in notes[-1].title
+    finally:
+        close_all()
+
+
+def test_version_menu_entries_and_width(window: MainWindow) -> None:
+    menu = window.build_version_menu()
+    kinds = [(e.kind, e.key) for e in menu.entries()]
+    assert kinds == [
+        ("note", ""),
+        ("note", ""),
+        ("separator", ""),
+        ("item", "changelog"),
+        ("item", "report"),
+        ("separator", ""),
+        ("item", "log"),
+    ]
+    assert menu.entries()[1].dot == tokens.SUCCESS
+    assert menu.entries()[-1].shortcut == "Ctrl+L"
+    assert menu.body_size().width() >= tokens.SIZE["menu_version_w"]
+    assert any("v4.5.0" in e.title for e in menu.entries() if e.kind == "note")
+
+
+def test_version_menu_actions(window: MainWindow) -> None:
+    with (
+        mock.patch.object(window, "open_changelog") as changelog,
+        mock.patch.object(window, "copy_diagnostics") as report,
+    ):
+        window._on_version_action("changelog")
+        window._on_version_action("report")
+    changelog.assert_called_once()
+    report.assert_called_once()
+    window._on_version_action("log")
+    assert window.log_panel.is_open
+
+
+def test_menus_open_upward_from_the_footer(window: MainWindow, no_motion: None) -> None:
+    window._show_version_menu()
+    menu = window._menus[0]
+    assert menu.isVisible()
+    anchor = window.rail.version_anchor
+    top_of_anchor = anchor.mapToGlobal(QPoint(0, 0)).y()
+    body_bottom = menu.mapToGlobal(QPoint(0, 0)).y() + menu.height() - 20  # 扣陰影留邊
+    assert body_bottom <= top_of_anchor, "向上展開: 選單在觸發鈕上方"
+    menu.hide()
+    window._show_language_menu()
+    lang = window._menus[0]
+    anchor = window.rail.language_anchor
+    body_right = lang.mapToGlobal(QPoint(0, 0)).x() + lang.width() - 20
+    assert abs(body_right - (anchor.mapToGlobal(QPoint(0, 0)).x() + anchor.width())) <= 1, (
+        "右緣對齊地球鈕"
+    )
+    assert lang.body_size().width() == tokens.SIZE["menu_language_w"]
+    lang.hide()
+
+
+@pytest.fixture
+def no_motion(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(theme, "animations_enabled", lambda: False)
+
+
+def test_language_menu_lists_languages_with_current_checked(window: MainWindow) -> None:
+    entries = window.build_language_menu().entries()
+    assert [(e.key, e.title, e.checked) for e in entries] == [
+        ("zh", "中文", True),
+        ("en", "English", False),
+    ]
+
+
+def test_language_switch_rebuilds_window_in_english(
+    app: QApplication, state_file: Path, patched_ref: Path
+) -> None:
+    win = MainWindow(fake_info())
+    win.show()
+    assert win.rail.title_label.text() == "NGS 分析"
+    win._on_language_selected("en")
+    try:
+        assert len(MainWindow._alive) == 1
+        new = MainWindow._alive[0]
+        assert new is not win
+        assert new.rail.title_label.text() == "NGS analysis"
+        assert [new.rail.item(k).text() for k in new.rail.tab_keys] == ["Analysis", "Results"]
+        assert new.rail.switch_item.text() == "Switch to Sanger"
+        assert new.rail.footer.help_button.toolTip() == "Guide"
+        assert new.rail.footer.language_button.toolTip() == "Language"
+        assert new.header.crumb == ("NGS", "Analysis")
+        assert new.rail.companion.say is not None
+        assert new.rail.companion.say.text == "Start at step 1: pick a database."
+        entries = new.build_version_menu().entries()
+        assert [e.title for e in entries if e.kind == "item"] == [
+            "Changelog",
+            "Report a problem",
+            "Show Log",
+        ]
+        assert [e.checked for e in new.build_language_menu().entries()] == [False, True]
+        assert ui_state.load_language() == "en"
+    finally:
+        close_all()
+
+
+def test_language_switch_is_refused_while_running(window: MainWindow) -> None:
+    page = ngs(window)
+    page.set_running(True)
+    window._on_language_selected("en")
+    assert i18n.get_language() == "zh"
+    assert page.toasts[-1] == "分析進行中不能切換語言"
+    assert MainWindow._alive == [window]
+
+
+# --- tooltip 允許清單 (規格 §8) ---
+
+ALLOWED_TOOLTIP_TYPES = (IconButton,)  # 純圖示鈕的名稱; 被省略的文字由頁面自己負責
+
+
+def all_widgets(root: QWidget) -> list[QWidget]:
+    return [root, *root.findChildren(QWidget)]
+
+
+def test_only_icon_buttons_have_tooltips(window: MainWindow) -> None:
+    window.add_banner(main_window.BannerSpec("tools", "error", "標題", "細節", "說明"))
+    window.show_log(animate=False)
+    with_tip = [w for w in all_widgets(window) if w.toolTip()]
+    assert with_tip, "沒有任何 tooltip: 這個測試沒有在量"
+    for widget in with_tip:
+        assert isinstance(widget, ALLOWED_TOOLTIP_TYPES), f"{type(widget).__name__} 不該有 tooltip"
+        assert widget.toolTip() == widget.accessibleName()
+    names = {w.toolTip() for w in with_tip}
+    assert names == {"使用說明", "語言"}, "關閉橫幅等圖示鈕的名稱只給無障礙, 不顯示"
+    menu = window.build_version_menu()
+    assert all(w.toolTip() == "" for w in all_widgets(menu))
+
+
+# --- 執行中: 標題、提醒、確認框 ---
+
+
+def test_running_page_updates_title_progress_and_alert(window: MainWindow) -> None:
+    page = ngs(window)
+    other = window.pages["sanger"]
+    seen: list[str | None] = []
+    with (
+        mock.patch.object(other, "on_other_mode_running", side_effect=seen.append),
+        mock.patch.object(QApplication, "alert") as alert,
+    ):
+        page.set_running(True)
+        page.progress_changed.emit(0.42)
+        assert window.windowTitle().startswith("42% · NGS 分析 - Trim2Sort")
+        assert seen == ["NGS 分析"]
+        assert window.bottom.fraction == 0.42
+        page.finished.emit(True)
+        alert.assert_called_once_with(window)
+        page.finished.emit(False)
+        assert alert.call_count == 1, "取消不提醒"
+        page.set_running(False)
+    assert window.windowTitle() == main_window.get_window_title("Trim2Sort")
+    assert seen == ["NGS 分析", None]
+    assert window.bottom.fraction is None
+
+
+def test_closing_while_running_asks_first(window: MainWindow) -> None:
+    page = ngs(window)
+    page.set_running(True)
+    stops: list[bool] = []
+    with (
+        mock.patch.object(page, "request_stop", side_effect=lambda: stops.append(True)),
+        mock.patch.object(window, "_confirm_stop", return_value=False) as ask,
+    ):
+        event = QCloseEvent()
+        window.closeEvent(event)
+        ask.assert_called_once()
+        assert not event.isAccepted() and stops == [], "選繼續分析: 視窗不關、不停止"
+    with (
+        mock.patch.object(page, "request_stop", side_effect=lambda: stops.append(True)),
+        mock.patch.object(window, "_confirm_stop", return_value=True),
+    ):
+        event = QCloseEvent()
+        window.closeEvent(event)
+        assert event.isAccepted() and stops == [True]
+
+
+def test_closing_when_idle_does_not_ask(window: MainWindow) -> None:
+    with mock.patch.object(window, "_confirm_stop") as ask:
+        event = QCloseEvent()
+        window.closeEvent(event)
+        ask.assert_not_called()
+        assert event.isAccepted()
+
+
+# --- 對照表與補充表 ---
+
+
+def test_ref_status_change_ref_and_notification(window: MainWindow, tmp_path: Path) -> None:
+    status = window.ref_status()
+    assert status.state == RefState.OK and status.filename == "ref_20261212.xlsx"
+    assert not status.manual
+    other = tmp_path / "ref_custom.xlsx"
+    other.write_bytes(b"")
+    page = window.pages["sanger"]
+    with (
+        mock.patch.object(
+            main_window.QFileDialog, "getOpenFileName", return_value=(str(other), "")
+        ),
+        mock.patch.object(page, "on_ref_changed") as changed,
+    ):
+        window.change_ref()
+    changed.assert_called_once()
+    assert window.current_ref_path() == str(other)
+    assert window.ref_status().manual and window.ref_status().filename == "ref_custom.xlsx"
+    with mock.patch.object(main_window.QFileDialog, "getOpenFileName", return_value=("", "")):
+        window.change_ref()
+    assert window.current_ref_path() == str(other), "取消選擇不改"
+
+
+def test_supplement_count_distinguishes_missing_from_empty(tmp_path: Path) -> None:
+    import pandas as pd
+
+    path = tmp_path / "custom_ref.xlsx"
+    assert count_supplement_rows(path) is None, "檔案不存在不是 0 筆"
+    pd.DataFrame({"Scientific_name": []}).to_excel(path, index=False)
+    assert count_supplement_rows(path) == 0
+    pd.DataFrame({"Scientific_name": ["A b", "", None, "C d"]}).to_excel(path, index=False)
+    assert count_supplement_rows(path) == 2
+    pd.DataFrame({"other": ["x"]}).to_excel(path, index=False)
+    assert count_supplement_rows(path) is None, "沒有 Scientific_name 欄: 讀不出來"
+    path.write_bytes(b"not excel")
+    assert count_supplement_rows(path) is None
+
+
+def test_open_supplement_creates_and_notifies(
+    window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "custom_ref.xlsx"
+    monkeypatch.setattr(main_window, "get_user_ref_path", lambda: path)
+    opened: list[Path] = []
+    monkeypatch.setattr(main_window.os, "startfile", opened.append, raising=False)
+    with mock.patch.object(window.pages["ngs"], "on_ref_changed") as changed:
+        window.open_supplement()
+    assert path.exists() and opened == [path]
+    changed.assert_called_once()
+    assert ngs(window).toasts[-1] == "已建立補充表"
+    assert window.supplement_count() == 0
+
+
+# --- 視窗大小 ---
+
+
+def test_sidebar_does_not_need_to_collapse_at_the_minimum_width() -> None:
+    """規格 §1: 最小視窗寬 < 860 時側邊欄要縮成 56 寬圖示條 (尚未實作); 守住最小寬不低於它"""
+    assert tokens.SIZE["window_min_w"] >= tokens.SIZE["sidebar_collapse_below"]
+    assert tokens.SIZE["sidebar_w"] == 200

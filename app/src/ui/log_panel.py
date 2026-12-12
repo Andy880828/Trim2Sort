@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
 
 from src.ui import theme, tokens
 from src.ui.tokens import SIZE, SPACE
-from src.ui.widgets import label, text_button
+from src.ui.widgets import Button, ButtonKind, label
 from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import get_log_file
@@ -25,7 +25,7 @@ MAX_LINES = 5000
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
 LOG_DATE_FORMAT = "%H:%M:%S"
 
-# 紀錄等級 → 文字顏色 (INFO 以下用一般文字色)
+# 紀錄等級 → 文字顏色 (INFO 以下用次要文字色)
 LEVEL_COLORS: dict[int, str] = {logging.WARNING: tokens.WARNING, logging.ERROR: tokens.ERROR}
 
 
@@ -35,7 +35,7 @@ def color_for_level(levelno: int) -> str:
         return LEVEL_COLORS[logging.ERROR]
     if levelno >= logging.WARNING:
         return LEVEL_COLORS[logging.WARNING]
-    return tokens.INK
+    return tokens.TEXT_MUTED
 
 
 class _Bridge(QObject):
@@ -79,9 +79,10 @@ class QtLogHandler(logging.Handler):
 
 
 class LogPanel(QWidget):
-    """Log 面板: 標題列 (執行紀錄、截斷說明、開啟 log 檔、複製) 加唯讀文字區
+    """Log 面板: 標題列 (Log、截斷說明、複製、開啟 log 檔、收合) 加唯讀文字區
 
-    open_changed(bool): 展開或收合後發出。展開高度 SIZE["log_h"]; set_open 預設做高度動畫。
+    open_changed(bool): 展開或收合後發出。展開高度由主視窗用 set_target_height 給 (規格 §1:
+    200, 剩餘內容可視高不足時 160); set_open 預設做高度動畫。左右內距由主視窗依內容欄設定。
     """
 
     open_changed = Signal(bool)
@@ -93,20 +94,28 @@ class LogPanel(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._open = False
         self._lines = 0
+        self._target = SIZE["log_h"]
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE["xxl"], SPACE["sm"], SPACE["xxl"], SPACE["sm"])
-        layout.setSpacing(SPACE["xs"])
+        self._layout = QVBoxLayout(self)
+        layout = self._layout
+        layout.setContentsMargins(
+            SPACE["xxl"], SIZE["log_pad_top"], SPACE["xxl"], SIZE["log_bottom"]
+        )
+        layout.setSpacing(SIZE["log_gap"])
         header = QHBoxLayout()
-        header.setSpacing(SPACE["sm"])
-        self.title_label = label(tr("執行紀錄"), "section")
-        self.note_label = label("", "small")
-        self.open_button = text_button(tr("開啟 log 檔"), "folder")
-        self.copy_button = text_button(tr("複製"), "copy")
+        header.setSpacing(SIZE["log_gap"])
+        self.title_label = label("Log", "title")
+        self.note_label = label("", "meta")
+        self.copy_button = Button(tr("複製"), ButtonKind.GHOST, "copy")
+        self.open_button = Button(tr("開啟 log 檔"), ButtonKind.GHOST, "open")
+        self.collapse_button = Button(tr("收合"), ButtonKind.GHOST, "chev_d")
+        for button in (self.copy_button, self.open_button, self.collapse_button):
+            button.setFixedHeight(SIZE["log_head_h"])
         header.addWidget(self.title_label)
         header.addWidget(self.note_label, 1)
-        header.addWidget(self.open_button)
         header.addWidget(self.copy_button)
+        header.addWidget(self.open_button)
+        header.addWidget(self.collapse_button)
         layout.addLayout(header)
 
         self.edit = QPlainTextEdit()
@@ -118,9 +127,10 @@ class LogPanel(QWidget):
 
         self.open_button.clicked.connect(self.open_log_file)
         self.copy_button.clicked.connect(self.copy_all)
+        self.collapse_button.clicked.connect(lambda: self.set_open(False))
 
         self._anim = QVariantAnimation(self)
-        self._anim.setEasingCurve(theme.EASE_OUT)
+        self._anim.setEasingCurve(theme.OUT_CUBIC)
         self._anim.valueChanged.connect(self._set_height)
         self._anim.finished.connect(self._on_anim_finished)
 
@@ -188,12 +198,22 @@ class LogPanel(QWidget):
             self.setMinimumHeight(value)
             self.setMaximumHeight(value)
 
+    def set_column_margin(self, margin: int) -> None:
+        """左右內距 (讓標題與文字框對齊內容欄)"""
+        self._layout.setContentsMargins(margin, SIZE["log_pad_top"], margin, SIZE["log_bottom"])
+
+    def set_target_height(self, height: int) -> None:
+        """展開時的高度; 已展開時立即套用"""
+        self._target = height
+        if self._open and self._anim.state() != QVariantAnimation.State.Running:
+            self._set_height(height)
+
     def set_open(self, open_: bool, animate: bool = True) -> None:
         """展開或收合; animate=False (鍵盤觸發) 時直接切換"""
         if open_ == self._open:
             return
         self._open = open_
-        target = SIZE["log_h"] if open_ else 0
+        target = self._target if open_ else 0
         ms = theme.motion_ms("log_open" if open_ else "log_close") if animate else 0
         self._anim.stop()
         if open_:

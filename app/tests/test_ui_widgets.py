@@ -20,7 +20,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -30,17 +30,12 @@ from src.ui.paint import FishMood
 from src.ui.theme import apply_theme
 from src.ui.widgets import (
     Banner,
-    Bubble,
     Button,
     ButtonKind,
-    FishLine,
-    FishView,
     GroupCard,
     IconButton,
     PathField,
     PopupMenu,
-    SegControl,
-    ShadowHost,
 )
 from src.utils import i18n
 from src.utils.translations import EN
@@ -86,15 +81,14 @@ def contrast(a: str, b: str) -> float:
 
 
 SPEC_PAIRS = [
-    (tokens.INK, tokens.SURFACE, 17.9),
-    (tokens.TEXT_FAINT, tokens.SURFACE, 5.2),
-    (tokens.INK, tokens.SEG_TRACK, 14.2),
-    (tokens.INK, tokens.BRAND_YELLOW, 12.7),
-    (tokens.INK, tokens.YELLOW_HOVER, 14.1),
-    (tokens.INK, tokens.YELLOW_PRESS, 10.7),
-    (tokens.INK, tokens.BUBBLE, 16.1),
-    (tokens.SUCCESS, tokens.SURFACE, 6.5),
-    (tokens.INPUT_EDGE, tokens.SURFACE, 3.05),
+    (tokens.INK, tokens.PANEL, 14.0),
+    (tokens.TEXT_FAINT, tokens.PANEL, 5.5),
+    (tokens.ON_YELLOW, tokens.BRAND_YELLOW, 12.7),
+    (tokens.ON_YELLOW, tokens.YELLOW_HOVER, 14.1),
+    (tokens.ON_YELLOW, tokens.YELLOW_PRESS, 10.2),
+    (tokens.BUBBLE_TEXT, tokens.BUBBLE, 11.6),
+    (tokens.SUCCESS, tokens.PANEL, 9.1),
+    (tokens.INPUT_EDGE, tokens.PANEL, 3.6),
 ]
 
 
@@ -106,7 +100,7 @@ def test_spec_contrast_values(fg: str, bg: str, expected: float) -> None:
 
 def test_text_tokens_meet_wcag_on_their_backgrounds() -> None:
     for fg in (tokens.INK, tokens.TEXT_FAINT, tokens.SUCCESS, tokens.WARNING, tokens.ERROR):
-        assert contrast(fg, tokens.SURFACE) >= 4.5, fg
+        assert contrast(fg, tokens.PANEL) >= 4.5, fg
     assert contrast(tokens.TEXT_FAINT, tokens.BG) >= 4.5
 
 
@@ -149,11 +143,11 @@ for text in "123456789ABCDEFGHI":
     image2.fill(QColor("white"))
     painter = QPainter(image2)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    paint.ink_text(painter, 30, 30, text, 14, tokens.INK)
+    paint.ink_text(painter, 30, 30, text, 14, tokens.ON_YELLOW)
     painter.end()
     result["ink"][text] = dark_center(image2, 30, 30, 30)
 
-widths = [578, 640]  # 內容欄 640、小魚 44 的泡泡最大寬; 空白大插圖用整欄寬
+widths = [168]  # 側邊欄泡泡最大寬 (側邊欄寬 − 2 × 16)
 for language in ("zh", "en"):
     i18n.set_language(language)
     for line_id in fish_lines.LINES:
@@ -161,8 +155,8 @@ for language in ("zh", "en"):
         for width in widths:
             lines = paint.bubble_lines(text, width)
             joined = "".join(lines) if not text.isascii() else " ".join(lines)
-            full = paint.wrap(text, width - 2 * 12, 13, 600)
-            result["bubble"][f"{language}:{line_id}:{width}"] = [len(full), joined == text]
+            full = paint.wrap(text, width - 2 * 12, 13, 400)
+            result["bubble"][f"{language}:{line_id}:{width}"] = [len(full), joined.replace(" ", "") == text.replace(" ", "")]
 print("RESULT=" + json.dumps(result))
 """
 
@@ -200,101 +194,26 @@ def test_badge_and_ink_text_are_centered_within_one_pixel(
             assert offset <= 1.0, f"{key} {text}: 偏離圓心 {offset:.2f}px"
 
 
-def test_every_fish_line_fits_two_bubble_lines_in_both_languages(
+def test_every_fish_line_fits_the_bubble_in_both_languages(
     real_font_result: dict[str, dict],
 ) -> None:
-    """全部小魚句子 (中英文) 在最小內容欄下排得進泡泡的 2 行, 沒有被省略"""
+    """全部蝦虎句子 (中英文) 在側邊欄泡泡的最大寬下排得進最多行數, 沒有被省略"""
     found = real_font_result["bubble"]
-    assert len(found) == len(fish_lines.LINES) * 2 * 2
+    assert len(found) == len(fish_lines.LINES) * 2
     for key, (rows, intact) in found.items():
         assert rows <= tokens.SIZE["bubble_max_lines"], f"{key}: 要 {rows} 行"
         assert intact, f"{key}: 被省略了"
 
 
-def test_bubble_lines_never_exceed_two_and_elide_the_rest(app: QApplication) -> None:
+def test_bubble_lines_never_exceed_the_limit_and_elide_the_rest(app: QApplication) -> None:
     text = "很長的一句話" * 60
     lines = paint.bubble_lines(text, 300)
-    assert paint.text_width("很", 13, 600) > 0, "字型寬度為 0: 這個測試沒有意義"
+    assert paint.text_width("很", 13, 400) > 0, "字型寬度為 0: 這個測試沒有意義"
     assert len(lines) == tokens.SIZE["bubble_max_lines"]
     assert lines[-1].endswith("…")
 
 
-# --- 小魚 ---
-
-
-def render_fish(mood: str, extras: bool = True) -> QImage:
-    image = QImage(120, 80, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(QColor("white"))
-    painter = QPainter(image)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    paint.fish(painter, 6, 12, 84, mood, extras)
-    painter.end()
-    return image
-
-
-def test_all_seven_moods_draw_and_differ(app: QApplication) -> None:
-    images = {mood: render_fish(mood) for mood in paint.FISH_MOODS}
-    assert len(images) == 7
-    for mood, image in images.items():
-        dark = sum(
-            1
-            for y in range(image.height())
-            for x in range(image.width())
-            if QColor(image.pixel(x, y)).lightness() < 128
-        )
-        assert dark > 100, f"{mood} 畫不出東西"
-    moods = list(images)
-    for i, a in enumerate(moods):
-        for b in moods[i + 1 :]:
-            assert images[a] != images[b], f"{a} 與 {b} 畫得一模一樣"
-
-
-def test_small_fish_drop_bubbles_and_sparkles(app: QApplication) -> None:
-    with_extras = render_fish("work", True)
-    without = render_fish("work", False)
-    assert with_extras != without
-
-
-def test_fish_art_is_swappable(app: QApplication) -> None:
-    calls: list[tuple[float, str, bool]] = []
-
-    class StubArt:
-        aspect = 0.5
-        overflow_right = 0.1
-        overflow_y = 0.0
-
-        def draw(self, p: QPainter, w: float, mood: FishMood, extras: bool) -> None:
-            calls.append((w, str(mood), extras))
-
-    original = paint.fish_art()
-    paint.set_fish_art(StubArt())
-    try:
-        view = FishView(100, FishMood.FAIL)
-        assert (view.width(), view.height()) == (110, 50)
-        view.grab()
-    finally:
-        paint.set_fish_art(original)
-    assert calls == [(100, "fail", True)]
-
-
-def test_path_field_error_frame_shows_without_hover(app: QApplication) -> None:
-    field = PathField()
-    field.set_path("D:\\a")
-    field.resize(200, 28)
-    field.show()
-    assert pixel(field.grab().toImage(), 100, 0).name().upper() != tokens.ERROR
-    field.set_error(True)
-    assert pixel(field.grab().toImage(), 100, 0).name().upper() == tokens.ERROR
-
-
-def test_fish_view_cross_fades_on_mood_change(app: QApplication) -> None:
-    view = FishView(56, FishMood.IDLE)
-    view.set_mood(FishMood.WORK)
-    if theme.animations_enabled():
-        assert view.fading
-    view.set_mood(FishMood.WORK, animate=False)
-    view.set_mood(FishMood.DONE, animate=False)
-    assert not view.fading and view.mood == FishMood.DONE
+# --- 蝦虎美術 ---
 
 
 def test_fish_mood_is_the_single_enum() -> None:
@@ -310,38 +229,63 @@ def test_fish_mood_is_the_single_enum() -> None:
     ]
 
 
-# --- 泡泡與小魚列 ---
+def test_all_seven_moods_draw_and_differ(app: QApplication) -> None:
+    images = {}
+    for mood in paint.FISH_MOODS:
+        image = QImage(260, 160, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(QColor("white"))
+        painter = QPainter(image)
+        paint.fish(painter, 40, 30, 150, mood)
+        painter.end()
+        images[mood] = image
+        covered = sum(
+            1
+            for y in range(0, 160, 2)
+            for x in range(0, 260, 2)
+            if QColor(image.pixel(x, y)) != QColor("white")
+        )
+        assert covered > 500, f"{mood} 畫不出東西"
+    moods = list(images)
+    for i, a in enumerate(moods):
+        for b in moods[i + 1 :]:
+            assert images[a] != images[b], f"{a} 與 {b} 畫得一模一樣"
 
 
-def test_bubble_widget_fades_between_sentences(app: QApplication) -> None:
-    bubble = Bubble()
-    bubble.set_text("第一句")
-    assert bubble.text == "第一句" and not bubble.fading
-    bubble.set_text("第二句")
-    assert bubble.text == "第二句"
-    if theme.animations_enabled():
-        assert bubble.fading
-    bubble.set_text("第二句")  # 相同句子不重新動畫
+def test_fish_art_is_swappable(app: QApplication) -> None:
+    calls: list[tuple[float, str]] = []
+
+    class StubArt:
+        aspect = 0.5
+
+        def draw(self, p: QPainter, w: float, mood: FishMood) -> None:
+            calls.append((w, str(mood)))
+
+        def bounds(self, w: float, mood: FishMood) -> QRectF:
+            return QRectF(0, 0, w, w * self.aspect)
+
+        def head_x(self, w: float, mood: FishMood) -> float:
+            return w * 0.8
+
+    original = paint.fish_art()
+    paint.set_fish_art(StubArt())
+    try:
+        image = QImage(40, 40, QImage.Format.Format_ARGB32_Premultiplied)
+        painter = QPainter(image)
+        paint.fish(painter, 0, 0, 100, FishMood.FAIL)
+        painter.end()
+    finally:
+        paint.set_fish_art(original)
+    assert calls == [(100, "fail")]
 
 
-def test_fish_line_row_geometry_and_compact_switch(app: QApplication) -> None:
-    line = FishLine("hero")
-    line.resize(640, 200)
-    line.set_say(Mood.IDLE, "先從步驟 1 開始，選資料庫。", animate=False)
-    assert line.is_hero and line.bubble.tail == "up"
-    hero_h = line.heightForWidth(640)
-    assert line.fish_view.fish_width == tokens.SIZE["fish_hero"]
-    line.set_compact(True)
-    assert not line.is_hero and line.bubble.tail == "left"
-    assert line.fish_view.fish_width == tokens.SIZE["fish_row_compact"]
-    assert line.heightForWidth(640) < hero_h
-    body_left = line.bubble.geometry().x() + tokens.SIZE["bubble_tail"]
-    assert body_left == line.fish_view.fish_width + tokens.SIZE["fish_gap"]
-
-
-def test_fish_line_rejects_unknown_kind(app: QApplication) -> None:
-    with pytest.raises(ValueError):
-        FishLine("banner")
+def test_path_field_error_frame_shows_without_hover(app: QApplication) -> None:
+    field = PathField()
+    field.set_path("D:\\a")
+    field.resize(200, 28)
+    field.show()
+    assert pixel(field.grab().toImage(), 100, 0).name().upper() != tokens.ERROR
+    field.set_error(True)
+    assert pixel(field.grab().toImage(), 100, 0).name().upper() == tokens.ERROR
 
 
 # --- 按鈕 ---
@@ -350,10 +294,10 @@ def test_fish_line_rejects_unknown_kind(app: QApplication) -> None:
 def test_button_sizes_follow_spec(app: QApplication) -> None:
     primary = Button("開始", ButtonKind.PRIMARY)
     assert primary.sizeHint().width() == tokens.SIZE["primary_min_w"]
-    assert primary.sizeHint().height() == 36
+    assert primary.sizeHint().height() == 30
     small = Button("選擇", ButtonKind.SMALL)
     assert small.sizeHint().height() == 28
-    assert small.sizeHint().width() >= paint.text_width("選擇", 12, 600) + 24
+    assert small.sizeHint().width() >= paint.text_width("選擇", 12, 400) + 28
     secondary = Button("取消", ButtonKind.SECONDARY)
     assert secondary.sizeHint().width() >= tokens.SIZE["btn_secondary_min_w"]
 
@@ -376,14 +320,14 @@ def test_disabled_button_does_not_click(app: QApplication) -> None:
 def test_icon_button_name_is_tooltip_and_accessible_name(app: QApplication) -> None:
     button = IconButton("help", "使用說明")
     assert button.toolTip() == button.accessibleName() == "使用說明"
-    assert (button.width(), button.height()) == (32, 32)
+    assert (button.width(), button.height()) == (28, 28)
 
 
 # --- 卡片 ---
 
 
 def test_group_card_separators_skip_first_and_hidden_rows(app: QApplication) -> None:
-    host = ShadowHost()
+    host = QWidget()
     card = GroupCard(host)
     rows = [QWidget() for _ in range(4)]
     for row in rows:
@@ -392,7 +336,8 @@ def test_group_card_separators_skip_first_and_hidden_rows(app: QApplication) -> 
     card.resize(400, 224)
     host.resize(440, 260)
     host.show()
-    assert card.separator_ys() == [56, 112, 168]
+    assert card.separator_ys() == [row.y() for row in rows[1:]]
+    assert rows[0].y() == 1, "面板外框 1px 內縮"
     rows[0].hide()
     card.card_layout().activate()
     assert card.separator_ys() == [rows[2].y(), rows[3].y()]
@@ -406,8 +351,8 @@ def pixel(image: QImage, x: int, y: int) -> QColor:
     return QColor(image.pixel(x, y))
 
 
-def test_card_shadow_is_painted_by_host_and_absent_without_host(app: QApplication) -> None:
-    host = ShadowHost()
+def test_group_card_is_a_flat_panel_without_shadow(app: QApplication) -> None:
+    host = QWidget()
     host.setAutoFillBackground(True)
     palette = host.palette()
     palette.setColor(host.backgroundRole(), QColor(tokens.BG))
@@ -417,31 +362,9 @@ def test_card_shadow_is_painted_by_host_and_absent_without_host(app: QApplicatio
     card.setGeometry(30, 30, 140, 70)
     host.show()
     image = host.grab().toImage()
-    below = pixel(image, 100, 30 + 70 + 2)  # 卡片下緣外 2px: 有陰影, 比底色暗
-    far = pixel(image, 100, 125)
-    assert below.lightness() < far.lightness(), "卡片下方沒有陰影"
-    assert pixel(image, 100, 60).name().upper() == tokens.CARD_BG
-    # 沒有 ShadowHost 的卡片不畫陰影 (陰影是祖先的責任)
-    plain = QWidget()
-    plain.setAutoFillBackground(True)
-    plain.setPalette(palette)
-    plain.resize(200, 140)
-    bare = GroupCard(plain)
-    bare.setGeometry(30, 30, 140, 70)
-    plain.show()
-    image2 = plain.grab().toImage()
-    assert pixel(image2, 100, 102).name().upper() == tokens.BG
-
-
-def test_shadow_uses_no_graphics_effect() -> None:
-    source = (ROOT / "src" / "ui" / "widgets.py").read_text(encoding="utf-8")
-    imported = [
-        alias.name
-        for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.ImportFrom)
-        for alias in node.names
-    ]
-    assert "QGraphicsDropShadowEffect" not in imported
+    assert pixel(image, 100, 60).name().upper() == tokens.PANEL
+    assert pixel(image, 100, 30).name().upper() == tokens.EDGE, "上緣要有 1px 外框"
+    assert pixel(image, 100, 30 + 70 + 2).name().upper() == tokens.BG, "面板不可有陰影"
 
 
 # --- 路徑欄 ---
@@ -524,37 +447,6 @@ def test_disabled_path_field_has_no_hover_frame(app: QApplication) -> None:
     )
 
 
-# --- 分段控制 ---
-
-
-def test_seg_control_width_and_disabled_item(app: QApplication) -> None:
-    from PySide6.QtTest import QTest
-
-    seg = SegControl()
-    seg.set_items([("分析", True), ("結果", False)], 0)
-    assert seg.width() == tokens.SIZE["seg_min_w"] and seg.height() == tokens.SIZE["seg_track_h"]
-    seg.show()
-    picked: list[int] = []
-    seg.selected.connect(picked.append)
-    QTest.mouseClick(seg, Qt.MouseButton.LeftButton, pos=QPoint(seg.width() - 10, 15))
-    assert picked == [] and seg.current() == 0, "停用的項目不可選"
-    seg.set_items([("分析", True), ("結果  10", True)], 0)
-    QTest.mouseClick(seg, Qt.MouseButton.LeftButton, pos=QPoint(seg.width() - 10, 15))
-    assert picked == [1] and seg.current() == 1
-    seg.set_items([("A" * 60, True), ("B", True)], 0)
-    longest = paint.text_width("A" * 60, 13, 700)
-    assert seg.width() >= 2 * longest + tokens.SIZE["seg_extra_w"] - 1
-
-
-def test_seg_control_programmatic_change_is_silent(app: QApplication) -> None:
-    seg = SegControl()
-    seg.set_items([("分析", True), ("結果", True)], 0)
-    picked: list[int] = []
-    seg.selected.connect(picked.append)
-    seg.set_current(1, animate=False)
-    assert picked == [] and seg.current() == 1
-
-
 # --- 彈出選單 ---
 
 
@@ -610,8 +502,6 @@ def test_banner_single_line_height_and_detail_toggle(app: QApplication) -> None:
 def test_new_widgets_carry_no_stray_tooltips(app: QApplication) -> None:
     widgets: list[QWidget] = [
         Button("x", ButtonKind.PRIMARY),
-        FishLine("row"),
-        SegControl(),
         PathField(),
         GroupCard(),
         Banner("error", "t", "d"),
@@ -746,7 +636,7 @@ def test_notice_lines_exist() -> None:
 def test_wrap_never_starts_a_line_with_fullwidth_punctuation() -> None:
     for width in range(60, 200, 7):
         for line in paint.wrap(
-            "資料庫路徑不能有中文，貼之前看一眼。我們開始吧！好嗎？", width, 13, 600
+            "資料庫路徑不能有中文，貼之前看一眼。我們開始吧！好嗎？", width, 13, 400
         )[1:]:
             assert line[0] not in "，。、；：！？）」", (width, line)
 
