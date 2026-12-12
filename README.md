@@ -140,11 +140,11 @@
 - 有填的格子優先採用，留空的格子沿用對照表；對照表沒有的學名會整列加入。
 - 這個檔案不會被程式更新或對照表更新動到。分析總結會顯示「補充表套用 N 筆」。
 
-例：把 *Seriola dumerili* 的中文名改成慣用的寫法。
+例：對照表沒有的物種（臺灣沒有分布），補上中文名與科。
 
-| Scientific_name | Scientific_name_cn |
-| --- | --- |
-| Seriola dumerili | 紅甘 |
+| Scientific_name | Scientific_name_cn | Family | Family_cn |
+| --- | --- | --- | --- |
+| Gadus morhua | 大西洋鱈 | Gadidae | 鱈科 |
 
 ### 對照表會過期
 
