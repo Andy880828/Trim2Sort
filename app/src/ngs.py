@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import threading
 import time
+from typing import cast
 
 import natsort
 import numpy as np
@@ -740,6 +741,22 @@ def summarize_result(
     return no_hit_reads, top
 
 
+def _report_progress(
+    report: ProgressReporter,
+    text: str,
+    fraction: float,
+    position: tuple[int, int, int],
+) -> None:
+    """回報進度; 回報者宣告 accepts_position 時多附 (步驟編號, 這一步已處理的樣本數, 這一步的樣本總數)
+
+    只是多給介面一個資訊 (每樣本進度), 不影響分析; 其他回報者 (測試的假函式) 仍只收到文字與比例。
+    """
+    if getattr(report, "accepts_position", False):
+        cast("Callable[..., None]", report)(text, fraction, position)
+    else:
+        report(text, fraction)
+
+
 class NGSProcessor:
     """NGS 分析處理器
 
@@ -850,7 +867,8 @@ class NGSProcessor:
                 if report is not None:
                     # 每個步驟視為等長 (實際上 BLAST 與修剪最久), 只用來讓使用者看到有在前進
                     fraction = (number - 1 + position / len(step_samples)) / len(steps)
-                    report(
+                    _report_progress(
+                        report,
                         tr(
                             "步驟 {number}/{total} {label}: {name}",
                             number=number,
@@ -859,6 +877,7 @@ class NGSProcessor:
                             name=name,
                         ),
                         fraction,
+                        (number, position, len(step_samples)),
                     )
                 try:
                     step(files)

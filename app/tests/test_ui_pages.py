@@ -1,58 +1,53 @@
-"""分析頁 (NGS / Sanger) 的測試: 欄位驗證與即時回饋、開始 / 取消 / 失敗流程、設定對話框、色塊
+"""分析頁 (NGS / Sanger) 與設定對話框的測試
 
-不需要人操作: 用 offscreen 平台建立 QApplication; prepare_*_run 與 run() 一律換成假物件,
-不會執行任何真的分析。
+不需要人操作: 用 offscreen 平台建立 QApplication; prepare_*_run、run()、warm_database 一律換成假物件,
+不會執行任何真的分析、不讀任何資料庫檔。結果分頁 (results_view) 由另一組測試負責, 這裡用同介面的替身。
+依字寬的版面斷言 (英文 900x540 不截字、對話框高度) 在子行程用真實視窗平台量 (offscreen 沒有系統字型)。
 """
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime
+from itertools import pairwise
 import os
 from pathlib import Path
-import re
 import threading
 import time
+from typing import cast
 
-from openpyxl import load_workbook
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QRect, Qt
+from PySide6.QtCore import QCoreApplication, QMimeData, QPointF, Qt, QUrl, Signal
+from PySide6.QtGui import QDropEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
-from src.ngs import AnalysisReport, NGSConfig, NGSRequest, Sample, SampleOutcome, SampleStatus
+from src.ngs import AnalysisReport, NGSRequest, Sample, SampleOutcome, SampleStatus
 from src.sanger import SangerReport
-from src.ui import main_window, ngs_page, sanger_page
+from src.ui import analysis, ngs_page, sanger_page
 from src.ui.analysis import (
+    ActionBar,
     BarMode,
     FeedbackKind,
-    PipelineStrip,
-    StepState,
-    StripMode,
+    RefRow,
+    StepRow,
     format_elapsed,
     step_index_for,
 )
-from src.ui.main_window import MainWindow
-from src.ui.ngs_page import NgsPage
+from src.ui.fish_lines import Mood, Say
+from src.ui.ngs_page import NgsPage, WarmState
+from src.ui.page_base import TAB_ANALYSIS, TAB_RESULTS, RefState, RefStatus
+from src.ui.paint import BadgeState
 from src.ui.sanger_page import SangerPage
-from src.ui.settings_dialog import (
-    PRIMER_CUSTOM,
-    PRIMER_MIFISH,
-    SettingsDialog,
-    default_values,
-)
+from src.ui.settings_dialog import PRIMER_CUSTOM, SettingsDialog, default_values
 from src.ui.theme import apply_theme
-from src.ui.tokens import MONO_FAMILIES
+from src.ui.tokens import SIZE
+from src.ui.widgets import PathField
 from src.ui.worker import TaskRunner
 from src.utils import i18n, ui_state
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
-from src.utils.excel_utils import REF_COLUMNS
-from src.utils.subprocess_utils import describe_error
-from src.utils.tools import AppVersion, ToolStatus
-
-CJK = re.compile(r"[\u3400-\u9fff]")
+from src.utils.tools import ToolStatus
 
 
 @pytest.fixture(scope="session")
@@ -114,17 +109,21 @@ def _drain_threads() -> Iterator[None]:
     wait_until(lambda: not TaskRunner.any_running())
 
 
+# --- 替身 ---
+
+
 class FakeShell:
     """頁面需要的外殼功能 (記錄被呼叫的次數)"""
 
-    def __init__(self, ref_path: str = "ref_fake.xlsx") -> None:
-        self.ref_path = ref_path
+    def __init__(self) -> None:
+        self.ref_path = "ref_fake.xlsx"
         self.log_shown = 0
         self.diagnostics = 0
-        self.toasts: list[str] = []
-
-    def toast(self, text: str) -> None:
-        self.toasts.append(text)
+        self.supplements_opened = 0
+        self.ref_changes = 0
+        self.supplements: int | None = 1
+        self.status: RefStatus | None = None
+        self.status_text = "產生於 {date}"
 
     def show_log(self) -> None:
         self.log_shown += 1
@@ -135,11 +134,174 @@ class FakeShell:
     def current_ref_path(self) -> str:
         return self.ref_path
 
+    def ref_status(self) -> RefStatus:
+        if self.status is not None:
+            return self.status
+        text = i18n.tr(self.status_text, date="2026-12-09")
+        return RefStatus(RefState.OK, text, None, None, "ref_20261212.xlsx")
+
+    def change_ref(self) -> None:
+        self.ref_changes += 1
+
+    def open_supplement(self) -> None:
+        self.supplements_opened += 1
+
+    def supplement_count(self) -> int | None:
+        return self.supplements
+
     def tool_statuses(self) -> list[ToolStatus]:
         return []
 
     def open_guide(self) -> None:
         return None
+
+    def is_compact(self) -> bool:
+        return False
+
+
+class FakeResults(QWidget):
+    """結果分頁的替身 (介面同 results_view.ResultsView): 記錄呼叫, 內容由測試設定"""
+
+    open_log_requested = Signal()
+    report_problem_requested = Signal()
+    back_requested = Signal()
+    say_changed = Signal()
+
+    def __init__(self, kind: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.kind = kind
+        self.content: tuple[object, ...] | None = None
+        self.calls: list[tuple[object, ...]] = []
+        self.compact: bool | None = None
+        self.toasts: list[str] = []
+        self.said: Say | None = None
+        self._bar = QWidget()
+
+    def show_ngs_report(self, report: object, elapsed_seconds: float | None = None) -> None:
+        self.content = ("report", report)
+        self.calls.append(("ngs", report, elapsed_seconds))
+
+    def show_sanger_report(self, report: object, elapsed_seconds: float | None = None) -> None:
+        self.content = ("report", report)
+        self.calls.append(("sanger", report, elapsed_seconds))
+
+    def show_error(self, message: str, stopped_at: str | None = None) -> None:
+        self.content = ("error", message, stopped_at)
+        self.calls.append(("error", message, stopped_at))
+
+    def clear(self) -> None:
+        self.content = None
+        self.calls.append(("clear",))
+
+    def has_content(self) -> bool:
+        return self.content is not None
+
+    def sample_count(self) -> int | None:
+        return 10 if self.content and self.content[0] == "report" else None
+
+    def header_fact(self) -> str:
+        return "用時 18:32"
+
+    def say(self) -> Say | None:
+        return self.said
+
+    def bottom_bar(self) -> QWidget:
+        return self._bar
+
+    def open_result_folder(self) -> None:
+        self.calls.append(("open",))
+
+    def set_compact(self, compact: bool) -> None:
+        self.compact = compact
+
+    def show_toast(self, text: str) -> None:
+        self.toasts.append(text)
+
+
+@pytest.fixture(autouse=True)
+def _fake_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(analysis, "ResultsView", FakeResults)
+
+
+class FakeWarm:
+    """資料庫預讀的替身: 記錄呼叫; gate 沒被 set 前 warm_database 停住 (測試「預讀中」)"""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.warmed: list[list[Path]] = []
+        self.cancels: list[threading.Event] = []
+        self.gate = threading.Event()
+        self.gate.set()
+        self.fail = False
+        self.active = 0
+        self.max_active = 0
+        self.lock = threading.Lock()
+
+    def database_files(self, database_dir: Path, selector: str) -> list[Path]:
+        self.calls.append((str(database_dir), selector))
+        return [database_dir / f"{selector}.ndb"]
+
+    def warm_database(
+        self, files: list[Path], cancel: threading.Event | None = None, report: object = None
+    ) -> int:
+        with self.lock:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        try:
+            if cancel is not None:
+                self.cancels.append(cancel)
+            while not self.gate.wait(0.01):
+                if cancel is not None and cancel.is_set():
+                    break
+            if self.fail:
+                raise OSError("disk gone")
+            self.warmed.append(list(files))
+            return 0
+        finally:
+            with self.lock:
+                self.active -= 1
+
+
+@pytest.fixture(autouse=True)
+def warm(monkeypatch: pytest.MonkeyPatch) -> FakeWarm:
+    fake = FakeWarm()
+    monkeypatch.setattr(ngs_page, "database_files", fake.database_files)
+    monkeypatch.setattr(ngs_page, "warm_database", fake.warm_database)
+    return fake
+
+
+@dataclass
+class FakeRun:
+    """假的分析: 依 script 回報進度; gate 被 set 前停在中間 (測試取消與執行中畫面)"""
+
+    samples: list[Sample] = field(default_factory=lambda: [Sample("a", Path("a1"), Path("a2"))])
+    sample_count: int = 1
+    gate: threading.Event = field(default_factory=threading.Event)
+    result: object = None
+    error: BaseException | None = None
+    started: threading.Event = field(default_factory=threading.Event)
+    positions: list[tuple[int, int, int]] = field(default_factory=lambda: [(3, 1, 4)])
+
+    def run(self, report: ProgressReporter, cancel: threading.Event) -> object:
+        report("步驟 1/9 修剪 Primers: a", 0.0)
+        for step, done, total in self.positions:
+            fraction = (step - 1 + done / total) / 9
+            cast("Callable[..., None]", report)("步驟 x", fraction, (step, done, total))
+        self.started.set()
+        while not self.gate.wait(0.01):
+            if cancel.is_set():
+                raise TaskCancelled
+        if cancel.is_set():
+            raise TaskCancelled
+        if self.error is not None:
+            raise self.error
+        report("步驟 9/9 整理結果: a", 0.99)
+        return self.result
+
+
+def fake_report(tmp_path: Path) -> AnalysisReport:
+    outcome = SampleOutcome("a", SampleStatus.OK, otus=3, species=2, reads=10)
+    return AnalysisReport((outcome,), (), tmp_path)
 
 
 # --- 假資料夾 ---
@@ -156,11 +318,18 @@ def make_database(folder: Path, taxdb: bool = True, name: str = "12S_fish_v3") -
     return folder
 
 
-def make_samples(folder: Path, names: tuple[str, ...] = ("siteA", "siteB")) -> Path:
+def make_samples(folder: Path, names: tuple[str, ...] = ("SXT-3aL-1", "ZB-3aU-1")) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     for name in names:
         for mate in ("R1", "R2"):
             (folder / f"{name}_{mate}.fastq").write_bytes(b"")
+    return folder
+
+
+def make_ab1(folder: Path, names: tuple[str, ...]) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (folder / f"{name}.ab1").write_bytes(b"")
     return folder
 
 
@@ -170,21 +339,26 @@ def folders(tmp_path: Path) -> dict[str, str]:
         "database_dir": str(make_database(tmp_path / "db")),
         "database": "(Combined) 12S_fish_v3",
         "samples": str(make_samples(tmp_path / "samples")),
-        "outputs": str(tmp_path / "out"),
+        "outputs": str(tmp_path / "out_1203"),
     }
 
 
 @pytest.fixture
-def ngs(app: QApplication, state_file: Path) -> Iterator[NgsPage]:
-    page = NgsPage(FakeShell())  # type: ignore[arg-type]
+def shell() -> FakeShell:
+    return FakeShell()
+
+
+@pytest.fixture
+def ngs(app: QApplication, state_file: Path, shell: FakeShell) -> Iterator[NgsPage]:
+    page = NgsPage(shell)  # type: ignore[arg-type]
     page.show()
     yield page
     page.close()
 
 
 @pytest.fixture
-def sanger(app: QApplication, state_file: Path) -> Iterator[SangerPage]:
-    page = SangerPage(FakeShell())  # type: ignore[arg-type]
+def sanger(app: QApplication, state_file: Path, shell: FakeShell) -> Iterator[SangerPage]:
+    page = SangerPage(shell)  # type: ignore[arg-type]
     page.show()
     yield page
     page.close()
@@ -195,11 +369,22 @@ def ready_ngs(page: NgsPage, folders: dict[str, str]) -> None:
     page.fill(**folders)
 
 
-def make_ab1(folder: Path, names: tuple[str, ...]) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    for name in names:
-        (folder / f"{name}.ab1").write_bytes(b"")
-    return folder
+def results_of(page: NgsPage | SangerPage) -> FakeResults:
+    assert isinstance(page.results, FakeResults)
+    return page.results
+
+
+def start_fake(
+    page: NgsPage, monkeypatch: pytest.MonkeyPatch, run: FakeRun, now: list[float] | None = None
+) -> None:
+    """用假的 prepare_ngs_run 開始分析 (now 給的話, 頁面用這個時鐘)"""
+    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _request: run)
+    if now is not None:
+        page._now = lambda: now[0]
+    page.start_analysis()
+    assert page.is_running()
+    wait_until(run.started.is_set)
+    QCoreApplication.processEvents()
 
 
 # --- 欄位驗證與動作列文字 ---
@@ -207,31 +392,43 @@ def make_ab1(folder: Path, names: tuple[str, ...]) -> Path:
 
 def test_empty_page_lists_everything_missing(ngs: NgsPage) -> None:
     assert ngs.action.mode is BarMode.BLOCKED
-    assert ngs.action.status_label.text() == "還缺: 資料庫, 樣本資料夾, 輸出資料夾"
+    assert ngs.action.status_text == "還缺: 資料庫, 樣本資料夾, 輸出資料夾"
     assert not ngs.action.start_button.isEnabled()
-    assert ngs.action.start_button.toolTip() == ngs.action.status_label.text()
-    assert not ngs.tabs.isTabEnabled(1)
+    assert not ngs.tabs()[1].enabled
+    assert ngs.say().line_id == "blank-1"
+    assert ngs.say().mood is Mood.IDLE
+    # 第一個沒完成的步驟是黃色 (now), 其餘是未到
+    assert [row.state for row in ngs.rows().values()] == [
+        BadgeState.NOW,
+        BadgeState.TODO,
+        BadgeState.TODO,
+    ]
 
 
-def test_missing_text_follows_what_is_filled(ngs: NgsPage, folders: dict[str, str]) -> None:
+def test_missing_text_and_say_follow_what_is_filled(ngs: NgsPage, folders: dict[str, str]) -> None:
     ngs.fill(database_dir=folders["database_dir"], database=folders["database"])
-    assert ngs.action.status_label.text() == "還缺: 樣本資料夾, 輸出資料夾"
+    assert ngs.action.status_text == "還缺: 樣本資料夾, 輸出資料夾"
+    assert ngs.say().line_id == "half-4"  # 缺輸出資料夾: 提醒會清掉舊結果
     ngs.fill(samples=folders["samples"])
-    assert ngs.action.status_label.text() == "還缺: 輸出資料夾"
+    assert ngs.action.status_text == "還缺: 輸出資料夾"
     assert not ngs.action.start_button.isEnabled()
+    assert ngs.say().line_id == "half-4"
+    ngs.fill(database_dir="")
+    assert ngs.say().line_id in ("half-4", "half-3")
 
 
-def test_ready_state_enables_start(ngs: NgsPage, folders: dict[str, str]) -> None:
+def test_ready_state_enables_start_and_says_ready(ngs: NgsPage, folders: dict[str, str]) -> None:
     ready_ngs(ngs, folders)
     assert ngs.action.mode is BarMode.READY
-    assert ngs.action.status_label.text() == "可以開始: 2 個樣本"
+    assert ngs.action.status_text == "可以開始: 2 個樣本 → out_1203"
     assert ngs.action.start_button.isEnabled()
-    assert ngs.action.start_button.toolTip() == "Ctrl+Enter"
+    assert ngs.say().line_id == "ready-1"
+    assert all(row.state is BadgeState.DONE for row in ngs.rows().values())
+    assert ngs.header_fact() == "MiFish-U · Q20 · ≥150 bp"
+    assert ngs.params_row.value == "MiFish-U · Q20 · ≥150 bp"
 
 
 def test_database_feedback(ngs: NgsPage, tmp_path: Path) -> None:
-    field = ngs.database_row.path_field
-    assert field is not None
     # 沒有資料庫: 下拉停用, 錯誤回饋, 還缺資料庫
     empty = tmp_path / "empty_db"
     empty.mkdir()
@@ -239,7 +436,7 @@ def test_database_feedback(ngs: NgsPage, tmp_path: Path) -> None:
     assert not ngs.db_combo.isEnabled()
     assert ngs.database_row.feedback.kind is FeedbackKind.ERROR
     assert ngs.database_row.feedback_text == "這個資料夾裡沒有 .nal / .ndb"
-    assert "資料庫" in ngs.action.status_label.text()
+    assert "資料庫" in ngs.action.status_text
     # 缺 taxdb: 警告但不擋; .NN.ndb 附屬檔不出現在下拉
     ngs.fill(database_dir=str(make_database(tmp_path / "db2", taxdb=False)))
     assert ngs.db_combo.isEnabled()
@@ -249,6 +446,10 @@ def test_database_feedback(ngs: NgsPage, tmp_path: Path) -> None:
     ]
     assert ngs.database_row.feedback.kind is FeedbackKind.WARNING
     assert "taxdb.btd / taxdb.bti" in ngs.database_row.feedback_text
+    # 完整的資料庫: 回報找到幾個
+    ngs.fill(database_dir=str(make_database(tmp_path / "db3")))
+    assert ngs.database_row.feedback.kind is FeedbackKind.OK
+    assert ngs.database_row.feedback_text == "找到 2 個資料庫"
     # 資料夾不存在
     ngs.fill(database_dir=str(tmp_path / "nope"))
     assert ngs.database_row.feedback_text == "資料夾不存在, 請重新選擇"
@@ -260,29 +461,32 @@ def test_samples_ok_has_expandable_list(ngs: NgsPage, folders: dict[str, str]) -
     row = ngs.samples_row
     assert row.feedback.kind is FeedbackKind.OK
     assert row.feedback_text == "找到 2 個樣本"
+    assert row.toggle_button.text() == "查看清單"
     assert not row.expanded
     row.toggle_list()
     assert row.expanded
     assert row.list_row_count == 2
-    assert row.feedback.detail_rows[0] == ("siteA", "siteA_R1.fastq", "siteA_R2.fastq")
+    assert row.toggle_button.text() == "收合"
+    assert row.feedback.detail_rows[0] == ("SXT-3aL-1", "SXT-3aL-1_R1.fastq", "SXT-3aL-1_R2.fastq")
+    row.toggle_list()
+    assert not row.expanded
 
 
-def test_pairing_problems_block_start_and_expand(
-    ngs: NgsPage, folders: dict[str, str], tmp_path: Path
-) -> None:
+def test_pairing_problems_block_start_and_expand(ngs: NgsPage, folders: dict[str, str]) -> None:
     samples = Path(folders["samples"])
-    (samples / "siteB_R2.fastq").unlink()
+    (samples / "ZB-3aU-1_R2.fastq").unlink()
     (samples / "notes.fastq").write_bytes(b"")
     ready_ngs(ngs, folders)
     row = ngs.samples_row
     assert row.feedback.kind is FeedbackKind.ERROR
-    assert re.search(r", 另有 1 個問題$", row.feedback_text)
+    assert row.feedback_text.endswith(", 另有 1 個問題")
     assert row.toggle_button.text() == "查看全部"
     row.toggle_list()
     assert row.list_row_count == 2
-    assert ngs.action.status_label.text() == "樣本檔案無法配對"
+    assert ngs.action.status_text == "樣本檔案無法配對"
     assert ngs.action.mode is BarMode.BLOCKED
     assert not ngs.action.start_button.isEnabled()
+    assert row.state is BadgeState.ERROR
 
 
 def test_unreadable_samples_folder_blocks_start(
@@ -295,7 +499,7 @@ def test_unreadable_samples_folder_blocks_start(
     ready_ngs(ngs, folders)
     assert ngs.samples_row.feedback_text == "無法讀取樣本資料夾: denied"
     assert not ngs.action.start_button.isEnabled()
-    assert ngs.action.status_label.text() == "無法讀取樣本資料夾"
+    assert ngs.action.status_text == "無法讀取樣本資料夾"
 
 
 def test_missing_samples_folder_is_an_error_not_zero_samples(
@@ -318,7 +522,6 @@ def test_outputs_feedback(ngs: NgsPage, folders: dict[str, str]) -> None:
     assert ngs.outputs_row.feedback.kind is FeedbackKind.WARNING
     assert ngs.outputs_row.feedback_text == "已有上次的結果, 開始分析時會清除"
     assert ngs.action.start_button.isEnabled()  # 警告不擋開始
-    # 其他無關檔案: 沒有提示
     (outputs / "C_quality").rmdir()
     (outputs / "x.txt").write_text("x")
     ngs.fill()
@@ -328,142 +531,77 @@ def test_outputs_feedback(ngs: NgsPage, folders: dict[str, str]) -> None:
 def test_outputs_equal_to_samples_is_an_error(ngs: NgsPage, folders: dict[str, str]) -> None:
     ready_ngs(ngs, folders)
     ngs.fill(outputs=folders["samples"])
-    assert ngs.outputs_row.feedback.kind is FeedbackKind.ERROR
     assert ngs.outputs_row.feedback_text == "輸出資料夾不能是樣本資料夾"
     assert not ngs.action.start_button.isEnabled()
-    assert ngs.action.status_label.text() == "輸出資料夾不能是樣本資料夾"
+    assert ngs.action.status_text == "輸出資料夾不能是樣本資料夾"
 
 
-# --- Sanger 即時回饋 ---
-
-
-def test_sanger_feedback_and_result_name_hint(
-    sanger: SangerPage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert sanger.action.status_label.text() == "還缺: 資料庫, 樣本資料夾, 輸出資料夾"
-    samples = make_ab1(tmp_path / "ab1", ("S1", "S2", "S3"))
-    outputs = tmp_path / "out"
-    outputs.mkdir()
-    sanger.fill(samples=str(samples), outputs=str(outputs), database="Teleostei-12S")
-    assert sanger.samples_row.feedback_text == "找到 3 個 ab1 檔"
-    assert sanger.samples_row.feedback.detail_rows[0] == ("S1", "S1.ab1")
-    now = datetime.now()
-    assert sanger.outputs_row.feedback_text == f"結果檔名為 {now.month}.{now.day}_N=3.xlsx"
-    assert sanger.action.status_label.text() == "可以開始: 3 個樣本"
-    assert sanger.summary_label.text() == "Primer: MiFish.fa · 品質修剪 30"
+def test_sanger_feedback_and_result_name_hint(sanger: SangerPage, tmp_path: Path) -> None:
+    samples = make_ab1(tmp_path / "ab1", ("SXT-01", "SXT-02"))
+    out = tmp_path / "out"
+    out.mkdir()
+    sanger.fill(samples=str(samples), outputs=str(out), database="Teleostei-12S")
+    assert sanger.samples_row.feedback_text == "找到 2 個 ab1 檔"
+    assert sanger.samples_row.feedback.detail_rows[0] == ("SXT-01", "SXT-01.ab1")
+    assert sanger.outputs_row.feedback.kind is FeedbackKind.MUTED
+    assert sanger.outputs_row.feedback_text.endswith("_N=2.xlsx")
+    assert sanger.action.mode is BarMode.READY
+    assert sanger.header_fact() == "Primer: MiFish.fa · 品質修剪 30"
+    assert not sanger.params_row.clickable  # Sanger 沒有可設定的參數, 不放假的箭頭
 
 
 def test_sanger_no_ab1_and_duplicate_ids(sanger: SangerPage, tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
-    sanger.fill(samples=str(empty))
+    sanger.fill(samples=str(empty), database="Teleostei-12S")
     assert sanger.samples_row.feedback_text == "資料夾內沒有 .ab1 檔"
-    assert sanger.samples_row.feedback.kind is FeedbackKind.ERROR
-    # a.ab1 與 a_Primer-Added.ab1 的樣本編號相同
-    dup = make_ab1(tmp_path / "dup", ("a", "a_Primer-Added", "b"))
+    assert not sanger.action.start_button.isEnabled()
+    dup = make_ab1(tmp_path / "dup", ("A", "A_Primer-Added"))
     sanger.fill(samples=str(dup))
     assert sanger.samples_row.feedback_text == "1 個樣本編號重複"
-    assert sanger.samples_row.feedback.detail_rows == (("a",),)
-    assert not sanger.action.start_button.isEnabled()
+    assert sanger.samples_row.toggle_button.text() == "查看全部"
 
 
 # --- 開始前檢查 ---
 
 
-@dataclass
-class FakeRun:
-    """假的分析: 依 script 回報進度; gate 被 set 前停在中間 (測試取消與執行中畫面)"""
-
-    samples: list[Sample] = field(default_factory=lambda: [Sample("a", Path("a1"), Path("a2"))])
-    sample_count: int = 1
-    gate: threading.Event = field(default_factory=threading.Event)
-    result: object = None
-    error: BaseException | None = None
-    started: threading.Event = field(default_factory=threading.Event)
-
-    def run(self, report: ProgressReporter, cancel: threading.Event) -> object:
-        report("步驟 1/9 修剪 Primers: a", 0.0)
-        report("步驟 3/9 品質控制: a", 0.25)
-        self.started.set()
-        while not self.gate.wait(0.01):
-            if cancel.is_set():
-                raise TaskCancelled
-        if cancel.is_set():
-            raise TaskCancelled
-        if self.error is not None:
-            raise self.error
-        report("步驟 9/9 整理結果: a", 0.99)
-        return self.result
-
-
-def fake_report(tmp_path: Path) -> AnalysisReport:
-    outcome = SampleOutcome("a", SampleStatus.OK, otus=3, species=2, reads=10)
-    return AnalysisReport((outcome,), (), tmp_path)
-
-
-def no_dialog_forms(page: NgsPage) -> None:
-    assert not QApplication.activeModalWidget()
-
-
-@pytest.mark.parametrize(
-    ("field_name", "row_name"),
-    [("database", "database_row"), ("samples", "samples_row"), ("outputs", "outputs_row")],
-)
 def test_preflight_error_shows_under_its_field_without_dialog(
-    ngs: NgsPage,
-    folders: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-    field_name: str,
-    row_name: str,
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ready_ngs(ngs, folders)
-    message = "第一行說明:\n第二行細節\n第三行細節"
 
-    def boom(_request: object) -> object:
-        raise PreflightError(field_name, "找不到資料庫", message)
+    def refuse(_request: NGSRequest) -> object:
+        raise PreflightError("outputs", "輸出資料夾不可用", "第一行說明:\n第二行細節")
 
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", boom)
+    monkeypatch.setattr(ngs_page, "prepare_ngs_run", refuse)
     ngs.start_analysis()
-    row = getattr(ngs, row_name)
+    assert not ngs.is_running()
+    row = ngs.outputs_row
     assert row.feedback.kind is FeedbackKind.ERROR
     assert row.feedback_text == "第一行說明"
-    assert row.feedback.detail_rows == (("第二行細節",), ("第三行細節",))
-    assert ngs.action.status_label.text() == "無法開始: 找不到資料庫"
-    assert ngs.action.start_button.isEnabled()  # 修好後可再按
-    assert not ngs.is_running()
-    assert row.path_field is not None
-    assert row.path_field.property("error") is True
-    assert ngs.focusWidget() is row.focus_target() or not ngs.isActiveWindow()
-    no_dialog_forms(ngs)
-    # 動任何欄位就清掉保留的訊息與欄位錯誤
-    ngs.outputs_row.committed.emit("")  # 訊號不經處理: 欄位錯誤仍在
-    ngs._on_outputs_changed()
-    assert not ngs.action.status_label.text().startswith("無法開始")
-    assert row.feedback.kind is not FeedbackKind.ERROR or field_name == "outputs"
+    assert row.toggle_button.text() == "詳細"
+    assert row.state is BadgeState.ERROR
+    assert ngs.action.status_text == "無法開始: 輸出資料夾不可用"
+    assert ngs.action.mode is BarMode.READY  # 還能再按 (改好或直接重試)
+    assert row.browse_button is not None and ngs.focusWidget() is row.browse_button
+    # 動任何欄位: 錯誤訊息清掉
+    ngs.fill(outputs=folders["outputs"])
+    assert row.feedback.kind is not FeedbackKind.ERROR
 
 
-@pytest.mark.parametrize("field_name", ["tools", "general"])
 def test_tool_and_general_preflight_errors_go_to_action_bar(
-    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch, field_name: str
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ready_ngs(ngs, folders)
-    full = "cutadapt: 找不到\nvsearch: 找不到"
+    for field_name, title in (("tools", "工具檢查失敗"), ("general", "無法開始分析")):
 
-    def boom(_request: object) -> object:
-        raise PreflightError(field_name, "工具檢查失敗", full)
+        def refuse(_request: NGSRequest, f: str = field_name, t: str = title) -> object:
+            raise PreflightError(f, t, "原因\n更多")
 
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", boom)
-    ngs.start_analysis()
-    assert ngs.action.status_label.text() == "無法開始: 工具檢查失敗"
-    assert ngs.action.detail_button.isVisibleTo(ngs)
-    ngs.action.toggle_detail()
-    assert ngs.action.detail_expanded
-    assert ngs.action.detail_edit.toPlainText() == full
-    for row in ngs.rows().values():
-        assert row.feedback.kind is not FeedbackKind.ERROR
-    # 動作列重算 (例如輪詢) 不會收掉使用者展開的詳細內容
-    ngs._refresh_action()
-    assert ngs.action.detail_expanded
+        monkeypatch.setattr(ngs_page, "prepare_ngs_run", refuse)
+        ngs.start_analysis()
+        assert ngs.action.status_text == f"無法開始: {title}"
+        assert all(row.feedback.kind is not FeedbackKind.ERROR for row in ngs.rows().values())
 
 
 def test_unexpected_error_while_preparing_is_shown_not_raised(
@@ -471,218 +609,200 @@ def test_unexpected_error_while_preparing_is_shown_not_raised(
 ) -> None:
     ready_ngs(ngs, folders)
 
-    def boom(_request: object) -> object:
+    def boom(_request: NGSRequest) -> object:
         raise RuntimeError("disk exploded")
 
     monkeypatch.setattr(ngs_page, "prepare_ngs_run", boom)
     ngs.start_analysis()
-    assert ngs.action.status_label.text() == "無法開始: 無法開始分析"
-    assert ngs.action.detail_edit.toPlainText() == "disk exploded"
     assert not ngs.is_running()
+    assert ngs.action.status_text == "無法開始: 無法開始分析"
 
 
-# --- 開始 → 進度 → 完成 ---
-
-
-def form_locked(page: NgsPage | SangerPage) -> bool:
-    """輸入 (路徑欄、選擇鈕、下拉) 全部停用; 回饋行的「查看清單」維持可用 (唯讀資訊)"""
-    inputs = [
-        w
-        for row in page.rows().values()
-        for w in (row.path_field, row.browse_button, *row._extras)
-        if w is not None
-    ]
-    assert inputs
-    return all(not w.isEnabled() for w in inputs) and all(
-        row.toggle_button.isEnabled() for row in page.rows().values()
-    )
+# --- 執行、取消、結束 ---
 
 
 def test_run_to_completion_switches_to_results(
-    ngs: NgsPage, folders: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    run = FakeRun(result=fake_report(tmp_path))
-    requests: list[NGSRequest] = []
-
-    def prepare(request: NGSRequest) -> FakeRun:
-        requests.append(request)
-        return run
-
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", prepare)
     ready_ngs(ngs, folders)
-    running: list[bool] = []
-    progress: list[object] = []
-    finished: list[bool] = []
-    ngs.running_changed.connect(running.append)
-    ngs.progress_changed.connect(progress.append)
-    ngs.finished.connect(finished.append)
-    shown: list[object] = []
-    monkeypatch.setattr(ngs.results, "show_ngs_report", shown.append)
-
-    ngs.action.start_button.click()
-    assert running == [True]
-    assert ngs.is_running()
-    assert form_locked(ngs)
-    assert not ngs.settings_button.isEnabled()
+    run = FakeRun(result=fake_report(tmp_path))
+    events: list[object] = []
+    ngs.running_changed.connect(lambda r: events.append(("running", r)))
+    ngs.finished.connect(lambda notify: events.append(("finished", notify)))
+    start_fake(ngs, monkeypatch, run)
+    # 分析中: 表單換成進度面板, 結果分頁停用, 動作列是取消
+    assert ngs.run_view.isVisible() and not ngs.form_view.isVisible()
     assert ngs.action.mode is BarMode.RUNNING
-    assert ngs.action.cancel_button.isVisibleTo(ngs)
-    assert ngs.action.cancel_button.text() == "取消"
-    assert ngs.action.elapsed_text.startswith("已執行 00:0")
-    # 傳給流程的請求帶著頁面的值與外殼目前的對照表
-    request = requests[0]
-    assert str(request.samples_dir) == folders["samples"]
-    assert request.database_selector == "(Combined) 12S_fish_v3"
-    assert request.config.ref_path == "ref_fake.xlsx"
-
-    wait_until(lambda: ngs.action.status_label.text() == "步驟 3/9 品質控制: a")
-    assert ngs.action.progress_target == pytest.approx(0.25)
-    assert ngs.action.strip.mode is StripMode.RUNNING
-    assert ngs.action.strip.current == 2
-    assert progress[-1] == pytest.approx(0.25)
-    assert ngs.tabs.currentIndex() == 0
-
+    assert ngs.action.cancel_button.isEnabled() and ngs.action.cancel_button.isVisibleTo(ngs.action)
+    assert not ngs.tabs()[1].enabled
+    assert results_of(ngs).calls == [("clear",)]
     run.gate.set()
     wait_until(lambda: not ngs.is_running())
-    assert shown == [run.result]
-    assert ngs.tabs.isTabEnabled(1)
-    assert ngs.tabs.currentIndex() == 1
-    assert ngs.stack.currentIndex() == 1
-    assert running == [True, False]
-    assert finished == [True]
-    assert not form_locked(ngs)
-    assert ngs.action.status_label.text() == "分析結束, 看「結果」分頁"
-    assert ngs.action.mode is BarMode.FINISHED
-    assert ngs.action.start_button.isEnabled()
-    assert ngs.action.strip.mode is StripMode.DONE
-    # 動欄位後色塊與訊息回到一般狀態
-    ngs._on_outputs_changed()
-    assert ngs.action.strip.mode is StripMode.IDLE
-    assert ngs.action.status_label.text() == "可以開始: 2 個樣本"
+    assert events == [("running", True), ("running", False), ("finished", True)]
+    assert results_of(ngs).calls[-1][0] == "ngs"
+    assert ngs.current_tab() == TAB_RESULTS
+    assert ngs.results.isVisible() and not ngs.form_view.isVisible()
+    tabs = {t.key: t for t in ngs.tabs()}
+    assert tabs[TAB_RESULTS].enabled and tabs[TAB_RESULTS].count == 10
+    assert ngs.content_width() == SIZE["col_wide"]
+    assert ngs.header_fact() == "用時 18:32"  # 結果分頁的事實取自結果元件
 
 
-def test_report_view_buttons_are_wired_to_the_shell(ngs: NgsPage) -> None:
-    ngs.results.open_log_requested.emit()
-    ngs.results.report_problem_requested.emit()
-    shell = ngs.shell
-    assert isinstance(shell, FakeShell)
-    assert (shell.log_shown, shell.diagnostics) == (1, 1)
+def test_elapsed_seconds_are_passed_to_the_report(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ready_ngs(ngs, folders)
+    now = [1000.0]
+    run = FakeRun(result=fake_report(tmp_path))
+    start_fake(ngs, monkeypatch, run, now)
+    now[0] += 125.0
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
+    assert results_of(ngs).calls[-1] == ("ngs", run.result, 125.0)
 
 
 def test_sanger_run_delivers_sanger_report(
     sanger: SangerPage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    report = SangerReport(1, 1, (), tmp_path / "r.xlsx", None, ())
-    run = FakeRun(result=report)
-    run.sample_count = 1
-    monkeypatch.setattr(sanger_page, "prepare_sanger_run", lambda _r: run)
-    samples = make_ab1(tmp_path / "ab1", ("S1",))
-    outputs = tmp_path / "out"
-    outputs.mkdir()
-    sanger.fill(samples=str(samples), outputs=str(outputs), database="Teleostei-COI")
-    shown: list[object] = []
-    monkeypatch.setattr(sanger.results, "show_sanger_report", shown.append)
+    samples = make_ab1(tmp_path / "ab1", ("SXT-01",))
+    out = tmp_path / "out"
+    out.mkdir()
+    sanger.fill(samples=str(samples), outputs=str(out), database="Teleostei-12S")
+    report = SangerReport(1, 1, (), tmp_path / "x.xlsx", None, ())
+    run = FakeRun(result=report, sample_count=1)
+    monkeypatch.setattr(sanger_page, "prepare_sanger_run", lambda _request: run)
     sanger.start_analysis()
-    assert next(t for _l, t in sanger.action.strip._steps) == "1 讀取 ab1 檔"
+    wait_until(run.started.is_set)
+    assert sanger.progress.per_sample is False  # Sanger 沒有每樣本進度
     run.gate.set()
     wait_until(lambda: not sanger.is_running())
-    assert shown == [report]
-    assert sanger.tabs.currentIndex() == 1
-
-
-# --- 取消 ---
+    assert results_of(sanger).calls[-1][0] == "sanger"
 
 
 def test_cancel_flow(
     ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = FakeRun()
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _r: run)
     ready_ngs(ngs, folders)
-    finished: list[bool] = []
-    running: list[bool] = []
-    ngs.finished.connect(finished.append)
-    ngs.running_changed.connect(running.append)
-    ngs.start_analysis()
-    wait_until(run.started.is_set)
-    wait_until(lambda: ngs.action.progress_target > 0.2)
-    ngs.action.cancel_button.click()
+    run = FakeRun()
+    now = [1000.0]
+    seen: list[object] = []
+    ngs.finished.connect(lambda notify: seen.append(notify))
+    start_fake(ngs, monkeypatch, run, now)
+    now[0] += 65.0
+    ngs.cancel_analysis()
     assert ngs.action.mode is BarMode.CANCELLING
+    assert ngs.action.status_text == "取消中 這一步做完就停"
     assert ngs.action.cancel_button.text() == "取消中…"
     assert not ngs.action.cancel_button.isEnabled()
-    assert ngs.action.status_label.text() == "取消中: 本步驟結束後停止"
-    assert ngs.action.strip.mode is StripMode.CANCELLING
-    assert ngs.is_running()  # 還沒結束: 外殼仍視為分析中
-    # 取消中再來進度訊息, 文字不會被蓋掉
-    ngs._on_progress("步驟 4/9 過濾長度: a", 0.5)
-    assert ngs.action.status_label.text() == "取消中: 本步驟結束後停止"
+    assert ngs.progress.meta == "取消中, 等這一步跑完"
+    assert ngs.say().mood is Mood.CANCELLING and ngs.say().line_id == "cancelling-1"
     wait_until(lambda: not ngs.is_running())
-    assert finished == [False]
-    assert running == [True, False]
-    assert ngs.tabs.currentIndex() == 0
-    assert not ngs.tabs.isTabEnabled(1)
-    assert ngs.action.status_label.text() == "已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"
+    assert seen == [False]  # 取消不提醒使用者
     assert ngs.action.mode is BarMode.CANCELLED
+    assert ngs.action.status_text == "已取消 停在 C · 品質控制 · 已執行 01:05"
     assert ngs.action.start_button.isEnabled()
-    assert not form_locked(ngs)
-    # 保留到下一次操作
-    ngs._refresh_action()
-    assert ngs.action.mode is BarMode.CANCELLED
-    ngs._on_samples_changed()
+    assert ngs.say().line_id == "cancelled-1"
+    assert ngs.form_view.isVisible() and not ngs.run_view.isVisible()
+    assert not ngs.tabs()[1].enabled
+    # 動任何欄位: 取消訊息清掉
+    ngs.fill()
     assert ngs.action.mode is BarMode.READY
+    assert ngs.say().line_id == "ready-1"
 
 
 def test_request_stop_cancels_a_running_page(
     ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = FakeRun()
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _r: run)
+    ngs.request_stop()  # 沒在跑: 不做事
     ready_ngs(ngs, folders)
-    ngs.request_stop()  # 沒在分析: 不做事
-    assert not ngs.is_running()
-    ngs.start_analysis()
-    wait_until(run.started.is_set)
+    start_fake(ngs, monkeypatch, FakeRun())
     ngs.request_stop()
     wait_until(lambda: not ngs.is_running())
     assert ngs.action.mode is BarMode.CANCELLED
 
 
-# --- 失敗 ---
-
-
 def test_pipeline_failure_goes_to_results_error(
     ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    error = RuntimeError("boom\nsecond line")
-    run = FakeRun(error=error)
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _r: run)
     ready_ngs(ngs, folders)
-    errors: list[str] = []
-    monkeypatch.setattr(ngs.results, "show_error", errors.append)
-    finished: list[bool] = []
-    ngs.finished.connect(finished.append)
-    ngs.start_analysis()
+    run = FakeRun(error=RuntimeError("blastn crashed"))
+    notified: list[object] = []
+    ngs.finished.connect(notified.append)
+    start_fake(ngs, monkeypatch, run)
     run.gate.set()
     wait_until(lambda: not ngs.is_running())
-    assert errors == [describe_error(error)] == ["boom"]
-    assert ngs.tabs.currentIndex() == 1
-    assert ngs.action.status_label.text() == "分析失敗, 看「結果」分頁"
-    assert ngs.action.start_button.isEnabled()
-    assert finished == [True]
+    last = results_of(ngs).calls[-1]
+    assert last[0] == "error" and "blastn crashed" in str(last[1])
+    assert last[2] == "C · 品質控制"  # 停在哪一步
+    assert ngs.current_tab() == TAB_RESULTS
+    assert notified == [True]
+    ngs.say_changed.emit()
+    assert ngs.say().line_id == "fail-2"  # 結果元件沒有句子時用流程錯誤那句
 
 
-# --- 另一頁分析中 / 收尾中 ---
+def test_results_say_comes_from_the_results_view(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ready_ngs(ngs, folders)
+    run = FakeRun(result=fake_report(tmp_path))
+    start_fake(ngs, monkeypatch, run)
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
+    said = Say(Mood.DONE, "done-1", "好了")
+    results_of(ngs).said = said
+    assert ngs.say() == said
+    ngs.set_current_tab(TAB_ANALYSIS)
+    assert ngs.say().line_id == "ready-1"
+    assert not ngs.results.isVisible() and ngs.form_view.isVisible()
+    assert ngs.content_width() == SIZE["col_form"]
+
+
+def test_results_signals_are_wired_to_the_shell(ngs: NgsPage, shell: FakeShell) -> None:
+    results_of(ngs).open_log_requested.emit()
+    results_of(ngs).report_problem_requested.emit()
+    assert (shell.log_shown, shell.diagnostics) == (1, 1)
+    results_of(ngs).content = ("error", "x", None)
+    ngs.set_current_tab(TAB_RESULTS)
+    assert ngs.current_tab() == TAB_RESULTS
+    results_of(ngs).back_requested.emit()
+    assert ngs.current_tab() == TAB_ANALYSIS
+
+
+def test_results_tab_needs_content_and_a_finished_run(ngs: NgsPage) -> None:
+    ngs.set_current_tab(TAB_RESULTS)  # 沒有結果: 不切
+    assert ngs.current_tab() == TAB_ANALYSIS
+    assert [(t.key, t.count, t.enabled) for t in ngs.tabs()] == [
+        (TAB_ANALYSIS, None, True),
+        (TAB_RESULTS, None, False),
+    ]
+
+
+def test_new_run_clears_and_disables_results_tab(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ready_ngs(ngs, folders)
+    first = FakeRun(result=fake_report(tmp_path))
+    start_fake(ngs, monkeypatch, first)
+    first.gate.set()
+    wait_until(lambda: not ngs.is_running())
+    assert ngs.tabs()[1].enabled
+    ngs.set_current_tab(TAB_ANALYSIS)
+    second = FakeRun(result=fake_report(tmp_path))
+    start_fake(ngs, monkeypatch, second)
+    assert not ngs.tabs()[1].enabled
+    assert ngs.current_tab() == TAB_ANALYSIS
+    assert not results_of(ngs).has_content()
+    second.gate.set()
+    wait_until(lambda: not ngs.is_running())
 
 
 def test_other_mode_running_disables_start_with_reason(
     ngs: NgsPage, folders: dict[str, str]
 ) -> None:
     ready_ngs(ngs, folders)
-    ngs.on_other_mode_running("Sanger")
+    ngs.on_other_mode_running("Sanger 分析")
+    assert ngs.action.status_text == "Sanger 分析 分析進行中"
     assert not ngs.action.start_button.isEnabled()
-    assert ngs.action.status_label.text() == "Sanger 分析進行中"
-    assert ngs.action.start_button.toolTip() == ngs.action.status_label.text()
-    ngs._start_if_ready()
-    assert not ngs.is_running()
     ngs.on_other_mode_running(None)
     assert ngs.action.start_button.isEnabled()
 
@@ -691,60 +811,245 @@ def test_previous_analysis_still_stopping_recovers_by_itself(
     ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ready_ngs(ngs, folders)
-    busy = [True]
-    monkeypatch.setattr(TaskRunner, "any_running", staticmethod(lambda: busy[0]))
-    ngs._refresh_action()
+    blocker = threading.Event()
+    stuck = TaskRunner()
+    stuck.start(lambda _report, _cancel: blocker.wait(5))
+    ngs.fill()
+    assert ngs.action.status_text == "上一個分析停止中"
     assert not ngs.action.start_button.isEnabled()
-    assert ngs.action.status_label.text() == "上一個分析停止中"
-    busy[0] = False
-    wait_until(lambda: ngs.action.start_button.isEnabled())
-    assert ngs.action.status_label.text() == "可以開始: 2 個樣本"
+    blocker.set()
+    wait_until(lambda: ngs.action.mode is BarMode.READY)
 
 
-def test_main_window_blocks_other_page_while_one_runs(
-    app: QApplication,
-    state_file: Path,
-    folders: dict[str, str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+# --- 每樣本進度、蝦虎句子、標頭 ---
+
+
+@pytest.mark.parametrize(
+    ("fraction", "total", "expected"),
+    [
+        (None, 9, 0),
+        (0.0, 9, 0),
+        (7 / 9, 9, 7),
+        (8 / 9, 9, 8),
+        (0.99, 9, 8),
+        (1.0, 9, 8),
+        (0.5, 4, 2),
+    ],
+)
+def test_step_index_from_fraction(fraction: float | None, total: int, expected: int) -> None:
+    assert step_index_for(fraction, total) == expected
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"), [(0, "00:00"), (59.9, "00:59"), (768, "12:48"), (3725, "1:02:05")]
+)
+def test_format_elapsed(seconds: float, text: str) -> None:
+    assert format_elapsed(seconds) == text
+
+
+def test_per_sample_progress_follows_the_reported_position(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ref = tmp_path / "ref_20261212.xlsx"
-    ref.write_bytes(b"")
-    monkeypatch.setattr(main_window, "find_latest_ref_file", lambda: str(ref))
-    monkeypatch.setattr(main_window, "read_reference_date", lambda _p: None)
-    info = main_window.StartupInfo(
-        AppVersion("abc1234", "main", 0, (), "4.5.0"),
-        [ToolStatus(n, Path(n), None, "1", None) for n in ("cutadapt", "vsearch", "blastn")],
-        [],
-    )
+    ready_ngs(ngs, folders)
+    run = FakeRun(positions=[(8, 6, 10)])  # 第 8 步, 已處理 6 個 → 正在做第 7 個 (共 10)
+    start_fake(ngs, monkeypatch, run)
+    assert ngs.progress.sample == (7, 10)
+    assert ngs.progress.current == 7 and ngs.progress.title == "H · BLAST 比對"
+    assert ngs.progress.meta == "第 8/9 步"
+    assert ngs.action.status_text == "分析中 · 樣本 7/10"
+    assert ngs.header_fact().startswith("已執行 ")
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
+
+
+def test_sanger_progress_has_steps_but_no_sample_numbers(
+    sanger: SangerPage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    samples = make_ab1(tmp_path / "ab1", ("SXT-01",))
+    out = tmp_path / "out"
+    out.mkdir()
+    sanger.fill(samples=str(samples), outputs=str(out), database="Teleostei-12S")
+
+    class StepRun(FakeRun):
+        def run(self, report: ProgressReporter, cancel: threading.Event) -> object:
+            report("步驟 2/4 修剪", 0.25)
+            self.started.set()
+            self.gate.wait(5)
+            return self.result
+
+    run = StepRun(sample_count=1)
+    monkeypatch.setattr(sanger_page, "prepare_sanger_run", lambda _request: run)
+    now = [1000.0]
+    sanger._now = lambda: now[0]
+    sanger.start_analysis()
+    wait_until(run.started.is_set)
+    wait_until(lambda: sanger.progress.current == 1)
+    assert sanger.progress.sample is None
+    assert sanger.progress.meta == "第 2/4 步"
+    assert sanger.action.status_text == "分析中 · 第 2/4 步"
+    now[0] += 9  # 開跑句只講 8 秒
+    assert sanger.say().line_id == "S2-1"
+    run.gate.set()
+    run.result = SangerReport(1, 1, (), tmp_path / "x.xlsx", None, ())
+    wait_until(lambda: not sanger.is_running())
+
+
+def test_running_say_follows_step_and_time(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    now = [1000.0]
+    run = FakeRun(positions=[(3, 1, 2)])
+    start_fake(ngs, monkeypatch, run, now)
+    assert (ngs.say().mood, ngs.say().line_id) == (Mood.WORK, "start-1")
+    now[0] += 9
+    ngs._publish()
+    assert ngs.say().line_id == "C-1"
+    now[0] += 20
+    assert ngs.say().line_id == "C-2"  # 這一步滿 20 秒
+    now[0] += 40  # 距上次進度 69 秒
+    assert (ngs.say().mood, ngs.say().line_id) == (Mood.WAIT, "wait-1")
+    ngs.cancel_analysis()
+    assert ngs.say().line_id == "cancelling-1"
+    wait_until(lambda: not ngs.is_running())
+
+
+def test_say_changes_emit_say_changed_only_when_different(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    now = [1000.0]
+    run = FakeRun(positions=[(3, 1, 2)])
+    start_fake(ngs, monkeypatch, run, now)
+    count: list[int] = []
+    ngs.say_changed.connect(lambda: count.append(1))
+    ngs._tick()
+    ngs._tick()
+    assert count == []  # 同一句: 不重複發訊號
+    now[0] += 9
+    ngs._tick()
+    assert count == [1]
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
+
+
+def test_header_fact_is_elapsed_while_running(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    now = [1000.0]
     run = FakeRun()
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _r: run)
-    window = MainWindow(info)
-    window.show()
-    try:
-        ngs_p, sanger_p = window.pages["ngs"], window.pages["sanger"]
-        assert isinstance(ngs_p, NgsPage)
-        ready_ngs(ngs_p, folders)
-        ngs_p.start_analysis()
-        assert sanger_p.is_running() is False
-        assert isinstance(sanger_p, SangerPage)
-        assert sanger_p.action.status_label.text() == "NGS 分析進行中"
-        assert not sanger_p.action.start_button.isEnabled()
-        assert window.windowTitle().endswith("Trim2Sort") or "NGS" in window.windowTitle()
-        run.gate.set()
-        wait_until(lambda: not ngs_p.is_running())
-        wait_until(lambda: sanger_p.action.status_label.text() != "NGS 分析進行中")
-    finally:
-        window._rebuilding = True
-        window.close()
-        QCoreApplication.processEvents()
+    start_fake(ngs, monkeypatch, run, now)
+    now[0] += 768
+    assert ngs.header_fact() == "已執行 12:48"
+    seen: list[int] = []
+    ngs.header_changed.connect(lambda: seen.append(1))
+    ngs._tick()
+    assert seen == [1]
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
+    assert ngs.header_fact() == "用時 18:32"  # 結束後在結果分頁
+    ngs.set_current_tab(TAB_ANALYSIS)
+    assert ngs.header_fact() == "MiFish-U · Q20 · ≥150 bp"
 
 
-# --- ui_state ---
+# --- 資料庫預讀 ---
+
+
+def test_warm_starts_when_database_is_chosen_and_changes_cancel_the_old_one(
+    ngs: NgsPage, folders: dict[str, str], warm: FakeWarm
+) -> None:
+    warm.gate.clear()
+    assert warm.calls == []  # 還沒選好: 不預讀
+    ready_ngs(ngs, folders)
+    wait_until(lambda: len(warm.cancels) == 1)
+    assert warm.calls == [(folders["database_dir"], "(Combined) 12S_fish_v3")]
+    assert ngs._warm_state is WarmState.WARMING
+    first_cancel = warm.cancels[0]
+    # 換資料庫: 前一個被取消, 新的在前一個結束後才開始 (同時只有一個)
+    ngs.db_combo.setCurrentIndex(1)
+    assert first_cancel.is_set()
+    warm.gate.set()
+    wait_until(lambda: ngs._warm_state is WarmState.DONE)
+    assert warm.calls[-1][1] == "12S_fish_v3"
+    assert warm.max_active == 1
+    # 資料庫沒變: 重新驗證不會再預讀一次
+    calls = len(warm.calls)
+    ngs.fill()
+    assert len(warm.calls) == calls
+
+
+def test_warm_failure_is_logged_and_does_not_block_the_analysis(
+    ngs: NgsPage,
+    folders: dict[str, str],
+    warm: FakeWarm,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    warm.fail = True
+    ready_ngs(ngs, folders)
+    wait_until(lambda: ngs._warm_state is WarmState.DONE)
+    assert any("預讀失敗" in record.getMessage() for record in caplog.records)
+    run = FakeRun(result=fake_report(tmp_path))
+    start_fake(ngs, monkeypatch, run)
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
+
+
+def test_analysis_does_not_wait_for_the_warm_up_and_blast_says_the_cache_line(
+    ngs: NgsPage, folders: dict[str, str], warm: FakeWarm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warm.gate.clear()
+    ready_ngs(ngs, folders)
+    wait_until(lambda: len(warm.cancels) == 1)
+    assert ngs.is_ready()  # 預讀還沒完成也能開始
+    now = [1000.0]
+    run = FakeRun(positions=[(8, 0, 2)])
+    start_fake(ngs, monkeypatch, run, now)
+    now[0] += 9
+    assert ngs.say().line_id == "H-2"  # BLAST 步驟且預讀未完成: 蝦虎先講第一次要讀資料庫
+    assert ngs.say().mood is Mood.WORK
+    warm.gate.set()
+    wait_until(lambda: ngs._warm_state is WarmState.DONE)
+    assert ngs.say().line_id == "H-1"
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
+
+
+def test_cache_line_only_applies_to_the_blast_step(
+    ngs: NgsPage, folders: dict[str, str], warm: FakeWarm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warm.gate.clear()
+    ready_ngs(ngs, folders)
+    wait_until(lambda: len(warm.cancels) == 1)
+    now = [1000.0]
+    run = FakeRun(positions=[(3, 0, 2)])
+    start_fake(ngs, monkeypatch, run, now)
+    now[0] += 9
+    assert ngs.say().line_id == "C-1"
+    ngs.cancel_analysis()
+    assert ngs.say().line_id == "cancelling-1"
+    warm.gate.set()
+    wait_until(lambda: not ngs.is_running())
+
+
+def test_closing_the_page_cancels_the_warm_up(
+    ngs: NgsPage, folders: dict[str, str], warm: FakeWarm
+) -> None:
+    warm.gate.clear()
+    ready_ngs(ngs, folders)
+    wait_until(lambda: len(warm.cancels) == 1)
+    ngs.close()
+    assert warm.cancels[0].is_set()
+    warm.gate.set()
+
+
+# --- 記住的欄位 ---
 
 
 def test_saved_fields_are_restored_and_validated(
-    app: QApplication, state_file: Path, folders: dict[str, str]
+    app: QApplication, state_file: Path, shell: FakeShell, folders: dict[str, str]
 ) -> None:
     Path(folders["outputs"]).mkdir()
     ui_state.save_state(
@@ -756,77 +1061,51 @@ def test_saved_fields_are_restored_and_validated(
             "outputs_path": folders["outputs"],
         },
     )
-    page = NgsPage(FakeShell())  # type: ignore[arg-type]
+    page = NgsPage(shell)  # type: ignore[arg-type]
     try:
-        assert page.database_row.path_field is not None
-        assert page.database_row.path_field.path() == folders["database_dir"]
         assert page.db_combo.currentText() == "12S_fish_v3"
-        assert page.samples_row.feedback_text == "找到 2 個樣本"  # 開頁面就驗證
+        assert page.samples_row.feedback_text == "找到 2 個樣本"
         assert page.action.mode is BarMode.READY
     finally:
         page.close()
 
 
 def test_missing_saved_folder_is_not_restored(
-    app: QApplication, state_file: Path, folders: dict[str, str], tmp_path: Path
+    app: QApplication, state_file: Path, shell: FakeShell, folders: dict[str, str]
 ) -> None:
-    ui_state.save_state(
-        "ngs", {"samples_path": str(tmp_path / "gone"), "database_path": folders["database_dir"]}
-    )
-    page = NgsPage(FakeShell())  # type: ignore[arg-type]
+    ui_state.save_state("ngs", {"samples_path": folders["samples"] + "_gone"})
+    page = NgsPage(shell)  # type: ignore[arg-type]
     try:
         assert page.samples_row.path_field is not None
         assert page.samples_row.path_field.path() == ""
-        assert page.database_row.path_field is not None
-        assert page.database_row.path_field.path() == folders["database_dir"]
     finally:
         page.close()
 
 
 def test_choices_are_saved_when_chosen_and_when_started(
-    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ngs: NgsPage, folders: dict[str, str], state_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    Path(folders["outputs"]).mkdir()
-    assert ngs.samples_row.path_field is not None
-    ngs.samples_row.path_field.set_path(folders["samples"])
-    ngs._on_samples_changed()
-    assert ui_state.load_state("ngs", ui_state.NGS_FOLDER_KEYS, ()) == {
-        "samples_path": folders["samples"]
-    }
     ready_ngs(ngs, folders)
-    ngs._on_outputs_changed()
+    ngs.samples_row.committed.emit(folders["samples"])
     saved = ui_state.load_state("ngs", ui_state.NGS_FOLDER_KEYS, ui_state.NGS_TEXT_KEYS)
-    assert saved == {
-        "database_path": folders["database_dir"],
-        "database_selector": "(Combined) 12S_fish_v3",
-        "samples_path": folders["samples"],
-        "outputs_path": folders["outputs"],
-    }
-    # 開始時再存一次: 先清掉再開始
-    ui_state.save_state("ngs", {})
+    assert saved["samples_path"] == folders["samples"]
     run = FakeRun()
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _r: run)
-    ngs.start_analysis()
-    assert ui_state.load_state("ngs", ui_state.NGS_FOLDER_KEYS, ui_state.NGS_TEXT_KEYS) == saved
+    start_fake(ngs, monkeypatch, run)
+    saved = ui_state.load_state("ngs", ui_state.NGS_FOLDER_KEYS, ui_state.NGS_TEXT_KEYS)
+    assert saved["database_selector"] == "(Combined) 12S_fish_v3"
     run.gate.set()
     wait_until(lambda: not ngs.is_running())
 
 
 def test_sanger_fields_are_saved_and_restored(
-    app: QApplication, state_file: Path, tmp_path: Path
+    app: QApplication, state_file: Path, shell: FakeShell, tmp_path: Path
 ) -> None:
-    samples = make_ab1(tmp_path / "ab1", ("S1",))
-    outputs = tmp_path / "out"
-    outputs.mkdir()
-    first = SangerPage(FakeShell())  # type: ignore[arg-type]
-    first.fill(samples=str(samples), outputs=str(outputs), database="Teleostei-COI")
-    first._on_samples_changed()
-    first.close()
-    page = SangerPage(FakeShell())  # type: ignore[arg-type]
+    samples = make_ab1(tmp_path / "ab1", ("SXT-01",))
+    ui_state.save_state("sanger", {"samples_path": str(samples), "database": "Teleostei-COI"})
+    page = SangerPage(shell)  # type: ignore[arg-type]
     try:
         assert page.db_combo.currentText() == "Teleostei-COI"
         assert page.samples_row.feedback_text == "找到 1 個 ab1 檔"
-        assert page.summary_label.text() == "Primer: COIF1R1.fa · 品質修剪 30"
     finally:
         page.close()
 
@@ -835,797 +1114,476 @@ def test_sanger_fields_are_saved_and_restored(
 
 
 def make_dialog(app: QApplication, auto: dict[str, str] | None = None) -> SettingsDialog:
-    dialog = SettingsDialog(default_values(), auto or {"cutadapt": "C:\\x\\cutadapt.exe"})
-    dialog.show()
-    return dialog
+    tools = auto or {"cutadapt": "C:/x/cutadapt.exe", "vsearch": "C:/x/vsearch.exe", "blastn": ""}
+    return SettingsDialog(default_values(), tools)
 
 
-def test_settings_validation_shows_errors_under_fields_and_stays_open(app: QApplication) -> None:
+def test_settings_validation_is_live_shows_errors_under_fields_and_disables_ok(
+    app: QApplication,
+) -> None:
     dialog = make_dialog(app)
-    dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData(PRIMER_CUSTOM))
-    dialog.forward_edit.setText("ACGTX!")
+    dialog.show()
+    assert dialog.ok_button.isEnabled()
+    dialog.mode_combo.setCurrentIndex(1)
+    assert dialog.mode_combo.currentData() == PRIMER_CUSTOM
+    dialog.forward_edit.setText("GTC!X")
+    dialog.reverse_edit.setText("AC#")
     dialog.quality_edit.setText("abc")
-    dialog.length_edit.setText("-5")
-    dialog.reverse_edit.setText("")
-    dialog.accept()
-    assert dialog.isVisible()  # 有錯不關閉
+    dialog.length_edit.setText("-")
+    assert not dialog.ok_button.isEnabled()
     for key in ("forward", "reverse", "quality", "length"):
-        assert dialog.errors[key].isVisibleTo(dialog), key
-    assert "X ! " not in dialog.errors["forward"].text()
-    assert "X" in dialog.errors["forward"].text()
-    assert "不可空白" in dialog.errors["reverse"].text()
-    assert "須為整數" in dialog.errors["quality"].text()
-    assert "不可為負數" in dialog.errors["length"].text()
-    assert dialog.forward_edit.property("error") is True
-    # 修好後可以確定, 錯誤清掉
-    dialog.forward_edit.setText("acgt")
-    dialog.reverse_edit.setText("TTGA")
-    dialog.quality_edit.setText("25")
-    dialog.length_edit.setText("100")
-    dialog.accept()
-    assert dialog.result() == SettingsDialog.DialogCode.Accepted
+        assert dialog.error_text(key), key
+        assert not dialog.rows[key].error_holder.isHidden()
+    assert dialog.error_text("forward") != dialog.error_text("quality")
+    dialog.accept()  # Enter 鍵: 有錯不關閉
+    assert dialog.isVisible()
+    dialog.forward_edit.setText("GTCGGTAAAACTCGTGCCAGC")
+    dialog.reverse_edit.setText("CATAGTGGGGTATCTAATCCCAGTTTG")
+    dialog.quality_edit.setText("30")
+    dialog.length_edit.setText("200")
+    assert dialog.ok_button.isEnabled()
+    assert all(
+        dialog.rows[k].error_holder.isHidden() for k in ("forward", "reverse", "quality", "length")
+    )
     values = dialog.values()
-    assert (values.forward_primer, values.reverse_primer) == ("ACGT", "TTGA")
-    assert (values.quality_threshold, values.length_threshold) == (25, 100)
-    assert values.primer_mode == PRIMER_CUSTOM
+    assert (values.quality_threshold, values.length_threshold) == (30, 200)
+    dialog.accept()
+    assert dialog.result() == QDialog.DialogCode.Accepted
 
 
 def test_settings_mifish_locks_primers_and_restores_custom(app: QApplication) -> None:
     dialog = make_dialog(app)
-    defaults = default_values()
     assert dialog.forward_edit.isReadOnly()
-    dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData(PRIMER_CUSTOM))
+    assert dialog.forward_edit.property("plain") is True  # 固定的 Primer 畫成純文字
+    assert dialog.forward_edit.toolTip() == ""
+    dialog.mode_combo.setCurrentIndex(1)
     assert not dialog.forward_edit.isReadOnly()
     dialog.forward_edit.setText("ACGT")
-    dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData(PRIMER_MIFISH))
-    assert dialog.forward_edit.text() == defaults.forward_primer
-    dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData(PRIMER_CUSTOM))
-    assert dialog.forward_edit.text() == "ACGT"  # 切回自訂時還在
+    dialog.mode_combo.setCurrentIndex(0)
+    assert dialog.forward_edit.text() == default_values().forward_primer
+    dialog.mode_combo.setCurrentIndex(1)
+    assert dialog.forward_edit.text() == "ACGT"  # 切回自訂: 使用者輸入還在
 
 
 def test_settings_restore_defaults(app: QApplication) -> None:
     dialog = make_dialog(app)
-    dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData(PRIMER_CUSTOM))
-    dialog.quality_edit.setText("33")
-    dialog.length_edit.setText("abc")
-    dialog.accept()
-    assert dialog.errors["length"].isVisibleTo(dialog)
-    dialog.restore_button.click()
-    assert dialog.primer_mode() == PRIMER_MIFISH
-    assert dialog.quality_edit.text() == str(default_values().quality_threshold)
-    assert not dialog.errors["length"].isVisibleTo(dialog)
+    dialog.mode_combo.setCurrentIndex(1)
+    dialog.quality_edit.setText("x")
+    assert not dialog.ok_button.isEnabled()
+    dialog.restore_defaults()
     assert dialog.values() == default_values()
+    assert dialog.ok_button.isEnabled()
+    assert dialog.mode_combo.currentData() != PRIMER_CUSTOM
 
 
 def test_tool_rows_show_auto_manual_or_missing(app: QApplication, tmp_path: Path) -> None:
-    manual = tmp_path / "vsearch.exe"
-    manual.write_bytes(b"")
-    dialog = make_dialog(app, {"cutadapt": "C:\\x\\cutadapt.exe", "vsearch": "", "blastn": ""})
+    real = tmp_path / "mytool.exe"
+    real.write_bytes(b"")
+    dialog = make_dialog(app)
     assert dialog.tool_status_text("cutadapt") == "自動偵測"
-    assert dialog.tool_status_text("vsearch") == "找不到"  # 查不到就是找不到, 不是空白或預設值
-    dialog.tool_fields["vsearch"].setText(str(manual))
-    assert dialog.tool_status_text("vsearch") == "手動指定"
-    assert dialog.tool_overrides() == {"vsearch": str(manual)}
-    dialog.tool_fields["blastn"].setText(str(tmp_path / "missing.exe"))
     assert dialog.tool_status_text("blastn") == "找不到"
-    dialog.restore_button.click()
-    assert dialog.tool_overrides() == {}
+    assert dialog.tool_fields["blastn"].placeholderText() == "找不到"
+    dialog.tool_fields["blastn"].set_path(str(real))
+    assert dialog.tool_status_text("blastn") == "手動指定"
+    assert dialog.tool_overrides() == {"blastn": str(real)}
+    dialog.tool_fields["blastn"].set_path(str(tmp_path / "gone.exe"))
+    assert dialog.tool_status_text("blastn") == "找不到"
+    assert all(not field.acceptDrops() for field in dialog.tool_fields.values())
+
+
+def test_settings_dialog_tool_path_tooltip_only_when_elided(app: QApplication) -> None:
+    dialog = make_dialog(app, {"cutadapt": "C:/" + "very_long_folder/" * 12 + "cutadapt.exe"})
+    dialog.show()
+    QCoreApplication.processEvents()
+    field = dialog.tool_fields["cutadapt"]
+    assert field.is_elided() and field.toolTip() == field.text()
+    assert dialog.tool_fields["vsearch"].toolTip() == ""
+    assert dialog.close_button.toolTip() == ""
 
 
 def test_applying_settings_marks_summary_modified(ngs: NgsPage) -> None:
-    assert ngs.summary_label.text() == "MiFish-U · Q20 · ≥150 bp"
-    values = default_values()
-    changed = type(values)(PRIMER_MIFISH, values.forward_primer, values.reverse_primer, 25, 120)
-    ngs.apply_settings(changed)
-    assert ngs.summary_label.text() == "MiFish-U · Q25 · ≥120 bp · 已修改"
+    assert not ngs.settings_modified()
+    values = make_dialog(cast("QApplication", QApplication.instance())).values()
+    ngs.apply_settings(type(values)("Manual", "ACGT", "TTGA", 25, 120, {}))
     assert ngs.config.quality_threshold == 25
-    ngs.apply_settings(default_values())
-    assert ngs.summary_label.text() == "MiFish-U · Q20 · ≥150 bp"
-    ngs.apply_settings(
-        type(values)(
-            PRIMER_MIFISH,
-            values.forward_primer,
-            values.reverse_primer,
-            20,
-            150,
-            {"vsearch": "D:\\v.exe"},
-        )
-    )
-    assert ngs.summary_label.text().endswith("· 已修改")
-    assert ngs.tool_overrides == {"vsearch": "D:\\v.exe"}
+    assert ngs.header_fact() == "自訂 · Q25 · ≥120 bp · 已修改"
+    assert ngs.params_row.value == "自訂 · Q25 · ≥120 bp · 已修改"
+    assert ngs.settings_modified()
 
 
-def test_settings_are_not_remembered(ngs: NgsPage, state_file: Path) -> None:
-    ngs.apply_settings(type(default_values())(PRIMER_CUSTOM, "ACGT", "TTGA", 31, 99))
-    ngs._on_outputs_changed()
-    assert "Q31" not in (state_file.read_text(encoding="utf-8") if state_file.exists() else "")
-    fresh = NgsPage(FakeShell())  # type: ignore[arg-type]
-    try:
-        assert fresh.config.quality_threshold == NGSConfig().quality_threshold
-    finally:
-        fresh.close()
+def test_settings_are_not_remembered(
+    ngs: NgsPage, state_file: Path, folders: dict[str, str]
+) -> None:
+    ready_ngs(ngs, folders)
+    values = make_dialog(cast("QApplication", QApplication.instance())).values()
+    ngs.apply_settings(type(values)("Manual", "ACGT", "TTGA", 25, 120, {}))
+    text = state_file.read_text(encoding="utf-8") if state_file.exists() else ""
+    assert "25" not in text and "ACGT" not in text
 
 
-def test_open_settings_applies_accepted_values(
+def test_params_row_and_ctrl_comma_open_the_dialog_and_apply(
     ngs: NgsPage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(ngs, "auto_tools", lambda: {})
+    opened: list[SettingsDialog] = []
 
-    def accept_with_changes(dialog: SettingsDialog) -> int:
-        dialog.quality_edit.setText("27")
-        dialog.accept()
-        return int(dialog.result())
+    def fake_exec(self: SettingsDialog) -> int:
+        opened.append(self)
+        self.quality_edit.setText("33")
+        return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(SettingsDialog, "exec", accept_with_changes)
-    ngs.open_settings()
-    assert ngs.config.quality_threshold == 27
-    assert ngs.summary_label.text().endswith("已修改")
-    monkeypatch.setattr(SettingsDialog, "exec", lambda _d: 0)
-    ngs.open_settings()  # 取消: 不變
-    assert ngs.config.quality_threshold == 27
-
-
-# --- 色塊與進度 ---
+    monkeypatch.setattr(SettingsDialog, "exec", fake_exec)
+    ngs.params_row.click()
+    assert len(opened) == 1 and ngs.config.quality_threshold == 33
+    assert ngs._settings_shortcut_obj.key().toString() == "Ctrl+,"
+    ngs._settings_shortcut()
+    assert len(opened) == 2
 
 
-@pytest.mark.parametrize(
-    ("fraction", "total", "expected"),
-    [
-        (0.0, 9, 0),
-        (0.1, 9, 0),
-        (0.12, 9, 1),
-        (0.34, 9, 3),
-        (0.99, 9, 8),
-        (1.0, 9, 8),
-        (0.5, 4, 2),
-        (None, 9, 0),
-    ],
-)
-def test_step_index_from_fraction(fraction: float | None, total: int, expected: int) -> None:
-    assert step_index_for(fraction, total) == expected
-
-
-def test_pipeline_strip_cell_states_and_tooltips(app: QApplication) -> None:
-    strip = PipelineStrip([("A", "A 修剪 → A_x"), ("B", "B 合併 → B_x"), ("C", "C 品質 → C_x")])
-    assert strip.cell_states() == [StepState.TODO] * 3
-    strip.set_progress(StripMode.RUNNING, 1)
-    assert strip.cell_states() == [StepState.DONE, StepState.NOW, StepState.TODO]
-    assert strip.tooltip_at(1) == "B 合併 → B_x"
-    strip.set_progress(StripMode.CANCELLING, 1)
-    assert strip.cell_states()[1] is StepState.NOW
-    strip.set_progress(StripMode.DONE)
-    assert strip.cell_states() == [StepState.DONE] * 3
-    strip.set_progress(StripMode.IDLE)
-    assert strip.cell_states() == [StepState.TODO] * 3
-    assert not strip.breathing
-
-
-def test_strip_breathes_only_while_running_and_stops_after(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
+def test_settings_do_not_open_while_running(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from src.ui import theme
-
-    monkeypatch.setattr(theme, "animations_enabled", lambda: True)
-    strip = PipelineStrip([("A", "a"), ("B", "b")])
-    strip.show()
-    strip.set_progress(StripMode.RUNNING, 0)
-    assert strip.breathing
-    strip.set_progress(StripMode.RUNNING, 1)
-    strip.set_progress(StripMode.IDLE)
-    assert not strip.breathing
-    assert strip._opacity == 1.0
-    monkeypatch.setattr(theme, "animations_enabled", lambda: False)
-    strip.set_progress(StripMode.RUNNING, 0)
-    assert not strip.breathing  # 系統關閉動畫: 不呼吸
+    ready_ngs(ngs, folders)
+    run = FakeRun()
+    start_fake(ngs, monkeypatch, run)
+    opened: list[int] = []
+    monkeypatch.setattr(SettingsDialog, "exec", lambda _self: (opened.append(1), 0)[1])
+    ngs.open_settings()
+    ngs._settings_shortcut()
+    assert opened == []
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
 
 
-def test_ngs_strip_tooltips_come_from_steps(ngs: NgsPage) -> None:
-    strip = ngs.action.strip
-    assert len(strip.cell_states()) == 9
-    assert strip.tooltip_at(2) == "C 品質控制 → C_quality"
-    i18n.set_language("en")
-    english = NgsPage(FakeShell())  # type: ignore[arg-type]
-    try:
-        assert english.action.strip.tooltip_at(2) == "C Quality control → C_quality"
-    finally:
-        english.close()
+def test_settings_dialog_height_fits_the_old_screen_with_and_without_errors(
+    app: QApplication,
+) -> None:
+    dialog = make_dialog(app)
+    dialog.show()
+    QCoreApplication.processEvents()
+    assert dialog.height() <= SIZE["dialog_max_h"]
+    dialog.length_edit.setText("x")
+    dialog.quality_edit.setText("y")
+    QCoreApplication.processEvents()
+    assert dialog.height() <= SIZE["dialog_max_h"]
+    assert (
+        dialog.ok_button.mapTo(dialog, dialog.ok_button.rect().bottomLeft()).y() <= dialog.height()
+    )
 
 
-@pytest.mark.parametrize(
-    ("seconds", "text"),
-    [(0, "00:00"), (59.9, "00:59"), (252, "04:12"), (3600, "1:00:00"), (3725, "1:02:05")],
-)
-def test_format_elapsed(seconds: float, text: str) -> None:
-    assert format_elapsed(seconds) == text
+# --- 對照表列 ---
 
 
-def test_elapsed_label_follows_clock(app: QApplication, state_file: Path) -> None:
-    now = [100.0]
-    page = NgsPage(FakeShell())  # type: ignore[arg-type]
-    try:
-        page.action._now = lambda: now[0]
-        page.action.set_mode(BarMode.RUNNING, "x")
-        page.action.start_clock()
-        assert page.action.elapsed_text == "已執行 00:00"
-        now[0] = 165.0
-        page.action._update_elapsed()
-        assert page.action.elapsed_text == "已執行 01:05"
-    finally:
-        page.close()
+def test_ref_row_shows_shell_status_supplement_count_and_actions(
+    ngs: NgsPage, shell: FakeShell
+) -> None:
+    row = ngs.ref_row
+    assert row.status_text == "ref_20261212.xlsx · 產生於 2026-12-09"
+    assert row.supplement_button.text() == "補充表 1"
+    shell.supplements = None  # 查不到不是 0 筆
+    shell.status = RefStatus(RefState.MISSING, "找不到對照表", "結果不會有中文名", None)
+    ngs.on_ref_changed()
+    assert row.supplement_button.text() == "補充表"
+    assert row.status_text == "找不到對照表 · 結果不會有中文名"
+    shell.supplements = 0
+    ngs.on_ref_changed()
+    assert row.supplement_button.text() == "補充表 0"
+    row.supplement_button.click()
+    row.replace_button.click()
+    assert (shell.supplements_opened, shell.ref_changes) == (1, 1)
 
 
-# --- 鍵盤與 Tab 順序 ---
+# --- 緊湊模式與版面 ---
 
 
-def test_tab_order_follows_spec(ngs: NgsPage) -> None:
-    chain = ngs.tab_chain
-    wanted = [
-        ngs.database_row.path_field,
-        ngs.database_row.browse_button,
-        ngs.db_combo,
-        ngs.samples_row.path_field,
-        ngs.samples_row.browse_button,
-        ngs.outputs_row.path_field,
-        ngs.outputs_row.browse_button,
-        ngs.action.start_button,
-        ngs.action.cancel_button,
-        ngs.settings_button,
-        ngs.tabs,
-    ]
-    positions = [chain.index(w) for w in wanted if w is not None]
-    assert positions == sorted(positions)
-    assert chain[-1] is ngs.tabs
-    assert chain[chain.index(ngs.settings_button) + 1] is ngs.tabs
+def top_margin(widget: QWidget) -> int:
+    layout = widget.layout()
+    assert layout is not None
+    return layout.contentsMargins().top()
+
+
+def test_compact_mode_shrinks_rows_and_gaps(ngs: NgsPage, folders: dict[str, str]) -> None:
+    ready_ngs(ngs, folders)
+    ngs.set_compact(True)
+    assert all(r.face.height() == SIZE["row_h_compact"] for r in ngs.input_rows())
+    assert ngs.params_row.height() == SIZE["set_row_h_compact"]
+    assert ngs.ref_row.height() == SIZE["set_row_h_compact"]
+    assert top_margin(ngs.form_view) == SIZE["block_gap_compact"]
+    assert results_of(ngs).compact is True
+    ngs.set_compact(False)
+    assert all(r.face.height() == SIZE["row_h"] for r in ngs.input_rows())
+    assert top_margin(ngs.form_view) == SIZE["block_gap"]
+
+
+def test_run_summary_collapses_to_one_row_in_compact_mode(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    run = FakeRun()
+    ngs.set_compact(True)
+    start_fake(ngs, monkeypatch, run)
+    summary = ngs.run_summary
+    assert summary.row_count() == 1 and summary.height() == SIZE["ro_row_h_compact"] + 2
+    assert "out_1203" in summary.short
+    summary.expanded = True  # 點一下展開 (mouseReleaseEvent 的效果)
+    summary._apply_height()
+    assert summary.row_count() == 4
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
+
+
+def test_run_summary_lists_four_rows_normally(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    run = FakeRun()
+    start_fake(ngs, monkeypatch, run)
+    items = dict(ngs.run_summary.items)
+    assert items["資料庫"] == "(Combined) 12S_fish_v3"
+    assert items["樣本"] == "samples · 1 個"
+    assert items["輸出"] == "out_1203"
+    assert items["參數"] == "MiFish-U · Q20 · ≥150 bp"
+    assert ngs.run_summary.row_count() == 4
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
+
+
+def map_x(widget: QWidget, page: QWidget, right: bool = False) -> int:
+    point = widget.rect().topRight() if right else widget.rect().topLeft()
+    return widget.mapTo(page, point).x() + (1 if right else 0)
+
+
+def test_layout_alignment_of_the_form(ngs: NgsPage, folders: dict[str, str]) -> None:
+    """「選擇」右緣、設定列的「更換」右緣、面板右緣內距、標題左緣都對齊同一條線"""
+    ready_ngs(ngs, folders)
+    ngs.resize(SIZE["col_form"], 700)
+    QCoreApplication.processEvents()
+    pad = SIZE["row_pad"]
+    card_right = ngs.inputs_card.mapTo(ngs, ngs.inputs_card.rect().topRight()).x() + 1
+    rights = {
+        map_x(row.browse_button, ngs, right=True)
+        for row in ngs.input_rows()
+        if row.browse_button is not None
+    }
+    assert rights == {card_right - pad}
+    assert map_x(ngs.ref_row.replace_button, ngs, right=True) == card_right - pad
+    # 區段標題、面板的左緣就是頁面左緣
+    assert ngs.inputs_card.mapTo(ngs, ngs.inputs_card.rect().topLeft()).x() == 0
+    assert ngs.settings_card.mapTo(ngs, ngs.settings_card.rect().topLeft()).x() == 0
+    # 步驟列的高度一致 (有回饋與沒回饋的列一樣高)
+    assert {row.face.height() for row in ngs.input_rows()} == {SIZE["row_h"]}
+    # 面板內分隔線的間距一致
+    ys = ngs.inputs_card.separator_ys()
+    assert [b - a for a, b in pairwise(ys)] == [SIZE["row_h"]] * (len(ys) - 1)
+
+
+def test_dropped_folder_fills_the_row_and_validates(
+    ngs: NgsPage, folders: dict[str, str], tmp_path: Path
+) -> None:
+    ready_ngs(ngs, folders)
+    other = make_samples(tmp_path / "other", ("S1", "S2", "S3"))
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(other))])
+    event = QDropEvent(
+        QPointF(10, 10),
+        Qt.DropAction.CopyAction,
+        mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    ngs.samples_row.dropEvent(event)  # 拖到列上任何地方 (不只路徑欄)
+    assert ngs.samples_row.feedback_text == "找到 3 個樣本"
+    # 不是資料夾 (檔案): 不接受
+    file_mime = QMimeData()
+    file_mime.setUrls([QUrl.fromLocalFile(str(other / "S1_R1.fastq"))])
+    reject = QDropEvent(
+        QPointF(10, 10),
+        Qt.DropAction.CopyAction,
+        file_mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    ngs.samples_row.dropEvent(reject)
+    assert not reject.isAccepted()
+    assert ngs.samples_row.feedback_text == "找到 3 個樣本"
+    assert all(row.acceptDrops() for row in ngs.rows().values())
+
+
+ALLOWED_TOOLTIP_OWNERS = (PathField, RefRow)
+
+
+def tooltips(page: QWidget) -> list[tuple[QWidget, str]]:
+    return [(w, w.toolTip()) for w in page.findChildren(QWidget) if w.toolTip()]
+
+
+def test_tooltips_only_appear_on_elided_text(
+    ngs: NgsPage, folders: dict[str, str], shell: FakeShell
+) -> None:
+    shell.status = RefStatus(RefState.OK, "ok", None, None, "r.xlsx")  # 短到任何字型都放得下
+    ready_ngs(ngs, folders)
+    ngs.resize(SIZE["col_form"], 700)
+    ngs.on_ref_changed()
+    QCoreApplication.processEvents()
+    assert ngs.ref_row.toolTip() == ""  # 狀態沒被省略: 沒有 tooltip
+    for widget, tip in tooltips(ngs):
+        assert isinstance(widget, ALLOWED_TOOLTIP_OWNERS), (type(widget), tip)
+    # 路徑被省略時 tooltip 是完整路徑; 沒被省略時沒有
+    field = ngs.samples_row.path_field
+    assert field is not None
+    field.set_path(folders["samples"] + "_" * 200)
+    field.resize(120, field.height())
+    QCoreApplication.processEvents()
+    assert field.is_elided() and field.toolTip() == field.text()
+    field.set_path("C:/x")
+    field.resize(600, field.height())
+    assert field.toolTip() == ""
+    # 對照表狀態被省略時 tooltip 是完整文字
+    shell.status = RefStatus(
+        RefState.OK, "產生於 2026-12-09 " + "很長" * 60, None, None, "ref.xlsx"
+    )
+    ngs.on_ref_changed()
+    QCoreApplication.processEvents()
+    assert ngs.ref_row.toolTip() == ngs.ref_row.status_text
+    for widget, tip in tooltips(ngs):
+        assert isinstance(widget, ALLOWED_TOOLTIP_OWNERS), (type(widget), tip)
+    # 按鈕、列、進度面板都沒有 tooltip (停用原因寫在底部列)
+    for button in (ngs.action.start_button, ngs.action.cancel_button, ngs.action.log_button):
+        assert button.toolTip() == ""
+    ngs.set_current_tab(TAB_ANALYSIS)
+
+
+def test_disabled_start_has_no_tooltip_and_the_reason_is_in_the_bar(ngs: NgsPage) -> None:
+    assert not ngs.action.start_button.isEnabled()
+    assert ngs.action.start_button.toolTip() == ""
+    assert ngs.action.status_text.startswith("還缺")
+
+
+# --- 快捷鍵 ---
 
 
 def test_ctrl_enter_only_starts_when_ready(
     ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = FakeRun()
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _r: run)
+    calls: list[int] = []
+    monkeypatch.setattr(ngs, "start_analysis", lambda: calls.append(1))
     ngs._start_if_ready()
-    assert not ngs.is_running()  # 還缺欄位
+    assert calls == []
     ready_ngs(ngs, folders)
     ngs._start_if_ready()
-    assert ngs.is_running()
-    run.gate.set()
-    wait_until(lambda: not ngs.is_running())
+    assert calls == [1]
+
+
+def test_ctrl_o_opens_the_result_folder_only_on_the_results_tab(ngs: NgsPage) -> None:
+    results_of(ngs).content = ("report", None)
+    ngs._open_results_if_shown()
+    assert ("open",) not in results_of(ngs).calls
+    ngs.set_current_tab(TAB_RESULTS)
+    ngs._open_results_if_shown()
+    assert ("open",) in results_of(ngs).calls
 
 
 def test_enter_in_path_field_validates(ngs: NgsPage, folders: dict[str, str]) -> None:
+    ready_ngs(ngs, folders)
     field = ngs.samples_row.path_field
     assert field is not None
-    field.setText(folders["samples"])
-    field.returnPressed.emit()
-    assert ngs.samples_row.feedback_text == "找到 2 個樣本"
-
-
-# --- 主視窗: 關閉確認、Tab 順序、快捷鍵、左欄對照表 ---
-
-
-@pytest.fixture
-def window(
-    app: QApplication, state_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[MainWindow]:
-    ref = tmp_path / "ref_20261212.xlsx"
-    ref.write_bytes(b"")
-    monkeypatch.setattr(main_window, "find_latest_ref_file", lambda: str(ref))
-    monkeypatch.setattr(main_window, "read_reference_date", lambda _p: datetime.now())
-    info = main_window.StartupInfo(
-        AppVersion("abc1234", "main", 0, (), "4.5.0"),
-        [ToolStatus(n, Path(n), None, "1", None) for n in ("cutadapt", "vsearch", "blastn")],
-        [],
-    )
-    win = MainWindow(info)
-    win.show()
-    yield win
-    win._rebuilding = True  # 收尾: 不跳確認框
-    win.close()
-    QCoreApplication.processEvents()
-
-
-def answer_confirm_box(monkeypatch: pytest.MonkeyPatch, choice: str) -> dict[str, object]:
-    """取代 QMessageBox 的 exec (不真的跳框): 記下按鈕與預設鍵, 並假裝使用者按了 choice"""
-    seen: dict[str, object] = {"opened": 0}
-
-    def fake_exec(box: QMessageBox) -> int:
-        seen["opened"] = int(str(seen["opened"])) + 1
-        seen["buttons"] = [b.text() for b in box.buttons()]
-        default, escape = box.defaultButton(), box.escapeButton()
-        seen["default"] = default.text() if default is not None else None
-        seen["escape"] = escape.text() if escape is not None else None
-        return 0
-
-    def fake_clicked(box: QMessageBox) -> object:
-        return next(b for b in box.buttons() if b.text() == choice)
-
-    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
-    monkeypatch.setattr(QMessageBox, "clickedButton", fake_clicked)
-    return seen
-
-
-def test_closing_during_analysis_asks_and_keep_is_default(
-    window: MainWindow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ngs_p = window.pages["ngs"]
-    seen = answer_confirm_box(monkeypatch, "繼續分析")
-    stops: list[str] = []
-    monkeypatch.setattr(ngs_p, "is_running", lambda: True)
-    monkeypatch.setattr(ngs_p, "request_stop", lambda: stops.append("stop"))
-    window.close()
-    assert seen["opened"] == 1
-    assert seen["buttons"] == ["繼續分析", "停止並關閉"]
-    assert seen["default"] == "繼續分析", "預設鍵必須是不會中斷分析的那個"
-    assert seen["escape"] == "繼續分析"
-    assert window.isVisible(), "選繼續分析時視窗不可關閉"
-    assert stops == []
-
-
-def test_closing_during_analysis_stop_requests_cancel(
-    window: MainWindow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ngs_p = window.pages["ngs"]
-    answer_confirm_box(monkeypatch, "停止並關閉")
-    stops: list[str] = []
-    monkeypatch.setattr(ngs_p, "is_running", lambda: True)
-    monkeypatch.setattr(ngs_p, "request_stop", lambda: stops.append("stop"))
-    window.close()
-    assert stops == ["stop"]
-    assert not window.isVisible()
-
-
-def test_closing_when_idle_does_not_ask(
-    window: MainWindow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen = answer_confirm_box(monkeypatch, "停止並關閉")
-    window.close()
-    assert seen["opened"] == 0
-    assert not window.isVisible()
-
-
-def focus_chain(window: MainWindow, start: QWidget) -> list[QWidget]:
-    """從 start 起依 Tab 順序走一圈, 只留看得到且 Tab 鍵會停的元件"""
-    chain: list[QWidget] = []
-    current = start.nextInFocusChain()
-    while current is not None and current is not start and len(chain) < 500:
-        if current.isVisibleTo(window) and current.focusPolicy() & Qt.FocusPolicy.TabFocus:
-            chain.append(current)
-        current = current.nextInFocusChain()
-    return [start, *chain]
-
-
-def test_tab_order_in_whole_window_puts_rail_and_status_bar_last(window: MainWindow) -> None:
-    """焦點順序: 表單 -> 開始 -> 設定 -> 分頁列, 然後才是左欄與狀態列 (實際走一圈焦點鏈)"""
-    ngs_p = window.pages["ngs"]
-    assert isinstance(ngs_p, NgsPage)
-    first = ngs_p.database_row.path_field
-    assert first is not None
-    chain = focus_chain(window, first)
-    page_order = [
-        first,
-        ngs_p.database_row.browse_button,
-        ngs_p.db_combo,
-        ngs_p.samples_row.path_field,
-        ngs_p.samples_row.browse_button,
-        ngs_p.outputs_row.path_field,
-        ngs_p.outputs_row.browse_button,
-        ngs_p.action.start_button,
-        ngs_p.settings_button,
-        ngs_p.tabs,
-    ]
-    positions = [chain.index(w) for w in page_order if w is not None]
-    assert positions == sorted(positions)
-    rail_positions = [i for i, w in enumerate(chain) if window.rail.isAncestorOf(w)]
-    assert len(rail_positions) >= 8, "左欄的類型項、補充表、更換、三個連結、語言鈕都要在焦點鏈上"
-    assert min(rail_positions) > chain.index(ngs_p.tabs)
-    log_position = chain.index(window.log_button)
-    assert log_position > max(rail_positions)
-    assert not any(window.pages["sanger"].isAncestorOf(w) for w in chain), "沒顯示的頁面不可在鏈上"
-    # 焦點鏈走完一圈後, 狀態列的 Log 鈕是最後一個
-    assert chain[-1] is window.log_button or chain[-1] is ngs_p.scroll_area
-
-
-def test_ctrl_enter_key_event_starts_analysis(
-    window: MainWindow, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ngs_p = window.pages["ngs"]
-    assert isinstance(ngs_p, NgsPage)
-    run = FakeRun()
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _r: run)
-    window.activateWindow()
-    assert QTest.qWaitForWindowActive(window)
-    field = ngs_p.samples_row.path_field
-    assert field is not None
-    field.setFocus()
-    assert QApplication.focusWidget() is field
-    QTest.keyClick(field, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
-    assert not ngs_p.is_running(), "欄位還沒填完, Ctrl+Enter 不可開始"
-    ready_ngs(ngs_p, folders)
-    QTest.keyClick(field, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
-    assert ngs_p.is_running()
-    run.gate.set()
-    wait_until(lambda: not ngs_p.is_running())
-
-
-def test_supplement_button_creates_empty_table_with_headers(
-    window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = tmp_path / "docs" / "custom_ref.xlsx"
-    opened: list[object] = []
-    monkeypatch.setattr(main_window, "get_user_ref_path", lambda: target)
-    monkeypatch.setattr(main_window.os, "startfile", opened.append, raising=False)
-    assert not target.exists()
-    window.rail.ref_card.supplement_button.click()
-    assert opened == [target]
-    header = [cell.value for cell in load_workbook(target).active[1]]
-    assert header == list(REF_COLUMNS)
-    assert load_workbook(target).active.max_row == 1, "新建的補充表只有欄名"
-    # 已存在時不可覆蓋
-    target.write_bytes(target.read_bytes())
-    before = target.stat().st_mtime_ns
-    window.rail.ref_card.supplement_button.click()
-    assert target.stat().st_mtime_ns == before
-    assert len(opened) == 2
-
-
-def test_changing_ref_table_reaches_ngs_config_and_sanger_request(
-    window: MainWindow,
-    folders: dict[str, str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    new_ref = tmp_path / "other" / "ref_custom.xlsx"
-    new_ref.parent.mkdir()
-    new_ref.write_bytes(b"")
-    monkeypatch.setattr(
-        main_window.QFileDialog,
-        "getOpenFileName",
-        staticmethod(lambda *_a, **_k: (str(new_ref), "")),
-    )
-    window.rail.ref_card.change_button.click()
-    assert window.current_ref_path() == str(new_ref)
-    assert window.rail.ref_card.name_label.toolTip() == str(new_ref)
-    assert window.rail.ref_card.manual_label.isVisibleTo(window), "手動選擇要標示出來"
-
-    ngs_p, sanger_p = window.pages["ngs"], window.pages["sanger"]
-    assert isinstance(ngs_p, NgsPage) and isinstance(sanger_p, SangerPage)
-    ngs_requests: list[NGSRequest] = []
-    sanger_requests: list[object] = []
-    monkeypatch.setattr(
-        ngs_page, "prepare_ngs_run", lambda request: (ngs_requests.append(request), FakeRun())[1]
-    )
-    monkeypatch.setattr(
-        sanger_page,
-        "prepare_sanger_run",
-        lambda request: (sanger_requests.append(request), FakeRun())[1],
-    )
-    ready_ngs(ngs_p, folders)
-    ngs_p.start_analysis()
-    assert [r.config.ref_path for r in ngs_requests] == [str(new_ref)]
-    ngs_run = ngs_p._run
-    assert isinstance(ngs_run, FakeRun)
-    ngs_run.gate.set()
-    wait_until(lambda: not ngs_p.is_running())
-
-    samples = make_ab1(tmp_path / "ab1", ("S1",))
-    outputs = tmp_path / "sanger_out"
-    outputs.mkdir()
-    sanger_p.fill(samples=str(samples), outputs=str(outputs), database="Teleostei-12S")
-    sanger_p.start_analysis()
-    assert [getattr(r, "ref_path", None) for r in sanger_requests] == [str(new_ref)]
-    sanger_run = sanger_p._run
-    assert isinstance(sanger_run, FakeRun)
-    sanger_run.gate.set()
-    wait_until(lambda: not sanger_p.is_running())
-
-
-# --- 語言 ---
-
-
-def texts(widget: QWidget) -> list[str]:
-    result = [w.text() for w in widget.findChildren(QLabel)]
-    result += [w.text() for w in widget.findChildren(QPushButton)]
-    return [t for t in result if t]
-
-
-def test_english_pages_and_dialog_have_no_chinese(
-    app: QApplication, state_file: Path, folders: dict[str, str]
-) -> None:
-    i18n.set_language("en")
-    page = NgsPage(FakeShell())  # type: ignore[arg-type]
-    sanger_p = SangerPage(FakeShell())  # type: ignore[arg-type]
-    try:
-        Path(folders["outputs"]).mkdir(exist_ok=True)
-        page.fill(**folders)
-        page.samples_row.toggle_list()
-        dialog = page.make_settings_dialog()
-        for widget in (page, sanger_p, dialog):
-            leftovers = [t for t in texts(widget) if CJK.search(t)]
-            assert not leftovers, leftovers
-        assert page.action.status_label.text() == "Ready: 2 samples"
-        assert page.action.start_button.text() == "Analyze"
-        assert (
-            sanger_p.action.status_label.text()
-            == "Missing: Database, Samples folder, Output folder"
-        )
-    finally:
-        page.close()
-        sanger_p.close()
-
-
-# --- 設計審查修正 ---
-
-
-def _results_page(page: NgsPage) -> int:
-    stack = page.results._stack
-    assert stack is not None
-    return stack.currentIndex()
-
-
-def test_new_run_clears_and_disables_results_tab(
-    ngs: NgsPage, folders: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from src.ui.results_view import PAGE_EMPTY, PAGE_REPORT
-
-    first = FakeRun(result=fake_report(tmp_path))
-    first.gate.set()
-    second = FakeRun(result=fake_report(tmp_path))
-    runs = iter([first, second])
-    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _r: next(runs))
-    ready_ngs(ngs, folders)
-    ngs.start_analysis()
-    wait_until(lambda: not ngs.is_running())
-    assert ngs.tabs.isTabEnabled(1) and ngs.tabs.currentIndex() == 1
-    assert _results_page(ngs) == PAGE_REPORT
-    # 再開始一次: 結果分頁立刻清空並停用, 畫面回到「分析」分頁
-    ngs.start_analysis()
-    assert ngs.is_running()
-    assert not ngs.tabs.isTabEnabled(1)
-    assert ngs.tabs.currentIndex() == 0
-    assert _results_page(ngs) == PAGE_EMPTY
-    # 取消後維持停用 (輸出資料夾裡只剩未完成的檔案)
-    wait_until(second.started.is_set)
-    ngs.cancel_analysis()
-    wait_until(lambda: not ngs.is_running())
-    assert not ngs.tabs.isTabEnabled(1)
-    assert _results_page(ngs) == PAGE_EMPTY
-    assert ngs.action.strip.mode is StripMode.CANCELLED
-
-
-def test_cancelled_strip_keeps_finished_cells_and_marks_the_stopped_one(app: QApplication) -> None:
-    strip = PipelineStrip([(c, c) for c in "ABCDE"])
-    strip.set_progress(StripMode.CANCELLED, 2)
-    assert strip.cell_states() == [StepState.DONE, StepState.DONE] + [StepState.TODO] * 3
-    assert not strip.breathing
-
-
-def test_idle_strip_uses_quiet_colors_and_running_restores_them(app: QApplication) -> None:
-    from PySide6.QtGui import QColor
-
-    from src.ui import tokens
-
-    strip = PipelineStrip([("A", "a"), ("B", "b")])
-    _bg, text, edge = strip._shown[0]
-    assert (edge, text) == (QColor(tokens.STEP_IDLE_EDGE), QColor(tokens.STEP_IDLE_TEXT))
-    strip.set_progress(StripMode.RUNNING, 0)
-    strip._color_anim.stop()
-    strip._shown = list(strip._to)
-    assert strip._shown[1][2] == QColor(tokens.STEP_TODO_EDGE)
-
-
-def test_strip_pauses_breathing_when_hidden_and_restarts_from_full_opacity(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from src.ui import theme
-
-    monkeypatch.setattr(theme, "animations_enabled", lambda: True)
-    strip = PipelineStrip([("A", "a"), ("B", "b")])
-    strip.show()
-    strip.set_progress(StripMode.RUNNING, 0)
-    assert strip.breathing
-    strip._on_breathe(0.7)
-    strip.hide()
-    assert not strip.breathing
-    assert strip._opacity == 1.0
-    strip.show()
-    assert strip.breathing
-    assert strip._opacity == 1.0
-    # 視窗最小化 (offscreen 平台不一定送 hide 事件, 直接走視窗狀態分支)
-    monkeypatch.setattr(strip.window(), "isMinimized", lambda: True)
-    strip._sync_breathe()
-    assert not strip.breathing
-
-
-def test_ready_text_is_ink_not_muted(ngs: NgsPage, folders: dict[str, str]) -> None:
-    ready_ngs(ngs, folders)
-    assert ngs.action.status_label.property("tone") == "default"
-    ngs.fill(samples="")
-    assert ngs.action.status_label.property("tone") == "muted"
-
-
-def test_empty_feedback_hides_its_row_and_steps_have_one_gap(
-    ngs: NgsPage, folders: dict[str, str]
-) -> None:
-    from src.ui.tokens import SPACE
-
-    assert ngs.form_layout.spacing() == SPACE["xxl"]
-    assert ngs.samples_row._feedback_box.isHidden()
-    ready_ngs(ngs, folders)
-    assert not ngs.samples_row._feedback_box.isHidden()
-    # 「查看清單」緊接在說明文字後面, 不貼右緣
-    QCoreApplication.processEvents()
-    text, toggle = ngs.samples_row._text, ngs.samples_row.toggle_button
-    assert toggle.geometry().left() - text.geometry().right() <= SPACE["sm"] + 1
-
-
-def test_secondary_buttons_do_not_keep_focus_after_a_mouse_click(
-    ngs: NgsPage, folders: dict[str, str]
-) -> None:
-    from src.ui.widgets import make_button
-
-    for role in ("secondary", "text", "rail", "rail_link", "status"):
-        assert make_button("x", role).focusPolicy() == Qt.FocusPolicy.TabFocus
-    ready_ngs(ngs, folders)
-    toggle = ngs.samples_row.toggle_button
-    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton)
-    assert ngs.samples_row.expanded, "點擊要照常作用"
-    assert ngs.window().focusWidget() is not toggle
-    # 程式主動給焦點 (開始前檢查失敗) 仍然有效
-    toggle.setFocus()
-    assert ngs.window().focusWidget() is toggle
-
-
-def test_primary_button_fades_without_touching_the_style_sheet(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from src.ui import theme
-    from src.ui.widgets import PrimaryButton
-
-    monkeypatch.setattr(theme, "animations_enabled", lambda: True)
-    button = PrimaryButton("go")
-    button.show()
-    button._fade_to("#FFE45C")
-    assert button.fading
-    button._apply(button._anim.endValue())
-    assert button.styleSheet() == "", "插值不可逐格 setStyleSheet (會重算整顆按鈕的樣式)"
-    QTest.mousePress(button, Qt.MouseButton.LeftButton)
-    QTest.mouseRelease(button, Qt.MouseButton.LeftButton)
-    assert not button.fading
+    field.setText(folders["samples"] + "_nope")
+    QTest.keyClick(field, Qt.Key.Key_Return)
+    assert ngs.samples_row.feedback.kind is FeedbackKind.ERROR
 
 
 def test_path_fields_use_native_separators(ngs: NgsPage, folders: dict[str, str]) -> None:
-    import sys
-
-    if sys.platform != "win32":
-        pytest.skip("分隔符號只在 Windows 轉換")
+    ready_ngs(ngs, folders)
     field = ngs.samples_row.path_field
     assert field is not None
-    forward = Path(folders["samples"]).as_posix()
-    ngs.fill(samples=forward)
-    assert "/" not in field.text() and "/" not in field.path()
-    # 使用者貼上正斜線路徑: 確認後欄位改成反斜線
-    field.setText(forward)
-    field.editingFinished.emit()
-    assert field.text() == field.path() and "/" not in field.text()
+    field.setText(folders["samples"].replace("\\", "/"))
+    QTest.keyClick(field, Qt.Key.Key_Return)
+    assert "/" not in field.text() or os.sep == "/"
 
 
-def test_banner_detail_is_capped_at_four_lines_and_links_are_short(app: QApplication) -> None:
-    from src.ui.tokens import ANALYSIS_SIZE, SIZE, SPACE, TYPE
-    from src.ui.widgets import Banner
-
-    banner = Banner("warning", "t", "\n".join(f"line {i}" for i in range(10)))
-    assert banner.detail_edit is not None and banner.detail_button is not None
-    expected = ANALYSIS_SIZE["banner_detail_lines"] * TYPE["body"].line + 2 * SPACE["sm"]
-    assert banner.detail_edit.height() == expected
-    banner.show()
-    assert banner.detail_button.height() <= SIZE["banner_link_h"] + 2
+def test_tab_order_covers_the_form_then_the_bar(ngs: NgsPage) -> None:
+    chain = ngs.tab_chain
+    assert chain[0] is ngs.database_row.path_field
+    assert chain[1] is ngs.database_row.browse_button
+    assert ngs.db_combo in chain
+    assert ngs.params_row in chain
+    assert chain[-3:] == [ngs.action.start_button, ngs.action.cancel_button, ngs.action.log_button]
 
 
-def test_tab_row_has_a_baseline_and_focus_ring_in_the_theme(ngs: NgsPage) -> None:
-    from src.ui import theme, tokens
-
-    tab_row = ngs.tabs.parent()
-    assert tab_row is not None and tab_row.objectName() == "TabRow"
-    assert ngs.tabs.tabRect(0).width() >= tokens.SIZE["tab_min_w"]
-    qss = theme.build_qss()
-    assert "outline: none" not in qss
-    focus_rule = next(line for line in qss.splitlines() if line.startswith("QTabBar::tab:focus"))
-    assert f"solid {tokens.FOCUS}" in focus_rule
+def test_toast_goes_to_the_bar_or_the_results(ngs: NgsPage) -> None:
+    ngs.show_toast("已複製診斷資訊")
+    assert ngs.action.toast.isVisibleTo(ngs.action)
+    assert not ngs.action.status.isVisibleTo(ngs.action)
+    results_of(ngs).content = ("error", "x", None)
+    ngs.set_current_tab(TAB_RESULTS)
+    ngs.show_toast("再一次")
+    assert results_of(ngs).toasts == ["再一次"]
 
 
-def test_ctrl_o_opens_the_result_folder_only_on_the_results_tab(
-    ngs: NgsPage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_english_pages_have_no_chinese_in_texts(
+    app: QApplication, state_file: Path, shell: FakeShell, folders: dict[str, str]
 ) -> None:
-    from src.ui import results_view
+    import re
 
-    opened: list[Path] = []
-    monkeypatch.setattr(results_view, "open_path", opened.append)
-    ngs.activateWindow()
-    assert QTest.qWaitForWindowActive(ngs)
-    ngs.results.show_ngs_report(fake_report(tmp_path))
-    QTest.keyClick(ngs, Qt.Key.Key_O, Qt.KeyboardModifier.ControlModifier)
-    assert opened == [], "在「分析」分頁不作用"
-    ngs._show_results_tab()
-    QTest.keyClick(ngs, Qt.Key.Key_O, Qt.KeyboardModifier.ControlModifier)
-    assert opened == [tmp_path]
+    i18n.set_language("en")
+    page = NgsPage(shell)  # type: ignore[arg-type]
+    try:
+        page.show()
+        ready_ngs(page, folders)
+        cjk = re.compile(r"[\u3400-\u9fff]")
+        texts = [
+            page.action.status_text,
+            page.params_row.value,
+            page.ref_row.status_text,
+            page.action.start_button.text(),
+            page.action.cancel_button.text(),
+            page.mode_title(),
+            *(t.label for t in page.tabs()),
+            *(row.title for row in page.input_rows()),
+            *(row.feedback_text for row in page.input_rows()),
+            *(step.short for step in page._steps),
+            *(step.title for step in page._steps),
+            page.say().text,
+        ]
+        assert all(not cjk.search(text) for text in texts), [t for t in texts if cjk.search(t)]
+        assert page.say().text.startswith("All set")
+    finally:
+        page.close()
+        i18n.set_language("zh")
 
 
-def test_database_dir_field_says_what_to_enter(ngs: NgsPage, sanger: SangerPage) -> None:
-    field = ngs.database_row.path_field
-    assert field is not None
-    assert field.placeholderText() == "資料庫所在的資料夾"
-    samples_field = ngs.samples_row.path_field
-    assert samples_field is not None and samples_field.placeholderText() == "尚未選擇"
-
-
-SETTINGS_TOOLS = {"cutadapt": "C:/x/cutadapt.exe", "vsearch": "C:/x/vsearch.exe", "blastn": ""}
-
-
-def test_settings_dialog_scrolls_on_a_shorter_screen(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    class Short:
-        def availableGeometry(self) -> QRect:
-            return QRect(0, 0, 1366, 400)
-
-    monkeypatch.setattr(SettingsDialog, "screen", lambda _self: Short())
-    dialog = SettingsDialog(default_values(), SETTINGS_TOOLS)
-    dialog.show()
+def test_bar_is_exactly_the_height_the_shell_gives(ngs: NgsPage) -> None:
+    bar = ngs.bottom_bar()
+    assert isinstance(bar, analysis.PageBar)
+    bar.resize(SIZE["col_form"], SIZE["bar_h"] - SIZE["border"])
+    bar.show()
     QCoreApplication.processEvents()
-    assert dialog.height() <= 400
-    assert dialog._scroll.verticalScrollBar().isVisible()
+    action: ActionBar = ngs.action
+    top = action.start_button.mapTo(action, action.start_button.rect().topLeft()).y()
+    bottom = action.height() - (top + action.start_button.height())
+    assert (top, bottom) == (10, 11)  # 52 高含上緣 1px 線: 按鈕上下各 11 (含線)
+    bar.hide()
     assert (
-        dialog.ok_button.mapTo(dialog, dialog.ok_button.rect().bottomLeft()).y() <= dialog.height()
+        action.start_button.mapTo(action, action.start_button.rect().topRight()).x() + 1
+        == action.width()
     )
-    dialog.close()
+    assert StepRow is analysis.StepRow
 
 
-def test_settings_dialog_tool_rows_and_mono_primers(app: QApplication) -> None:
-    tools = {
-        "cutadapt": "C:\\a\\bin\\cutadapt.exe",
-        "vsearch": "C:\\a\\bin\\vsearch.exe",
-        "blastn": "",
-    }
-    dialog = SettingsDialog(default_values(), tools)
-    dialog.show()
-    QCoreApplication.processEvents()
-    assert dialog.forward_edit.font().family() in MONO_FAMILIES, "Primer 序列要用等寬字型"
-    edit = dialog.tool_fields["cutadapt"]
-    assert edit.cursorPosition() == len(edit.text()), "顯示路徑的結尾 (執行檔名)"
-    assert tools["cutadapt"] in edit.toolTip()
-    assert dialog.tool_status["cutadapt"].isHidden(), "自動偵測是正常狀態, 不佔一行"
-    assert not dialog.tool_status["blastn"].isHidden(), "找不到要顯示"
-    edit.setText("C:\\elsewhere\\cutadapt.exe")
-    assert dialog.tool_status["cutadapt"].isHidden() is False
-    dialog.close()
-
-
-# 版面高度和字型有關, offscreen 平台沒有任何系統字型 (量出來的字寬不是真的), 所以這組檢查在子行程用真實視窗平台量
+# 版面和字寬有關, offscreen 平台沒有任何系統字型 (量出來的字寬不是真的), 所以這組檢查在子行程用真實視窗平台量
 REAL_FONT_SCAN = r"""
 import json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts"))
 from PySide6.QtCore import QCoreApplication, QRect
 from PySide6.QtWidgets import QApplication
-from src.ui.analysis import BarMode
-from src.ui.ngs_page import NgsPage
 from src.ui.settings_dialog import SettingsDialog, default_values
 from src.ui.theme import apply_theme
-from src.ui.tokens import SIZE
 from src.utils import i18n, ui_state
+import ui_preview
 
 ui_state.STATE_FILE = Path(tempfile.mkdtemp()) / "s.json"
 app = QApplication([])
 apply_theme(app)
-
-
-class Shell:
-    def toast(self, t): pass
-    def show_log(self): pass
-    def copy_diagnostics(self): pass
-    def current_ref_path(self): return ""
-    def tool_statuses(self): return []
-    def open_guide(self): pass
 
 
 class Screen545:
@@ -1633,84 +1591,68 @@ class Screen545:
         return QRect(0, 0, 1092, 545)
 
 
-SettingsDialog.screen = lambda self: Screen545()
-result = {"bar": {}, "dialog": {}}
+result = {"pages": {}, "dialog": {}}
 for lang in ("en", "zh"):
     i18n.set_language(lang)
-    page = NgsPage(Shell())
-    page.resize(SIZE["window_min_w"] - SIZE["rail_w"], 480)
-    page.show()
-    texts = {
-        "running": i18n.tr("步驟 {number}/{total} {label}: {name}", number=8, total=9,
-                           label=i18n.tr("BLAST 比對"), name="site10"),
-        "cancelling": i18n.tr("取消中: 本步驟結束後停止"),
-        "cancelled": i18n.tr("已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"),
-    }
-    modes = {"running": BarMode.RUNNING, "cancelling": BarMode.CANCELLING, "cancelled": BarMode.CANCELLED}
-    for name, mode in modes.items():
-        page.action.set_mode(mode, texts[name], "warning")
-        if mode is BarMode.RUNNING:
-            page.action.start_clock(252)
+    for state in ("ngs-ready", "ngs-pairing-error", "sanger-ready", "ngs-running", "ngs-cancelled"):
+        window, target = ui_preview.open_state(state, "900x540")
+        ui_preview.settle(200)
+        page = window.page
+        cut = []
+        for row in page.input_rows():
+            face = row.face
+            if row.feedback.text and face._fb_shown != row.feedback.text and state != "ngs-pairing-error":
+                cut.append(["feedback", row.title, row.feedback.text, face._fb_shown])
+            if row.path_field is not None and row.path_field.is_elided():
+                cut.append(["path", row.title, row.path_field.text()])
+        ref = page.ref_row
+        if ref._shown_text != ref.status_text:
+            cut.append(["ref", ref.status_text, ref._shown_text])
+        bar = page.action.status
+        width = sum(
+            len(t) for _s, t in bar.parts
+        )
+        bar_w = bar.width()
+        from src.ui.paint import text_width
+        need = sum(text_width(t, 13, 700 if s == "strong" else 400) + 8 for s, t in bar.parts) + (24 if bar.icon_name else 0)
+        if need > bar_w:
+            cut.append(["bar", bar.text, need, bar_w])
+        scroll = window.scrolls[page.mode_key].verticalScrollBar()
+        result["pages"][f"{lang}-{state}"] = {"cut": cut, "scroll": scroll.isVisible() and scroll.maximum() > 0}
+        for top in QApplication.topLevelWidgets():
+            if top is window:
+                window._rebuilding = True
+            top.close()
         QCoreApplication.processEvents()
-        label = page.action.status_label
-        extra = page.action.elapsed_label.sizeHint().height() if mode is not BarMode.CANCELLED else 0
-        result["bar"][f"{lang}-{name}"] = [label.heightForWidth(label.width()), extra]
-    page.close()
+    SettingsDialog.screen = lambda self: Screen545()
     tools = {"cutadapt": "C:/x/cutadapt.exe", "vsearch": "C:/x/vsearch.exe", "blastn": ""}
     dialog = SettingsDialog(default_values(), tools)
     dialog.show()
     QCoreApplication.processEvents()
     plain = [dialog.height(), dialog._scroll.verticalScrollBar().isVisible()]
+    dialog.length_edit.setText("15o")
+    QCoreApplication.processEvents()
+    ok_bottom = dialog.ok_button.mapTo(dialog, dialog.ok_button.rect().bottomLeft()).y()
+    one = [dialog.height(), dialog._scroll.verticalScrollBar().isVisible(), ok_bottom]
     dialog.mode_combo.setCurrentIndex(1)
     dialog.forward_edit.setText("GTC!X"); dialog.reverse_edit.setText("AC#")
     dialog.quality_edit.setText("abc"); dialog.length_edit.setText("-")
-    dialog.accept()
     QCoreApplication.processEvents()
-    shown = all(not dialog.errors[k].isHidden() for k in ("forward", "reverse", "quality", "length"))
-    result["dialog"][lang] = [plain, [dialog.height(), shown, dialog.ok_button.mapTo(dialog, dialog.ok_button.rect().bottomLeft()).y()]]
+    ok_bottom = dialog.ok_button.mapTo(dialog, dialog.ok_button.rect().bottomLeft()).y()
+    result["dialog"][lang] = [plain, one, [dialog.height(), dialog._scroll.verticalScrollBar().isVisible(), ok_bottom]]
     dialog.close()
-from PySide6.QtGui import QColor, QImage, QPainter
-from PySide6.QtWidgets import QPushButton
-from PySide6.QtCore import Qt
-from src.ui import theme
-
-
-def ink(image):
-    return sum(255 - image.pixelColor(x, y).red() for x in range(image.width()) for y in range(image.height()))
-
-
-result["ink"] = {}
-for text in ("開啟", "選擇", "log", "Open"):
-    button = QPushButton(text)
-    button.setFixedSize(200, 30)
-    button.setStyleSheet("QPushButton{border:none;background:white;color:black;font-size:13px;font-weight:600}")
-    button.ensurePolished()
-    qss = QImage(200, 30, QImage.Format.Format_RGB32)
-    qss.fill(QColor("white"))
-    button.render(qss)
-    painted = QImage(200, 30, QImage.Format.Format_RGB32)
-    painted.fill(QColor("white"))
-    painter = QPainter(painted)
-    painter.setFont(theme.font("button"))
-    painter.setPen(QColor("black"))
-    painter.drawText(painted.rect(), Qt.AlignmentFlag.AlignCenter, text)
-    painter.end()
-    result["ink"][text] = [ink(qss), ink(painted)]
 print("RESULT=" + json.dumps(result))
 """
 
 
-def test_real_font_layout_action_bar_dialog_and_text_weight(tmp_path: Path) -> None:
-    """英文 900 寬: 動作列狀態文字最多兩行 (含第二行的經過時間放得進動作列); 設定對話框在可用高 545 的螢幕放得下;
-    自繪按鈕字的粗細與 QSS 按鈕相同
+def test_real_font_layout_pages_and_dialog(tmp_path: Path) -> None:
+    """英文與中文 900x540: 回饋行、對照表狀態與動作列文字不被省略 (路徑可以省略), 設定對話框在可用高 545 的螢幕放得下
 
     用真實視窗平台在子行程量 (見上方說明); 沒有桌面可用時略過。
     """
     import json
     import subprocess
     import sys
-
-    from src.ui.tokens import SIZE, SPACE
 
     root = Path(__file__).resolve().parent.parent
     env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
@@ -1722,26 +1664,66 @@ def test_real_font_layout_action_bar_dialog_and_text_weight(tmp_path: Path) -> N
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=120,
+        timeout=300,
         check=False,
     )
     if run.returncode != 0:
-        pytest.skip(f"真實視窗平台不可用: {run.stderr[-200:]}")
+        pytest.skip(f"真實視窗平台不可用: {run.stderr[-300:]}")
     line = next(ln for ln in run.stdout.splitlines() if ln.startswith("RESULT="))
     result = json.loads(line.removeprefix("RESULT="))
-    status_max = SIZE["action_bar_h"] - 2 * SPACE["md"]
-    assert result["bar"], "沒量到任何狀態: 檢查可能沒有真的在量"
-    for name, (status_h, elapsed_h) in result["bar"].items():
-        assert status_h <= status_max, (name, status_h)
-        assert status_h + elapsed_h <= SIZE["action_bar_h"], (name, status_h, elapsed_h)
-    # 自繪 (QPainter) 的 600 字重與 QSS 按鈕的筆畫墨量相同 (審查懷疑自繪會落回細體; 中英文實測都相同)
-    assert result["ink"]
-    for text, (qss_ink, painted_ink) in result["ink"].items():
-        assert qss_ink > 0 and painted_ink == pytest.approx(qss_ink, rel=0.05), text
-    for language, (plain, broken) in result["dialog"].items():
-        assert plain[0] <= 545, (
-            language,
-            plain,
-        )  # 超過螢幕可用高度時表單自己捲動, 按鈕不會被擠出去
-        height, errors_shown, ok_bottom = broken
-        assert errors_shown and height <= 545 and ok_bottom <= height, (language, broken)
+    assert len(result["pages"]) == 10, "沒量到所有畫面: 檢查可能沒有真的在量"
+    for name, info in result["pages"].items():
+        # 路徑被省略是允許的 (中段省略); 其餘文字不可被截
+        cut = [c for c in info["cut"] if c[0] != "path"]
+        assert cut == [], (name, cut)
+    for language, (plain, one, many) in result["dialog"].items():
+        assert plain[0] <= SIZE["dialog_max_h"] and not plain[1], (language, plain)
+        height, scrolls, ok_bottom = one
+        assert height <= SIZE["dialog_max_h"] and ok_bottom <= height, (language, one)
+        assert not scrolls, (language, "一個欄位有錯時內容區不該需要捲動")
+        # 四個欄位同時有錯: 內容區可以捲動, 但對話框不超過上限、按鈕不被擠出去
+        assert many[0] <= SIZE["dialog_max_h"] and many[2] <= many[0], (language, many)
+
+
+# --- 每樣本進度的資料來源 (流程回報時多附的位置) ---
+
+
+def test_progress_position_is_only_sent_to_reporters_that_accept_it() -> None:
+    from src.ngs import _report_progress
+
+    plain: list[tuple[object, ...]] = []
+    _report_progress(
+        lambda text, fraction=None: plain.append((text, fraction)), "t", 0.5, (3, 1, 4)
+    )  # type: ignore[arg-type]
+    assert plain == [("t", 0.5)]  # 一般的回報函式 (測試的假函式) 仍只收到文字與比例
+
+    class Positional:
+        accepts_position = True
+
+        def __init__(self) -> None:
+            self.calls: list[tuple[object, ...]] = []
+
+        def __call__(
+            self, text: str, fraction: float | None = None, position: object = None
+        ) -> None:
+            self.calls.append((text, fraction, position))
+
+    reporter = Positional()
+    _report_progress(reporter, "t", 0.5, (3, 1, 4))
+    assert reporter.calls == [("t", 0.5, (3, 1, 4))]
+
+
+def test_task_runner_delivers_position_before_its_progress(app: QApplication) -> None:
+    runner = TaskRunner()
+    order: list[object] = []
+    runner.step_position.connect(lambda p: order.append(("pos", p)))
+    runner.progress.connect(lambda text, fraction: order.append(("progress", text, fraction)))
+
+    def work(report: ProgressReporter, _cancel: threading.Event) -> None:
+        cast("Callable[..., None]", report)("a", 0.1, (2, 0, 3))
+        report("b", 0.2)  # 沒附位置的回報: 只有 progress
+
+    runner.start(work)
+    wait_until(lambda: len(order) >= 3)
+    assert order == [("pos", (2, 0, 3)), ("progress", "a", 0.1), ("progress", "b", 0.2)]
+    wait_until(lambda: not TaskRunner.any_running())

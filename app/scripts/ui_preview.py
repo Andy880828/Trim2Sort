@@ -5,7 +5,8 @@ Developer tool: build the main window in a given state and save a screenshot.
 用法: uv run python scripts/ui_preview.py --lang en --size 900x540 --state banners --out shots
 --help 會列出全部狀態。狀態寫在 STATES 對照表, 新增畫面狀態時加一列即可。
 介面記錄 (ui_state) 指到暫存檔, 不會動到 logs/ui_state.json。
-目前頁面是外殼的佔位頁 (page_base.PlaceholderPage); 真正的分析頁與結果頁改寫後再補它們的狀態。
+分析頁的狀態用暫存資料夾裡的假檔案與直接設定頁面元件來擺 (不呼叫 prepare_*_run、不開始分析、不預讀資料庫);
+結果分頁由 results_view 負責, 尚未補狀態。
 
 tests/test_i18n.py 的英文模式稽核也用 STATES 逐一擺出畫面 (open_state), 所以這裡的狀態就是稽核的範圍。
 """
@@ -30,12 +31,15 @@ from PySide6.QtCore import QCoreApplication, QPoint
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
-from src.ui import fish_lines, main_window
+from src.ui import fish_lines, main_window, ngs_page
+from src.ui.analysis import AnalysisPage, _RunInfo
 from src.ui.fish_lines import Say
 from src.ui.main_window import BannerSpec, MainWindow, StartupInfo
-from src.ui.page_base import PlaceholderPage
+from src.ui.ngs_page import NgsPage
+from src.ui.sanger_page import SangerPage
 from src.ui.theme import apply_theme
 from src.utils import ui_state
+from src.utils.background import PreflightError
 from src.utils.i18n import set_language, tr
 from src.utils.path_utils import get_window_icon_path
 from src.utils.tools import AppVersion, ToolStatus
@@ -64,10 +68,11 @@ class State:
 
 @dataclass
 class PreviewEnv:
-    """預覽用的假資料: 對照表路徑與產生日期"""
+    """預覽用的假資料: 對照表路徑與產生日期, 暫存資料夾 (假的資料庫、樣本與輸出)"""
 
     ref_path: str
     generated_at: datetime | None
+    root: Path
 
 
 def fake_startup(problem: str | None = None, behind: int = 0) -> StartupInfo:
@@ -86,13 +91,256 @@ def settle(milliseconds: int = SETTLE_MS) -> None:
         QCoreApplication.processEvents()
 
 
-def _page(window: MainWindow) -> PlaceholderPage:
+def _page(window: MainWindow) -> AnalysisPage:
     page = window.page
-    assert isinstance(page, PlaceholderPage)
+    assert isinstance(page, AnalysisPage)
     return page
 
 
-# --- 狀態 ---
+# --- 假資料: 測站代碼當樣本名, 資料夾放在暫存資料夾; 畫面上的路徑另外換成像真的 ---
+
+STATIONS = (
+    "SXT-3aL-1", "SXT-3aL-2", "SXT-3aU-1", "SXT-3aU-2", "SXT-3bL-1",
+    "SXT-3bU-1", "ZB-3aU-1", "ZB-3aU-2", "ZB-3aL-1", "ZB-3bU-1",
+)  # fmt: skip
+LONG_SUFFIX = "_BXA66618-1231_L1"  # 定序批號加 lane
+# 畫面上顯示的路徑 (實際欄位指向暫存資料夾, 顯示時才換掉; 換掉後不再驗證)
+SHOWN_PATHS = {
+    "database": r"D:\eDNA_Data\db\12S",
+    "samples": r"D:\eDNA_Data\run_1203",
+    "outputs": r"D:\eDNA_Data\out_1203",
+}
+SANGER_SHOWN_PATHS = {
+    "samples": r"D:\Sanger\ab1_1210",
+    "outputs": r"D:\Sanger\out",
+}
+DB_NAME = "12S_fish_v3"
+
+
+def _make_ngs_folders(root: Path, suffix: str = "", broken: bool = False) -> dict[str, str]:
+    """假的 NGS 資料夾: 資料庫 (3 個選項)、10 個配對樣本、已有上次結果的輸出"""
+    database = root / "db" / "12S"
+    database.mkdir(parents=True, exist_ok=True)
+    for name in (DB_NAME, "12S_teleo_v2"):
+        (database / f"{name}.nin").write_bytes(b"")
+        (database / f"{name}.ndb").write_bytes(b"")
+    (database / f"{DB_NAME}.nal").write_text(f"TITLE x\nDBLIST {DB_NAME}\n", encoding="utf-8")
+    for name in ("taxdb.btd", "taxdb.bti"):
+        (database / name).write_bytes(b"")
+    samples = root / "run_1203"
+    samples.mkdir(parents=True, exist_ok=True)
+    for station in STATIONS:
+        for mate in ("R1", "R2"):
+            (samples / f"{station}{suffix}_{mate}.fastq").write_bytes(b"")
+    if broken:
+        (samples / f"ZB-3aU-2{suffix}_R2.fastq").unlink()
+    outputs = root / "out_1203"
+    (outputs / "C_quality").mkdir(parents=True, exist_ok=True)
+    return {
+        "database_dir": str(database),
+        "database": f"(Combined) {DB_NAME}",
+        "samples": str(samples),
+        "outputs": str(outputs),
+    }
+
+
+def _make_sanger_folders(root: Path) -> dict[str, str]:
+    samples = root / "ab1_1210"
+    samples.mkdir(parents=True, exist_ok=True)
+    for i in range(1, 25):
+        (samples / f"SXT-{i:02d}.ab1").write_bytes(b"")
+    outputs = root / "out"
+    outputs.mkdir(parents=True, exist_ok=True)
+    return {"samples": str(samples), "outputs": str(outputs), "database": "Teleostei-12S"}
+
+
+def _show_paths(page: AnalysisPage, shown: dict[str, str]) -> None:
+    """把路徑欄的顯示換成像真的路徑 (只改畫面文字, 不重新驗證)"""
+    for key, text in shown.items():
+        field = page.rows()[key].path_field
+        if field is not None:
+            field.setText(text)
+    page.params_row.update()
+    page.update()
+
+
+def _ngs(window: MainWindow) -> NgsPage:
+    page = window.pages["ngs"]
+    assert isinstance(page, NgsPage)
+    return page
+
+
+def _fill_ngs(
+    window: MainWindow, *, samples: bool = True, outputs: bool = True, **kinds: object
+) -> NgsPage:
+    page = _ngs(window)
+    root = Path(tempfile.mkdtemp(prefix="trim2sort_preview_data_"))
+    folders = _make_ngs_folders(
+        root, suffix=str(kinds.get("suffix", "")), broken=bool(kinds.get("broken", False))
+    )
+    page.fill(
+        samples=folders["samples"] if samples else None,
+        outputs=folders["outputs"] if outputs else None,
+        database_dir=folders["database_dir"],
+        database=folders["database"],
+    )
+    _show_paths(page, SHOWN_PATHS)
+    return page
+
+
+def _ngs_empty(window: MainWindow) -> None:
+    page = _ngs(window)
+    page.fill()
+
+
+def _ngs_partial(window: MainWindow) -> None:
+    _fill_ngs(window, outputs=False, broken=True)
+
+
+def _ngs_ready(window: MainWindow) -> None:
+    _fill_ngs(window)
+
+
+def _ngs_pairing_error(window: MainWindow) -> None:
+    page = _fill_ngs(window, outputs=False, broken=True)
+    page.samples_row.toggle_list()
+
+
+def _ngs_preflight_error(window: MainWindow) -> None:
+    page = _fill_ngs(window)
+    page._show_preflight(
+        PreflightError(
+            "outputs",
+            tr("輸出資料夾不可用"),
+            tr(
+                "輸出資料夾與樣本資料夾相同, 或樣本位於會被清除的子資料夾內。"
+                "分析開始時會清除輸出資料夾內的流程子資料夾, 請改選其他輸出資料夾: {path}",
+                path=SHOWN_PATHS["outputs"],
+            ),
+        )
+    )
+
+
+def _ngs_long_names(window: MainWindow) -> None:
+    page = _fill_ngs(window, suffix=LONG_SUFFIX)
+    page.samples_row.toggle_list()
+
+
+class _FakeRun:
+    """畫面用的假分析 (只有樣本數, 不會執行任何東西)"""
+
+    def __init__(self, count: int) -> None:
+        self.samples = list(range(count))
+        self.sample_count = count
+
+
+def _enter_running(
+    window: MainWindow,
+    step: int = 7,
+    sample: tuple[int, int] | None = (7, 10),
+    elapsed: float = 768.0,
+    cancelling: bool = False,
+    warming: bool = False,
+) -> AnalysisPage:
+    """直接把頁面擺成分析中 (不開始分析): 設定進行狀況後走和真的分析一樣的畫面更新"""
+    page = window.page
+    assert isinstance(page, AnalysisPage)
+    base = 1000.0
+    now = base + elapsed
+    page._now = lambda: now
+    count = 24 if isinstance(page, SangerPage) else len(STATIONS)
+    page._run = _FakeRun(count)
+    page._info = _RunInfo(
+        count=count,
+        steps_total=len(page._steps),
+        started=base,
+        step=step,
+        step_started=now - 10,
+        last_progress=now,
+        sample=sample,
+        cancel_requested_at=now - 5 if cancelling else None,
+    )
+    page._running = True
+    if warming and isinstance(page, NgsPage):
+        page._warm_state = ngs_page.WarmState.WARMING
+    items, short = page.run_summary_items()
+    page.run_summary.set_items(items, short)
+    page.on_running_ui(True)
+    page._update_running()
+    page._sync_views()
+    page.running_changed.emit(True)
+    fraction = (step + ((sample[0] - 1) / sample[1] if sample else 0.5)) / len(page._steps)
+    page.progress_changed.emit(fraction)
+    page.tabs_changed.emit()
+    page._publish()
+    window.bottom.set_progress(fraction, animate=False)
+    return page
+
+
+def _ngs_running(window: MainWindow) -> None:
+    _fill_ngs(window)
+    _enter_running(window)
+
+
+def _ngs_warming(window: MainWindow) -> None:
+    _fill_ngs(window)
+    _enter_running(window, sample=(1, 10), elapsed=95.0, warming=True)
+
+
+def _ngs_cancelling(window: MainWindow) -> None:
+    _fill_ngs(window)
+    _enter_running(window, cancelling=True)
+
+
+def _ngs_cancelled(window: MainWindow) -> None:
+    page = _fill_ngs(window)
+    _enter_running(window)
+    page._on_cancelled()
+
+
+def _sanger_page(window: MainWindow) -> SangerPage:
+    window.select_mode("sanger")
+    page = window.pages["sanger"]
+    assert isinstance(page, SangerPage)
+    return page
+
+
+def _sanger_ready(window: MainWindow) -> None:
+    page = _sanger_page(window)
+    root = Path(tempfile.mkdtemp(prefix="trim2sort_preview_data_"))
+    page.fill(**_make_sanger_folders(root))
+    _show_paths(page, SANGER_SHOWN_PATHS)
+
+
+def _sanger_running(window: MainWindow) -> None:
+    _sanger_ready(window)
+    _enter_running(window, step=2, sample=None, elapsed=95.0)
+
+
+def _dialog_pixmap(window: MainWindow, errors: bool) -> QPixmap:
+    """NGS 設定對話框 (含遮罩): 主視窗截圖 (遮罩是它的子元件) 加上對話框截圖, 不從螢幕擷取 (不受其他視窗遮住影響)"""
+    page = _ngs(window)
+    dialog = page.make_settings_dialog()
+    dialog.show()
+    if errors:
+        dialog.length_edit.setText("15o")
+    settle(300)
+    shot = window.grab()
+    offset = dialog.mapToGlobal(QPoint(0, 0)) - window.mapToGlobal(QPoint(0, 0))
+    painter = QPainter(shot)
+    painter.drawPixmap(offset, dialog.grab())
+    painter.end()
+    dialog.close()
+    return shot
+
+
+def _results_tab(window: MainWindow) -> None:
+    """結果分頁 (沒有內容時分頁停用, 這個狀態只是確認停用的樣子)"""
+    window.page.set_current_tab("results")
+
+
+def _sanger(window: MainWindow) -> None:
+    window.select_mode("sanger")
 
 
 def _banners(window: MainWindow) -> None:
@@ -125,24 +373,6 @@ def _log_open(window: MainWindow) -> None:
     logger.warning("Sample warning line: reference table is old")
     logger.error("Sample error line: could not read file")
     window.log_panel.set_open(True, animate=False)
-
-
-def _running(window: MainWindow) -> None:
-    page = _page(window)
-    page.set_fact("12:48")
-    page.set_say(fish_lines.pick_running("ngs", "H", 20.0, 0.0, 0.0))
-    page.set_running(True)
-    window.bottom.set_progress(0.87, animate=False)
-
-
-def _results_tab(window: MainWindow) -> None:
-    page = _page(window)
-    page.set_result_count(10)
-    page.set_current_tab("results")
-
-
-def _sanger(window: MainWindow) -> None:
-    window.select_mode("sanger")
 
 
 def _menu_pixmap(window: MainWindow, open_menu: Callable[[], None]) -> QPixmap:
@@ -181,7 +411,6 @@ def _fish_moods(window: MainWindow) -> QPixmap:
     """七種神情各一張側邊欄, 橫向合成一張圖 (每張都是真的畫面, 不是另外繪製)"""
     shots: list[QPixmap] = []
     for say in mood_says():
-        _page(window).set_say(say)
         window.rail.companion.set_say(say, animate=False)
         settle(350)  # 等 200ms 交叉淡化結束
         shots.append(window.rail.grab())
@@ -204,11 +433,26 @@ STATES: dict[str, State] = {
     "log-open": State(apply=_log_open),
     "menu-footer": State(render=lambda w: _menu_pixmap(w, w._show_version_menu)),
     "menu-language": State(render=lambda w: _menu_pixmap(w, w._show_language_menu)),
-    "compact": State(size=COMPACT_SIZE, apply=_running),
-    "running": State(apply=_running),
+    "compact": State(size=COMPACT_SIZE, apply=_ngs_running),
+    "running": State(apply=_ngs_running),
     "results-tab": State(apply=_results_tab),
     "sanger": State(apply=_sanger),
     "fish-moods": State(render=_fish_moods),
+    "ngs-empty": State(apply=_ngs_empty),
+    "ngs-partial": State(apply=_ngs_partial),
+    "ngs-ready": State(apply=_ngs_ready),
+    "ngs-ready-compact": State(size=COMPACT_SIZE, apply=_ngs_ready),
+    "ngs-pairing-error": State(apply=_ngs_pairing_error),
+    "ngs-preflight-error": State(apply=_ngs_preflight_error),
+    "ngs-long-names": State(apply=_ngs_long_names),
+    "ngs-running": State(apply=_ngs_running),
+    "ngs-warming": State(apply=_ngs_warming),
+    "ngs-cancelling": State(apply=_ngs_cancelling),
+    "ngs-cancelled": State(apply=_ngs_cancelled),
+    "sanger-ready": State(apply=_sanger_ready),
+    "sanger-running": State(apply=_sanger_running),
+    "settings": State(render=lambda w: _dialog_pixmap(w, errors=False)),
+    "settings-error": State(render=lambda w: _dialog_pixmap(w, errors=True)),
 }
 
 
@@ -227,12 +471,16 @@ def open_state(name: str, size: str | None = None) -> tuple[MainWindow, QWidget]
     temp = Path(tempfile.mkdtemp(prefix="trim2sort_preview_"))
     ref_file = temp / "ref_20261212.xlsx"
     ref_file.write_bytes(b"")
-    env = PreviewEnv(str(ref_file), datetime.now() - timedelta(days=3))
+    env = PreviewEnv(str(ref_file), datetime.now() - timedelta(days=3), temp)
     state = STATES[name]
     if state.prepare:
         state.prepare(env)
     mock.patch.object(main_window, "find_latest_ref_file", lambda: env.ref_path).start()
+    # 資料庫預讀換成假的: 預覽不讀任何大檔
+    mock.patch.object(ngs_page, "database_files", lambda *_a, **_k: []).start()
+    mock.patch.object(ngs_page, "warm_database", lambda *_a, **_k: 0).start()
     mock.patch.object(main_window, "read_reference_date", lambda _path: env.generated_at).start()
+    mock.patch.object(main_window, "count_supplement_rows", lambda _path: 1).start()
     window = MainWindow(startup=state.startup() if state.startup else fake_startup())
     width, height = parse_size(size or state.size or DEFAULT_SIZE)
     window.setGeometry(20, 20, width, height)

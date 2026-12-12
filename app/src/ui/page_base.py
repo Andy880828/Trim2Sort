@@ -248,9 +248,10 @@ class AnalysisPageBase(QWidget):
 
 
 class PlaceholderPage(AnalysisPageBase):
-    """最小佔位頁 (兩個分頁、一行標題、空的底部列、固定的 say()), 等真正的頁面改寫後整個刪除
+    """最小的頁面替身 (兩個分頁、一行標題、空的底部列、固定的 say()), 只給外殼的測試用
 
-    外殼的測試與截圖工具用 set_* 方法操作它的狀態; 它不做任何分析。
+    tests/conftest.py 在外殼測試裡把它換進主視窗, 用 set_* 方法操作它的狀態; 它不做任何分析。
+    真正的頁面是 ngs_page.NgsPage 與 sanger_page.SangerPage。
     """
 
     title_text: ClassVar[str] = "Placeholder page"

@@ -219,6 +219,120 @@ SIZE = {
     "cell_h": 6,
     "cell_gap": 3,
     "cell_max": 24,  # 超過此樣本數改成連續進度條
+    # 分析頁列樣板 (規格 §3; 含 panel 的 1px 外框, 位置都以面板外緣起算)
+    "row_h": 60,  # 步驟列
+    "row_h_compact": 52,
+    "set_row_h": 48,  # 設定列 (參數、對照表)
+    "set_row_h_compact": 42,
+    "row_pad": 16,  # 列左右內距
+    "row_badge_cx": 26,  # 編號圓與設定列圖示的圓心 x
+    "row_title_x": 52,  # 標題左緣
+    "row_fb_gap": 6,  # 標題行底到回饋行頂
+    "row_title_lh": 20,
+    "row_fb_lh": 18,
+    "row_fb_icon": 12,  # 回饋行圖示
+    "row_fb_icon_gap": 6,  # 圖示到回饋文字
+    "row_link_gap": 10,  # 回饋文字到連結
+    "row_path_gap": 12,  # 路徑值右緣到「選擇」左緣
+    "row_drop_right": 40,  # 下拉值右緣距面板右緣
+    "row_drop_arrow": 34,  # 下拉上下箭頭左緣距面板右緣
+    "row_chev_right": 32,  # 參數列右箭頭左緣距面板右緣
+    "row_val_gap": 22,  # 路徑值與回饋行之間最少的空隙
+    "row_fb_share_pct": 55,  # 回饋行最多佔標題區右側空間的比例 (其餘給路徑值)
+    "set_btn_gap": 8,  # 設定列按鈕之間
+    "set_status_gap": 4,  # 對照表狀態與按鈕之間
+    "set_status_dot": 6,  # 對照表狀態點直徑
+    "set_status_dot_gap": 6,  # 狀態點到文字
+    "section_h": 16,  # 區段標題行高
+    "section_gap": 8,  # 區段標題到面板
+    "block_gap": 24,  # 區段之間 (緊湊 16)
+    "block_gap_compact": 16,
+    "progress_h": 132,  # 進度面板 (NGS 有每樣本進度)
+    "progress_h_steps_only": 114,  # 沒有每樣本進度 (Sanger)
+    "progress_pad": 16,
+    "progress_title_y": 14,  # 標題行頂
+    "progress_meta_gap": 10,  # 標題到「第 k/n 步」
+    "progress_ms_y": 46,  # 里程碑區塊頂
+    "progress_samples_y": 104,  # 「樣本 k/n」行頂
+    "progress_cells_dy": 5,  # 樣本格頂距該行頂
+    "progress_label_min_w": 80,
+    "ro_row_h": 44,  # 「這次的設定」唯讀列
+    "ro_row_h_compact": 40,  # 收成一列
+    "list_row_h": 28,  # 「查看清單」展開的清單列
+    "list_max_rows": 6,
+    "list_gap": 12,  # 清單距列下緣
+    "toast_max_w": 360,
+    "table_row_h": 32,
+    # 設定對話框 (規格 settings.png)
+    "dialog_w": 560,
+    "dialog_title_h": 52,
+    "dialog_pad": 16,
+    "dialog_row_h": 40,
+    "dialog_label_x": 14,
+    "dialog_control_x": 140,  # 控制項左緣距面板左緣
+    "dialog_error_h": 22,
+    "dialog_footer_h": 52,
+    "dialog_margin": 8,  # 對話框外圍留給陰影的透明邊
+    "dialog_top_pad": 8,  # 標題列到第一個區段標題
+    "dialog_group_gap": 16,  # 兩個區段之間
+    "dialog_number_w": 64,
+    "dialog_combo_w": 374,
+    "dialog_max_h": 545,  # 舊螢幕的可用高度: 對話框不可更高
+}
+
+# 結果分頁 (規格 §10 與 §10.1; results_view.py 專用, 其餘尺寸沿用 SIZE / SPACE / TYPE)
+RESULTS = {
+    "row_h_compact": 30,  # 緊湊模式的列高 (一般用 SIZE["table_row_h"])
+    "narrow_below": 700,  # 表格寬低於此: OTU 與物種合欄, 列按鈕改圖示鈕
+    "status_pad": 16,  # 狀態欄文字左緣距欄左緣 (也是表格左內距)
+    "status_dot": 7,  # 狀態點直徑
+    "status_text_x": 14,  # 狀態點左緣到文字
+    "status_gap": 16,  # 狀態文字到樣本欄
+    "sample_min": 90,  # 樣本欄寬下限 / 上限 (規格 §10.1)
+    "sample_max": 200,
+    "sample_pad": 16,  # 最長顯示名之外多留的寬
+    "sample_elide_gap": 12,  # 樣本名省略時距欄右緣
+    "num_gap": 24,  # 數字欄 (OTU、物種) 之間的最小空隙
+    "reads_gap": 12,  # 讀數欄左側的最小空隙 (樣本欄已有 sample_pad)
+    "top_inset": 22,  # 物種欄文字左緣距欄左緣 (緊接在物種數之後)
+    "top_inset_narrow": 18,  # 同上, 合欄時
+    "nohit_pad": 16,  # NO HIT 欄左側的最小空隙
+    "action_right": 12,  # 列按鈕右緣距表格右緣
+    "action_gap": 16,  # NO HIT 欄到按鈕之間
+    "btn_h": 24,  # 列按鈕高
+    "btn_pad": 24,  # 列按鈕寬 = 文字寬 + 此值
+    "btn_icon_w": 26,  # 窄表格的圖示鈕寬
+    "btn_icon": 14,  # 窄表格的圖示大小
+    "btn_radius": 5,  # 列按鈕圓角
+    "species_gap": 14,  # 物種與物種之間
+    "pct_gap": 4,  # 物種名與百分比
+    "plus_gap": 8,  # 最後一個物種與「+n」
+    "top_shown": 3,  # 物種欄最多列出幾個
+    "sort_icon": 12,  # 表頭排序箭頭
+    "sort_icon_gap": 2,
+    "summary_h": 18,  # 摘要行高
+    "summary_gap": 14,  # 摘要各段之間
+    "summary_dot": 7,  # 摘要的狀態點直徑
+    "summary_dot_gap": 5,  # 摘要狀態點到文字
+    "dot_dy": 1,  # 狀態點往下微調 (文字墨跡中心比行框中心低約 1px, 點才看起來與字同高)
+    "summary_below": 10,  # 摘要(含說明行)到表格
+    "note_gap": 4,  # 說明行之間
+    "suffix_gap": 10,  # 「共同後綴」標籤到後綴
+    "err_pad": 16,  # 錯誤面板內距
+    "err_pad_top": 14,
+    "err_icon": 18,
+    "err_icon_gap": 10,
+    "err_title_h": 22,
+    "err_text_h": 20,
+    "err_raw_pad": 12,  # 原文框內距
+    "err_raw_slack": 2,  # 原文框高度多留的像素 (文件行高有小數誤差, 不留會多出直向捲軸)
+    "err_raw_min_lines": 3,
+    "err_raw_max_lines": 8,
+    "err_gap_text": 2,  # 標題到白話句
+    "err_gap_raw": 12,  # 白話句到原文框
+    "err_gap_buttons": 14,  # 原文框到按鈕
+    "bar_gap": 8,  # 底部列各元件間距
+    "bar_icon_gap": 8,  # 資料夾圖示到路徑
 }
 
 # 里程碑 (規格 §5)

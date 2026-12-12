@@ -28,6 +28,23 @@ _live_runners: set["TaskRunner"] = set()
 Work = Callable[[ProgressReporter, threading.Event], object]
 
 
+class _Reporter:
+    """交給 work 的進度回報函式; accepts_position 讓流程知道可以多附「第幾個樣本」(不認得的回報者不會收到)"""
+
+    accepts_position = True
+
+    def __init__(self, post: Callable[[str, object], None]) -> None:
+        self._post = post
+
+    def __call__(
+        self,
+        text: str,
+        fraction: float | None = None,
+        position: tuple[int, int, int] | None = None,
+    ) -> None:
+        self._post("progress", (text, fraction, position))
+
+
 class TaskRunner(QObject):
     """一次一個的背景工作執行器
 
@@ -37,6 +54,8 @@ class TaskRunner(QObject):
     """
 
     progress = Signal(str, object)  # (文字, 0..1 比例或 None)
+    # (步驟編號 1 起, 這一步已處理的樣本數, 這一步的樣本總數); 在對應的 progress 之前送達, 只有回報者附上時才有
+    step_position = Signal(object)
     done = Signal(object)  # 回傳值
     failed = Signal(object)  # 例外物件
     cancelled = Signal()
@@ -89,11 +108,9 @@ class TaskRunner(QObject):
             logger.warning(tr("背景工作的接收端已關閉, 略過訊息: {kind}", kind=kind))
 
     def _run(self, work: Work) -> None:
-        def report(text: str, fraction: float | None = None) -> None:
-            self._post("progress", (text, fraction))
-
+        reporter = _Reporter(self._post)
         try:
-            result = work(report, self._cancel_event)
+            result = work(reporter, self._cancel_event)
         except TaskCancelled:
             self._post("cancelled", None)
         except BaseException as error:
@@ -107,8 +124,10 @@ class TaskRunner(QObject):
     def _dispatch(self, kind: str, payload: object) -> None:
         if kind == "progress":
             assert isinstance(payload, tuple)
-            text, fraction = payload
+            text, fraction, position = payload
             if self._running:
+                if position is not None:
+                    self.step_position.emit(position)
                 self.progress.emit(text, fraction)
             return
         self._running = False

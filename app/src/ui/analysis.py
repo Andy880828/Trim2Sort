@@ -1,7 +1,8 @@
 """分析頁共用元件與頁面骨架 (NGS 與 Sanger 共用)
 
-Shared pieces of the analysis pages: step rows, pipeline strip, action bar and the page skeleton.
+Shared pieces of the analysis pages: step rows, setting rows, progress panel, action bar and the page skeleton.
 
+版面照規格 §3 的列樣板 (Linear 式): 面板 + 1px 分隔線, 列內全部以面板外緣起算的數值定位 (tokens.SIZE["row_*"])。
 NGS 與 Sanger 的差異 (資料庫列、樣本掃描、輸出提示、開始前檢查、結果呈現) 由子類別實作
 AnalysisPage 的 hook; 欄位驗證、動作列狀態、開始 / 取消 / 結束的流程只有這一份。
 """
@@ -10,6 +11,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import pairwise
+import math
 from pathlib import Path
 import time
 from typing import ClassVar
@@ -17,8 +19,8 @@ from typing import ClassVar
 from PySide6.QtCore import (
     QEvent,
     QObject,
+    QRect,
     QRectF,
-    QSize,
     Qt,
     QTimer,
     QVariantAnimation,
@@ -26,59 +28,59 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
-    QHelpEvent,
+    QDragEnterEvent,
+    QDropEvent,
+    QFontMetricsF,
     QHideEvent,
     QKeySequence,
+    QMouseEvent,
     QPainter,
     QPaintEvent,
     QPen,
+    QResizeEvent,
     QShortcut,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QAbstractItemView,
     QFileDialog,
-    QFrame,
-    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QPlainTextEdit,
-    QProgressBar,
-    QPushButton,
-    QScrollArea,
+    QSizePolicy,
+    QSpacerItem,
     QStackedWidget,
-    QTabBar,
     QTableWidget,
     QTableWidgetItem,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
-from src.ui import icons, theme, tokens
-from src.ui.page_base import AnalysisPageBase, Shell
-from src.ui.results_view import ResultsView
-from src.ui.tokens import (
-    ANALYSIS_MOTION_MS,
-    ANALYSIS_SIZE,
-    BREATHE_MIN_OPACITY,
-    PROGRESS_STEPS,
-    RADIUS,
-    SIZE,
-    SPACE,
-    WORK_PAD_TOP,
-    WORK_PAD_X,
+from src.ui import fish_lines, icons, paint, theme, tokens
+from src.ui.fish_lines import Say
+from src.ui.page_base import (
+    REF_DOT_COLORS,
+    TAB_ANALYSIS,
+    TAB_RESULTS,
+    AnalysisPageBase,
+    RefState,
+    RefStatus,
+    Shell,
+    TabSpec,
 )
+from src.ui.paint import BadgeState, MilestoneState, text_width
+from src.ui.results_view import ResultsView
+from src.ui.tokens import RADIUS, SIZE, SPACE
 from src.ui.widgets import (
+    Button,
+    ButtonKind,
+    GroupCard,
     PathField,
-    divider,
-    label,
-    primary_button,
-    secondary_button,
-    set_prop,
+    PopupMenu,
+    Toast,
+    dropped_folder,
     set_role,
-    text_button,
 )
 from src.ui.worker import TaskRunner
 from src.utils import ui_state
@@ -95,6 +97,29 @@ SECONDS_PER_MINUTE = 60
 ITEM_SEPARATOR = ", "
 # 開始前檢查訊息第一行結尾的冒號 (半形與全形), 顯示時去掉
 TRAILING_COLONS = ":" + chr(0xFF1A)
+# 計時器的間隔 (毫秒): 已執行時間與蝦虎的句子每秒檢查一次
+CLOCK_MS = 1000
+# 前一個分析還在收尾時, 每隔這麼久重新判斷能不能開始 (毫秒)
+POLL_MS = 300
+ARROW = "→"
+B = SIZE["border"]
+
+
+def format_elapsed(seconds: float) -> str:
+    """經過時間: mm:ss, 超過 1 小時 h:mm:ss"""
+    whole = max(0, int(seconds))
+    hours, rest = divmod(whole, SECONDS_PER_HOUR)
+    minutes, secs = divmod(rest, SECONDS_PER_MINUTE)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def step_index_for(fraction: float | None, total: int) -> int:
+    """完成比例對應的目前步驟 (從 0 起算); 比例是 (步驟編號 - 1) / 總步數, 加小量避免浮點誤差少算一步"""
+    if total <= 0 or fraction is None or fraction < 0:
+        return 0
+    return min(int(fraction * total + 1e-6), total - 1)
 
 
 # --- 回饋 ---
@@ -110,13 +135,13 @@ class FeedbackKind(StrEnum):
     ERROR = "error"
 
 
-# 種類 → (圖示, 圖示顏色, 標籤角色) (唯一決定點)
-FEEDBACK_STYLE: dict[FeedbackKind, tuple[str | None, str, str]] = {
-    FeedbackKind.NONE: (None, tokens.TEXT_MUTED, "small"),
-    FeedbackKind.MUTED: (None, tokens.TEXT_MUTED, "small"),
-    FeedbackKind.OK: ("check", tokens.SUCCESS, "ok"),
-    FeedbackKind.WARNING: ("alert", tokens.WARNING, "warning"),
-    FeedbackKind.ERROR: ("cross", tokens.ERROR, "error"),
+# 種類 → (圖示, 顏色) (唯一決定點; 圖示與文字同色)
+FEEDBACK_STYLE: dict[FeedbackKind, tuple[str | None, str]] = {
+    FeedbackKind.NONE: (None, tokens.TEXT_FAINT),
+    FeedbackKind.MUTED: ("info", tokens.TEXT_FAINT),
+    FeedbackKind.OK: ("check", tokens.SUCCESS),
+    FeedbackKind.WARNING: ("warn", tokens.WARNING),
+    FeedbackKind.ERROR: ("xcircle", tokens.ERROR),
 }
 
 
@@ -124,7 +149,7 @@ FEEDBACK_STYLE: dict[FeedbackKind, tuple[str | None, str, str]] = {
 class Feedback:
     """步驟下方的回饋行
 
-    detail_rows 有內容時, 回饋行右側出現展開鈕 (toggle_text), 展開後以表格列出;
+    detail_rows 有內容時, 回饋行右側出現連結 (toggle_text), 展開後以表格列出;
     detail_headers 為空時不顯示表頭。
     """
 
@@ -138,172 +163,355 @@ class Feedback:
 NO_FEEDBACK = Feedback()
 
 
-class _NumberBadge(QWidget):
-    """步驟編號圓 (直徑 22): 自繪, 不算圖示"""
+def _font_metrics(px: int, weight: int = 400) -> QFontMetricsF:
+    return QFontMetricsF(theme.font_px(px, weight))
 
-    def __init__(self, number: int, parent: QWidget | None = None) -> None:
+
+# --- 下拉 ---
+
+
+class Dropdown(QAbstractButton):
+    """下拉值 (取代 QComboBox): 右對齊的目前值加上下箭頭, 點下去彈出選單
+
+    介面比照 QComboBox (currentText / currentIndex / setCurrentIndex / itemText / count /
+    currentIndexChanged), 沒有項目時停用並顯示 placeholder。set_items 與程式設定值不發訊號。
+    """
+
+    currentIndexChanged = Signal(int)
+
+    def __init__(self, placeholder: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._number = number
-        self.setFixedSize(SIZE["step_badge"], SIZE["step_badge"])
+        self._items: list[str] = []
+        self._index = -1
+        self._placeholder = placeholder
+        self._error = False
+        self.menu: PopupMenu | None = None
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setEnabled(False)
+        self.clicked.connect(self._open_menu)
+
+    # --- 項目 ---
+
+    def set_items(self, items: Sequence[str], current: int = -1) -> None:
+        """換整份清單 (不發訊號); 有項目才可用"""
+        self._items = list(items)
+        self._index = current if 0 <= current < len(self._items) else -1
+        self.setEnabled(bool(self._items))
+        self.update()
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemText(self, index: int) -> str:
+        return self._items[index]
+
+    def currentIndex(self) -> int:
+        return self._index
+
+    def currentText(self) -> str:
+        return self._items[self._index] if 0 <= self._index < len(self._items) else ""
+
+    def setCurrentIndex(self, index: int) -> None:
+        index = index if 0 <= index < len(self._items) else -1
+        if index == self._index:
+            return
+        self._index = index
+        self.update()
+        if not self.signalsBlocked():
+            self.currentIndexChanged.emit(index)
+
+    def set_error(self, error: bool) -> None:
+        self._error = error
+        self.update()
+
+    # --- 選單 ---
+
+    def _open_menu(self) -> None:
+        if not self._items:
+            return
+        menu = PopupMenu(self)
+        menu.min_width = SIZE["menu_version_w"] - SIZE["menu_pad"] * 2
+        for i, name in enumerate(self._items):
+            menu.add_item(str(i), name, checked=i == self._index)
+        menu.triggered.connect(lambda key: self.setCurrentIndex(int(key)))
+        self.menu = menu
+        menu.popup(self, align="right")
+
+    # --- 繪製 ---
+
+    def _value_text(self) -> str:
+        return self.currentText() or self._placeholder
+
+    def value_left(self) -> float:
+        """值的左緣 (本元件座標); 回饋行要避開這裡"""
+        right = self.width() + self._origin_x() - SIZE["row_drop_right"]
+        return right - text_width(self._value_text(), 13)
+
+    def _origin_x(self) -> int:
+        """本元件右緣到面板右緣的差 (下拉蓋住列的右半, 右緣與列的右緣重合; 面板外框 1px)"""
+        return B
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(tokens.STEP_DONE_BG))
-        painter.drawEllipse(self.rect())
-        painter.setFont(theme.font("section"))
-        painter.setPen(QColor(tokens.STEP_DONE_TEXT))
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, str(self._number))
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        height = self.height()
+        enabled = self.isEnabled()
+        has_value = bool(self.currentText())
+        fg = tokens.INK if (enabled and has_value) else tokens.TEXT_FAINT
+        right = self.width() + self._origin_x() - SIZE["row_drop_right"]
+        value = self._value_text()
+        advance = paint.draw_text(p, right, 0, value, 13, fg, 400, h=height, align="r")
+        arrow_x = self.width() + self._origin_x() - SIZE["row_drop_arrow"]
+        icons.paint(
+            p, "updown", arrow_x, (height - SIZE["icon"]) / 2, SIZE["icon"],
+            tokens.TEXT_FAINT if enabled else tokens.TEXT_DISABLED,
+        )  # fmt: skip
+        box = QRectF(
+            right - advance - SPACE["sm"],
+            (height - SIZE["path_h"]) / 2,
+            advance + SIZE["row_drop_right"] - SIZE["row_drop_arrow"] + SIZE["icon"] + SPACE["lg"],
+            SIZE["path_h"],
+        )
+        if self._error:
+            p.setPen(QPen(QColor(tokens.ERROR), B))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS["path"], RADIUS["path"])
+        elif self.hasFocus():
+            half = SIZE["focus_border"] / 2
+            p.setPen(QPen(QColor(tokens.INK), SIZE["focus_border"]))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(
+                box.adjusted(half, half, -half, -half), RADIUS["path"], RADIUS["path"]
+            )
+        elif enabled and self.underMouse():
+            p.setPen(QPen(QColor(tokens.INPUT_EDGE), B))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS["path"], RADIUS["path"])
+
+
+# --- 步驟列 ---
+
+
+class _DetailTable(QTableWidget):
+    """「查看清單」展開的清單 (唯讀、不選取、不放 tooltip); 超過 list_max_rows 列時在框內捲動"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setShowGrid(False)
+        self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(SIZE["list_row_h"])
+        self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.horizontalHeader().setFixedHeight(SIZE["list_row_h"])
+        self.horizontalHeader().setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def fill(self, rows: Sequence[Sequence[str]], headers: Sequence[str]) -> None:
+        columns = max(len(row) for row in rows)
+        self.clear()
+        self.setColumnCount(columns)
+        self.setRowCount(len(rows))
+        self.horizontalHeader().setVisible(bool(headers))
+        if headers:
+            self.setHorizontalHeaderLabels(list(headers))
+        for r, row in enumerate(rows):
+            for c, value in enumerate(row):
+                self.setItem(r, c, QTableWidgetItem(value))
+        shown = min(len(rows), SIZE["list_max_rows"])
+        header_h = SIZE["list_row_h"] if headers else 0
+        self.setFixedHeight(header_h + shown * SIZE["list_row_h"] + 2 * B)
+
+
+class _StepFace(QWidget):
+    """步驟列的上半 (固定列高): 編號圓、標題、回饋行畫在這裡; 路徑欄、按鈕、連結是子元件, 依幾何公式擺放"""
+
+    def __init__(self, row: "StepRow") -> None:
+        super().__init__(row)
+        self.row = row
+        self.setFixedHeight(SIZE["row_h"])
+        self._fb_rect = QRectF()
+        self._fb_shown = ""
+
+    def _fb_widths(self) -> float:
+        fb = self.row.feedback
+        if not fb.text:
+            return 0.0
+        width = SIZE["row_fb_icon"] + SIZE["row_fb_icon_gap"] + text_width(fb.text, 13)
+        if self.row.toggle_button.isVisibleTo(self):
+            width += SIZE["row_link_gap"] + self.row.toggle_button.sizeHint().width()
+        return width
+
+    def place(self) -> None:
+        """擺放子元件並算出回饋行的實際文字 (放不下時尾端省略, 連結一定保留)"""
+        row = self.row
+        w, h = self.width(), self.height()
+        if w <= 0:
+            return
+        tx = SIZE["row_title_x"] - B
+        right = w - (SIZE["row_pad"] - B)
+        limit = float(right)
+        if row.path_field is not None and row.browse_button is not None:
+            button_w = row.browse_button.sizeHint().width()
+            button_h = SIZE["btn_small_h"]
+            row.browse_button.setGeometry(right - button_w, (h - button_h) // 2, button_w, button_h)
+            path_right = right - button_w - SIZE["row_path_gap"]
+            title_w = text_width(row.title, 14)
+            share = (w - tx) * SIZE["row_fb_share_pct"] / 100
+            start = tx + max(title_w, min(self._fb_widths(), share)) + SIZE["row_val_gap"]
+            room = max(float(SIZE["path_min_w"]), path_right - start)
+            shown = row.path_field.text() or row.path_field.placeholderText()
+            natural = math.ceil(text_width(shown, 12)) + 2 * (B + SPACE["xs"] + 1)
+            if row.path_field.hasFocus():
+                width = min(max(room, 260.0), path_right - tx)
+            else:
+                width = min(max(natural, SIZE["path_min_w"]), room)
+            width = int(width)
+            row.path_field.setGeometry(
+                path_right - width, (h - SIZE["path_h"]) // 2, width, SIZE["path_h"]
+            )
+            limit = path_right - width - SPACE["lg"]
+        if row.dropdown is not None:
+            half = w // 2
+            row.dropdown.setGeometry(half, 0, w - half, h)
+            limit = min(limit, row.dropdown.value_left() - SPACE["lg"] + half)
+        fb = row.feedback
+        self._fb_shown = ""
+        self._fb_rect = QRectF()
+        if not fb.detail_rows:
+            row.toggle_button.hide()
+        if fb.text:
+            text_x = tx + SIZE["row_fb_icon"] + SIZE["row_fb_icon_gap"]
+            link_w = row.toggle_button.sizeHint().width() if fb.detail_rows else 0
+            link_room = link_w + SIZE["row_link_gap"] if fb.detail_rows else 0
+            room = max(80.0, limit - text_x - link_room)
+            self._fb_shown = _font_metrics(13).elidedText(
+                fb.text, Qt.TextElideMode.ElideRight, math.floor(room)
+            )
+            top = (h - self._block_h()) / 2 + SIZE["row_title_lh"] + SIZE["row_fb_gap"]
+            self._fb_rect = QRectF(tx, top, 0, SIZE["row_fb_lh"])
+            if fb.detail_rows:
+                shown_w = text_width(self._fb_shown, 13)
+                row.toggle_button.setGeometry(
+                    round(text_x + shown_w + SIZE["row_link_gap"]),
+                    round(top) - 1,
+                    link_w,
+                    row.toggle_button.sizeHint().height(),
+                )
+        self.update()
+
+    def _block_h(self) -> int:
+        return SIZE["row_title_lh"] + SIZE["row_fb_gap"] + SIZE["row_fb_lh"]
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.place()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        row = self.row
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        h = self.height()
+        tx = SIZE["row_title_x"] - B
+        if row.number is not None:
+            paint.number_badge(
+                p, SIZE["row_badge_cx"] - B, h / 2, str(row.number), row.state, SIZE["badge_d"]
+            )
+        dim = row.state == BadgeState.TODO
+        color = tokens.TEXT_MUTED if dim else tokens.INK
+        fb = row.feedback
+        if self._fb_shown:
+            top = (h - self._block_h()) / 2
+            paint.draw_text(p, tx, top, row.title, 14, color, 400, h=SIZE["row_title_lh"])
+            icon_name, fb_color = FEEDBACK_STYLE[fb.kind]
+            y = self._fb_rect.top()
+            if icon_name:
+                icons.paint(p, icon_name, tx, y + 3, SIZE["row_fb_icon"], fb_color)
+            paint.draw_text(
+                p, tx + SIZE["row_fb_icon"] + SIZE["row_fb_icon_gap"], y, self._fb_shown, 13,
+                fb_color, 400, h=SIZE["row_fb_lh"],
+            )  # fmt: skip
+        else:
+            paint.draw_text(p, tx, 0, row.title, 14, color, 400, h=h)
 
 
 class StepRow(QWidget):
-    """一個步驟: 編號圓、標籤、路徑欄 + 選擇、額外控制項 (下拉)、回饋行、可展開的清單"""
+    """一個步驟: 編號圓 (或無編號)、標題、右側路徑欄 + 「選擇」或下拉值、回饋行、可展開的清單
+
+    kind="path" 是資料夾列 (路徑欄 + 選擇); kind="drop" 是下拉列 (dropdown)。
+    編號圓的狀態 (done / now / todo / error) 由頁面依欄位是否完成設定 (set_state)。
+    """
 
     committed = Signal(str)  # 路徑欄 Enter 或離開欄位 (內容改過)
     browse_clicked = Signal()
 
     def __init__(
         self,
-        number: int,
+        number: int | None,
         title: str,
-        tooltip: str = "",
-        with_path: bool = True,
+        kind: str = "path",
+        placeholder: str | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.number = number
-        self.path_field: PathField | None = None
-        self.browse_button: QPushButton | None = None
-        self._marked: list[QWidget] = []
-        self._extras: list[QWidget] = []
+        self.title = title
+        self.state = BadgeState.TODO
         self._feedback = NO_FEEDBACK
-        self.setMaximumWidth(ANALYSIS_SIZE["step_gutter"] + SIZE["field_max_w"])
+        self.path_field: PathField | None = None
+        self.browse_button: Button | None = None
+        self.dropdown: Dropdown | None = None
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.face = _StepFace(self)
+        outer.addWidget(self.face)
 
-        grid = QGridLayout(self)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(0)
-        grid.setVerticalSpacing(0)
-        grid.setColumnMinimumWidth(0, ANALYSIS_SIZE["step_gutter"])
-        grid.setColumnStretch(1, 1)
-        grid.addWidget(
-            _NumberBadge(number), 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
-        )
-        content = QVBoxLayout()
-        content.setContentsMargins(0, 0, 0, 0)
-        content.setSpacing(0)
-        grid.addLayout(content, 0, 1)
-
-        self.title_label = label(title, "section")
-        self.title_label.setMinimumHeight(SIZE["step_badge"])
-        if tooltip:
-            self.title_label.setToolTip(tooltip)
-        content.addWidget(self.title_label)
-        content.addSpacing(ANALYSIS_SIZE["label_gap"])
-
-        if with_path:
-            path_row = QHBoxLayout()
-            path_row.setContentsMargins(0, 0, 0, 0)
-            path_row.setSpacing(SPACE["sm"])
-            self.path_field = PathField()
-            if tooltip:
-                self.path_field.setToolTip(tooltip)
+        if kind == "path":
+            self.path_field = PathField(parent=self.face)
             self.path_field.committed.connect(self.committed)
-            self.browse_button = secondary_button(tr("選擇"))
-            self.browse_button.setFixedWidth(SIZE["browse_w"])
+            self.path_field.textChanged.connect(lambda _t: self.face.place())
+            self.path_field.installEventFilter(self)
+            self.browse_button = Button(tr("選擇"), ButtonKind.SMALL, parent=self.face)
             self.browse_button.clicked.connect(self.browse_clicked)
-            path_row.addWidget(self.path_field, 1)
-            path_row.addWidget(self.browse_button)
-            content.addLayout(path_row)
+        else:
+            self.dropdown = Dropdown(placeholder or tr("尚未選擇"), self.face)
+            self.dropdown.currentIndexChanged.connect(lambda _i: self.face.place())
 
-        self._extras_layout = QVBoxLayout()
-        self._extras_layout.setContentsMargins(0, SPACE["sm"], 0, 0)
-        self._extras_layout.setSpacing(SPACE["sm"])
-        content.addLayout(self._extras_layout)
-
-        # 回饋列沒有文字時整列隱藏: 步驟之間的間距才固定 (組內緊、組間鬆)
-        self._feedback_box = QWidget()
-        feedback_row = QHBoxLayout(self._feedback_box)
-        feedback_row.setContentsMargins(0, SPACE["xs"], 0, 0)
-        feedback_row.setSpacing(SPACE["sm"])
-        self._icon = QLabel()
-        # 高度與一行文字的最小高相同, 圖示在第一行的視覺中線上 (文字折成兩行時也不會跑到兩行中間)
-        self._icon.setFixedSize(SIZE["icon"], ANALYSIS_SIZE["feedback_h"])
-        self._text = label("", "small", wrap=True)
-        self._text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self._text.setMinimumHeight(ANALYSIS_SIZE["feedback_h"])
-        self._text.setMaximumWidth(ANALYSIS_SIZE["feedback_text_max_w"])
-        self._text.setMinimumWidth(0)
-        self.toggle_button = text_button(tr("查看清單"))
+        self.toggle_button = Button(tr("查看清單"), ButtonKind.LINK, parent=self.face)
         self.toggle_button.clicked.connect(self.toggle_list)
         self.toggle_button.hide()
-        feedback_row.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignTop)
-        feedback_row.addWidget(self._text, 0, Qt.AlignmentFlag.AlignTop)
-        feedback_row.addWidget(self.toggle_button, 0, Qt.AlignmentFlag.AlignTop)
-        feedback_row.addStretch(1)  # 「查看清單」緊接在說明文字後面
-        content.addWidget(self._feedback_box)
-        self._icon.hide()
-        self._feedback_box.hide()
 
-        self._table = QTableWidget()
-        self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self._table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._table.verticalHeader().hide()
-        self._table.verticalHeader().setDefaultSectionSize(SIZE["table_row_h"])
-        self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self._table.horizontalHeader().setFixedHeight(SIZE["table_row_h"])
-        self._table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._table.hide()
-        content.addWidget(self._table)
+        self._list_holder = QWidget()
+        holder = QHBoxLayout(self._list_holder)
+        holder.setContentsMargins(SIZE["row_title_x"] - B, 0, SIZE["row_pad"] - B, SIZE["list_gap"])
+        self._table = _DetailTable()
+        holder.addWidget(self._table)
+        self._list_holder.hide()
+        outer.addWidget(self._list_holder)
 
-    # --- 內容 ---
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self.path_field and event.type() in (
+            QEvent.Type.FocusIn,
+            QEvent.Type.FocusOut,
+        ):
+            QTimer.singleShot(0, self.face.place)
+        return super().eventFilter(watched, event)
 
-    def add_extra(self, widget: QWidget, mark_error: bool = False) -> None:
-        """在路徑欄下方加一個控制項 (例如資料庫下拉); mark_error 為真時回饋錯誤會一起標紅框"""
-        # 放進靠左的列: 固定寬度的控制項會把整個欄位的最大寬度鎖在它的寬度, 步驟編號與內容之間會被撐開
-        holder = QWidget()
-        layout = QHBoxLayout(holder)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(widget)
-        layout.addStretch(1)
-        self._extras_layout.addWidget(holder)
-        self._extras.append(widget)
-        if mark_error:
-            self._marked.append(widget)
+    # --- 狀態 ---
 
-    def add_extra_row(self, *widgets: QWidget) -> None:
-        """在路徑欄下方加一列 (多個控制項並排, 最後一個靠左留白)"""
-        row = QWidget()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(SPACE["sm"])
-        for widget in widgets:
-            layout.addWidget(widget)
-        layout.addStretch(1)
-        self._extras_layout.addWidget(row)
-        self._extras.extend(widgets)
+    def set_state(self, state: BadgeState) -> None:
+        self.state = state
+        self.face.update()
 
-    def set_locked(self, locked: bool) -> None:
-        """分析中鎖住輸入 (路徑欄、選擇鈕、下拉); 回饋行與「查看清單」是唯讀資訊, 維持可用"""
-        for widget in (self.path_field, self.browse_button, *self._extras):
-            if widget is not None:
-                widget.setEnabled(not locked)
-
-    def focus_chain(self) -> list[QWidget]:
-        """這個步驟內可 Tab 到的元件 (依順序)"""
-        chain: list[QWidget] = []
-        if self.path_field is not None and self.browse_button is not None:
-            chain += [self.path_field, self.browse_button]
-        chain += [w for w in self._extras if w.focusPolicy() != Qt.FocusPolicy.NoFocus]
-        chain.append(self.toggle_button)
-        return chain
-
-    def focus_target(self) -> QWidget:
-        """開始前檢查失敗時, 焦點要去的元件 (選擇鈕; 沒有路徑欄時是第一個控制項)"""
-        if self.browse_button is not None:
-            return self.browse_button
-        return self._extras[0] if self._extras else self
+    def set_compact(self, compact: bool) -> None:
+        self.face.setFixedHeight(SIZE["row_h_compact" if compact else "row_h"])
+        self.face.place()
 
     @property
     def feedback(self) -> Feedback:
@@ -311,56 +519,29 @@ class StepRow(QWidget):
 
     @property
     def feedback_text(self) -> str:
-        return self._text.text()
+        return self._feedback.text
 
     def set_feedback(self, feedback: Feedback, mark_field: bool = True) -> None:
-        """顯示回饋行; mark_field 為真且為錯誤時, 路徑欄 (與登記過的控制項) 標紅框"""
+        """顯示回饋行; mark_field 為真且為錯誤時, 路徑欄 (與下拉) 標紅框"""
         self._feedback = feedback
-        icon_name, color, role = FEEDBACK_STYLE[feedback.kind]
-        self._text.setText(feedback.text)
-        set_role(self._text, role)
-        # 帶換行的標籤預設只給很窄的寬度 (會斷在詞中間): 明確要求放得下整句, 超過上限才折行
-        natural = self._text.fontMetrics().horizontalAdvance(feedback.text) + SIZE["border"]
-        self._text.setMinimumWidth(min(natural, ANALYSIS_SIZE["feedback_text_max_w"]))
-        if icon_name:
-            self._icon.setPixmap(icons.pixmap(icon_name, color))
-        self._icon.setVisible(icon_name is not None and bool(feedback.text))
-        self._feedback_box.setVisible(bool(feedback.text))
         is_error = mark_field and feedback.kind is FeedbackKind.ERROR
         if self.path_field is not None:
             self.path_field.set_error(is_error)
-        for widget in self._marked:
-            set_prop(widget, "error", is_error)
-        # 清單: 預設收合
+        if self.dropdown is not None:
+            self.dropdown.set_error(is_error)
         has_detail = bool(feedback.detail_rows)
         self.toggle_button.setVisible(has_detail)
         self.toggle_button.setText(feedback.toggle_text or tr("查看清單"))
-        self._table.hide()
+        self._list_holder.hide()
         if has_detail:
-            self._fill_table(feedback)
+            self._table.fill(feedback.detail_rows, feedback.detail_headers)
+        self.face.place()
 
-    def _fill_table(self, feedback: Feedback) -> None:
-        rows = feedback.detail_rows
-        columns = max(len(row) for row in rows)
-        self._table.clear()
-        self._table.setColumnCount(columns)
-        self._table.setRowCount(len(rows))
-        headers = feedback.detail_headers
-        self._table.horizontalHeader().setVisible(bool(headers))
-        if headers:
-            self._table.setHorizontalHeaderLabels(list(headers))
-        for r, row in enumerate(rows):
-            for c, value in enumerate(row):
-                item = QTableWidgetItem(value)
-                item.setToolTip(value)
-                self._table.setItem(r, c, item)
-        shown = min(len(rows), ANALYSIS_SIZE["list_max_rows"])
-        header_h = SIZE["table_row_h"] if headers else 0
-        self._table.setFixedHeight(header_h + shown * SIZE["table_row_h"] + 2 * SIZE["border"])
+    # --- 清單 ---
 
     @property
     def expanded(self) -> bool:
-        return not self._table.isHidden()
+        return not self._list_holder.isHidden()
 
     @property
     def list_row_count(self) -> int:
@@ -368,11 +549,30 @@ class StepRow(QWidget):
 
     def toggle_list(self) -> None:
         """展開或收合清單 (不做動畫)"""
-        show = self._table.isHidden() and bool(self._feedback.detail_rows)
-        self._table.setVisible(show)
+        show = self._list_holder.isHidden() and bool(self._feedback.detail_rows)
+        self._list_holder.setVisible(show)
         self.toggle_button.setText(
             tr("收合") if show else (self._feedback.toggle_text or tr("查看清單"))
         )
+        self.face.place()
+
+    # --- 焦點與對話框 ---
+
+    def focus_chain(self) -> list[QWidget]:
+        """這個步驟內可 Tab 到的元件 (依順序)"""
+        chain: list[QWidget] = []
+        if self.path_field is not None and self.browse_button is not None:
+            chain += [self.path_field, self.browse_button]
+        if self.dropdown is not None:
+            chain.append(self.dropdown)
+        chain.append(self.toggle_button)
+        return chain
+
+    def focus_target(self) -> QWidget:
+        """開始前檢查失敗時, 焦點要去的元件 (選擇鈕; 沒有路徑欄時是下拉)"""
+        if self.browse_button is not None:
+            return self.browse_button
+        return self.dropdown if self.dropdown is not None else self
 
     def browse_folder(self, title: str) -> str | None:
         """開資料夾選擇對話框 (起點為目前路徑); 取消回傳 None"""
@@ -383,238 +583,389 @@ class StepRow(QWidget):
         chosen = QFileDialog.getExistingDirectory(self, title, start)
         return chosen or None
 
+    # --- 拖放: 整列接受資料夾 (拖到任何地方都等同拖到路徑欄) ---
 
-# --- 步驟色塊 ---
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if self.path_field is not None and dropped_folder(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
 
+    def dropEvent(self, event: QDropEvent) -> None:
+        folder = dropped_folder(event.mimeData())
+        if self.path_field is None or not folder:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        self.path_field.setText(folder)
+        self.path_field.committed.emit(folder)
 
-class StepState(StrEnum):
-    TODO = "todo"
-    NOW = "now"
-    DONE = "done"
-
-
-class StripMode(StrEnum):
-    IDLE = "idle"
-    RUNNING = "running"
-    CANCELLING = "cancelling"
-    CANCELLED = "cancelled"  # 已取消: 保留已完成的格子, 停止的那一格標警告框
-    DONE = "done"
-
-
-# 色塊狀態 → (底色, 字色, 框色) (唯一決定點)
-STEP_COLORS: dict[StepState, tuple[str, str, str]] = {
-    StepState.TODO: (tokens.STEP_TODO_BG, tokens.STEP_TODO_TEXT, tokens.STEP_TODO_EDGE),
-    StepState.NOW: (tokens.STEP_NOW_BG, tokens.STEP_NOW_TEXT, tokens.STEP_NOW_BG),
-    StepState.DONE: (tokens.STEP_DONE_BG, tokens.STEP_DONE_TEXT, tokens.STEP_DONE_BG),
-}
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.face.place()
 
 
-# 還沒開始分析時的色塊 (底色同 TODO, 框與字更淡)
-STEP_IDLE_COLORS = (tokens.STEP_TODO_BG, tokens.STEP_IDLE_TEXT, tokens.STEP_IDLE_EDGE)
+# --- 設定列 ---
 
 
-def step_index_for(fraction: float | None, total: int) -> int:
-    """完成比例對應的目前步驟 (從 0 起算); 即 min(int(比例 x 總步數) + 1, 總步數) 的 0 起算版"""
-    if total <= 0:
-        return 0
-    if fraction is None or fraction < 0:
-        return 0
-    return min(int(fraction * total), total - 1)
+class ParamRow(QAbstractButton):
+    """「參數」列: 圖示、標題、右側值與右箭頭; 整列可點 (clickable 為 False 時只是一行資訊, 沒有箭頭)"""
+
+    def __init__(
+        self, title: str, icon_name: str, clickable: bool, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self.title = title
+        self.icon_name = icon_name
+        self.value = ""
+        self.clickable = clickable
+        self.round_top = False
+        self.setFixedHeight(SIZE["set_row_h"])
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        if clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        else:
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def set_value(self, text: str) -> None:
+        self.value = text
+        self.update()
+
+    def set_compact(self, compact: bool) -> None:
+        self.setFixedHeight(SIZE["set_row_h_compact" if compact else "set_row_h"])
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        enabled = self.isEnabled()
+        if self.clickable and enabled and (self.underMouse() or self.isDown()):
+            radius = RADIUS["panel"] - B
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(tokens.CONTROL_HOVER if self.isDown() else tokens.ROW_HOVER))
+            if self.round_top:
+                p.setClipRect(QRect(0, 0, w, h))
+                p.drawRoundedRect(QRectF(0, 0, w, h + radius), radius, radius)
+                p.setClipping(False)
+            else:
+                p.drawRect(0, 0, w, h)
+        icons.paint(
+            p, self.icon_name, SIZE["row_badge_cx"] - B - SIZE["icon"] / 2,
+            (h - SIZE["icon"]) / 2, SIZE["icon"], tokens.TEXT_FAINT,
+        )  # fmt: skip
+        paint.draw_text(
+            p, SIZE["row_title_x"] - B, 0, self.title, 14,
+            tokens.INK if enabled else tokens.TEXT_DISABLED, 400, h=h,
+        )  # fmt: skip
+        right = w - (SIZE["row_pad"] - B)
+        if self.clickable:
+            icons.paint(
+                p, "chev_r", w + B - SIZE["row_chev_right"], (h - SIZE["icon"]) / 2,
+                SIZE["icon"], tokens.TEXT_FAINT,
+            )  # fmt: skip
+            right = w + B - SIZE["row_chev_right"] - SPACE["xs"] - 2
+        paint.draw_text(
+            p, right, 0, self.value, 12, tokens.TEXT_MUTED if enabled else tokens.TEXT_DISABLED,
+            400, h=h, align="r", elide=max(0.0, right - SIZE["row_title_x"] - SPACE["xxl"] * 3),
+        )  # fmt: skip
+        if self.hasFocus():
+            half = SIZE["focus_border"] / 2
+            p.setPen(QPen(QColor(tokens.INK), SIZE["focus_border"]))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(QRectF(0, 0, w, h).adjusted(half, half, -half, -half))
 
 
-def format_elapsed(seconds: float) -> str:
-    """經過時間: mm:ss, 超過 1 小時 h:mm:ss"""
-    whole = max(0, int(seconds))
-    hours, rest = divmod(whole, SECONDS_PER_HOUR)
-    minutes, secs = divmod(rest, SECONDS_PER_MINUTE)
-    if hours:
-        return f"{hours}:{minutes:02d}:{secs:02d}"
-    return f"{minutes:02d}:{secs:02d}"
+class RefRow(QWidget):
+    """「中文名對照表」列: 圖示、標題、狀態點與狀態文字、「補充表 n」「更換」"""
+
+    supplement_clicked = Signal()
+    replace_clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.title = tr("中文名對照表")
+        self._status: RefStatus | None = None
+        self._status_text = ""
+        self._shown_text = ""
+        self._dot_color = tokens.TEXT_FAINT
+        self._text_color = tokens.TEXT_FAINT
+        self._dot_x = 0.0
+        self._text_x = 0.0
+        self.setFixedHeight(SIZE["set_row_h"])
+        self.supplement_button = Button(tr("補充表"), ButtonKind.SMALL, parent=self)
+        self.supplement_button.clicked.connect(self.supplement_clicked)
+        self.replace_button = Button(tr("更換"), ButtonKind.SMALL, parent=self)
+        self.replace_button.clicked.connect(self.replace_clicked)
+
+    def set_compact(self, compact: bool) -> None:
+        self.setFixedHeight(SIZE["set_row_h_compact" if compact else "set_row_h"])
+        self._place()
+
+    @property
+    def status_text(self) -> str:
+        return self._status_text
+
+    def set_status(self, status: RefStatus, supplement_count: int | None) -> None:
+        self._status = status
+        if status.state is RefState.MISSING:
+            text = tr("{status} · {extra}", status=status.text, extra=status.second_line or "")
+            text = status.text if not status.second_line else text
+        else:
+            text = tr("{file} · {status}", file=status.filename, status=status.text)
+        self._status_text = text
+        self._dot_color = REF_DOT_COLORS[status.state]
+        self._text_color = {
+            RefState.STALE: tokens.WARNING,
+            RefState.MISSING: tokens.ERROR,
+        }.get(status.state, tokens.TEXT_FAINT)
+        self.supplement_button.setText(
+            tr("補充表") if supplement_count is None else tr("補充表 {n}", n=supplement_count)
+        )
+        self._place()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._place()
+
+    def _place(self) -> None:
+        w, h = self.width(), self.height()
+        if w <= 0:
+            return
+        right = w - (SIZE["row_pad"] - B)
+        bh = SIZE["btn_small_h"]
+        rw = self.replace_button.sizeHint().width()
+        sw = self.supplement_button.sizeHint().width()
+        self.replace_button.setGeometry(right - rw, (h - bh) // 2, rw, bh)
+        sx = right - rw - SIZE["set_btn_gap"] - sw
+        self.supplement_button.setGeometry(sx, (h - bh) // 2, sw, bh)
+        text_left = SIZE["row_title_x"] - B + text_width(self.title, 14) + SPACE["lg"]
+        status_right = sx - SIZE["set_status_gap"]
+        dot = SIZE["set_status_dot"] + SIZE["set_status_dot_gap"]
+        room = max(0.0, status_right - text_left - dot)
+        metrics = _font_metrics(12)
+        self._shown_text = metrics.elidedText(
+            self._status_text, Qt.TextElideMode.ElideMiddle, math.floor(room)
+        )
+        advance = metrics.horizontalAdvance(self._shown_text)
+        self._text_x = status_right - advance
+        self._dot_x = self._text_x - SIZE["set_status_dot_gap"] - SIZE["set_status_dot"]
+        # 被省略時才有 tooltip (規格 §8 第 1 項)
+        self.setToolTip(self._status_text if self._shown_text != self._status_text else "")
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        h = self.height()
+        icons.paint(
+            p, "table", SIZE["row_badge_cx"] - B - SIZE["icon"] / 2, (h - SIZE["icon"]) / 2,
+            SIZE["icon"], tokens.TEXT_FAINT,
+        )  # fmt: skip
+        paint.draw_text(p, SIZE["row_title_x"] - B, 0, self.title, 14, tokens.INK, 400, h=h)
+        if self._status is None:
+            return
+        radius = SIZE["set_status_dot"] / 2
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(self._dot_color))
+        p.drawEllipse(QRectF(self._dot_x, h / 2 - radius, 2 * radius, 2 * radius))
+        paint.draw_text(p, self._text_x, 0, self._shown_text, 12, self._text_color, 400, h=h)
 
 
-def _motion_ms(key: str) -> int:
-    """分析頁動效時間 (毫秒); 系統關閉動畫時為 0"""
-    return ANALYSIS_MOTION_MS[key] if theme.animations_enabled() else 0
+# --- 進度面板 ---
 
 
-def _mix(a: QColor, b: QColor, t: float) -> QColor:
-    return QColor(
-        round(a.red() + (b.red() - a.red()) * t),
-        round(a.green() + (b.green() - a.green()) * t),
-        round(a.blue() + (b.blue() - a.blue()) * t),
-    )
+class ProgressPanel(GroupCard):
+    """執行中的進度面板: 步驟名稱與「第 k/n 步」、里程碑、每樣本進度 (規格 §5)
 
-
-class PipelineStrip(QWidget):
-    """自繪的步驟色塊 (A-I 或 1-4): 未到 / 目前 / 完成; 目前步驟呼吸; 每格有 tooltip
-
-    steps 是 (色塊上的字, tooltip) 的清單。顏色換格以 160ms 插值, 呼吸 1600ms 一個來回;
-    系統關閉動畫時直接換色、不呼吸 (目前步驟維持黃底)。
+    目前里程碑的光暈呼吸 (1600ms 一個來回, 只在顯示且分析中時), 系統關閉動畫時不呼吸。
     """
 
-    def __init__(self, steps: Sequence[tuple[str, str]], parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._steps = list(steps)
-        self._mode = StripMode.IDLE
-        self._current = -1
-        self._opacity = 1.0
-        self._shown = [self._target(i) for i in range(len(self._steps))]
-        self._from = list(self._shown)
-        self._to = list(self._shown)
-        n = len(self._steps)
-        self.setFixedSize(n * SIZE["step_cell_w"] + (n - 1) * SIZE["step_gap"], SIZE["step_cell_h"])
-        self._color_anim = QVariantAnimation(self)
-        self._color_anim.setStartValue(0.0)
-        self._color_anim.setEndValue(1.0)
-        self._color_anim.setEasingCurve(theme.EASE)
-        self._color_anim.valueChanged.connect(self._on_color_step)
-        self._breathe = QVariantAnimation(self)
-        self._breathe.setDuration(ANALYSIS_MOTION_MS["breathe"])
-        self._breathe.setStartValue(1.0)
-        self._breathe.setKeyValueAt(0.5, BREATHE_MIN_OPACITY)
-        self._breathe.setEndValue(1.0)
-        self._breathe.setEasingCurve(theme.EASE_IN_OUT)
-        self._breathe.setLoopCount(-1)
-        self._breathe.valueChanged.connect(self._on_breathe)
+        self.milestone_labels: list[tuple[str, str]] = []
+        self.title = ""
+        self.meta = ""
+        self.current = 0
+        self.mode = MilestoneState.IDLE
+        self.sample: tuple[int, int] | None = None
+        self.per_sample = True
+        self._halo_alpha = 255
+        self._breath = QVariantAnimation(self)
+        self._breath.setDuration(tokens.MOTION_MS["halo"])
+        self._breath.setStartValue(1.0)
+        self._breath.setKeyValueAt(0.5, tokens.HALO_MIN_OPACITY)
+        self._breath.setEndValue(1.0)
+        self._breath.setEasingCurve(theme.IN_OUT_SINE)
+        self._breath.setLoopCount(-1)
+        self._breath.valueChanged.connect(self._on_breath)
+        self.set_per_sample(True)
 
-    # --- 狀態 ---
+    def set_per_sample(self, per_sample: bool) -> None:
+        self.per_sample = per_sample
+        self.setFixedHeight(SIZE["progress_h" if per_sample else "progress_h_steps_only"])
 
-    @property
-    def mode(self) -> StripMode:
-        return self._mode
+    def set_steps(self, labels: list[tuple[str, str]]) -> None:
+        self.milestone_labels = labels
+        self.update()
 
-    @property
-    def current(self) -> int:
-        """目前步驟 (從 0 起算); 沒有目前步驟時為 -1"""
-        return self._current
+    def set_state(
+        self,
+        title: str,
+        meta: str,
+        current: int,
+        mode: MilestoneState,
+        sample: tuple[int, int] | None,
+    ) -> None:
+        self.title, self.meta, self.current, self.mode, self.sample = (
+            title,
+            meta,
+            current,
+            mode,
+            sample,
+        )
+        self._sync_breath()
+        self.update()
 
     @property
     def breathing(self) -> bool:
-        return self._breathe.state() == QVariantAnimation.State.Running
+        return self._breath.state() == QVariantAnimation.State.Running
 
-    def tooltip_at(self, index: int) -> str:
-        return self._steps[index][1]
+    def _sync_breath(self) -> None:
+        want = self.mode is MilestoneState.RUN and self.isVisible() and theme.animations_enabled()
+        if want and not self.breathing:
+            self._breath.start()
+        elif not want and self.breathing:
+            self._breath.stop()
+            self._halo_alpha = 255
+        elif not want:
+            self._halo_alpha = 255
 
-    def cell_state(self, index: int) -> StepState:
-        if self._mode is StripMode.DONE:
-            return StepState.DONE
-        if self._mode is StripMode.IDLE:
-            return StepState.TODO
-        if self._mode is StripMode.CANCELLED:
-            return StepState.DONE if index < self._current else StepState.TODO
-        if index < self._current:
-            return StepState.DONE
-        return StepState.NOW if index == self._current else StepState.TODO
-
-    def cell_states(self) -> list[StepState]:
-        return [self.cell_state(i) for i in range(len(self._steps))]
-
-    def set_progress(self, mode: StripMode, current: int = -1) -> None:
-        """設定模式與目前步驟; 顏色以 160ms 換格"""
-        if mode == self._mode and current == self._current:
-            return
-        self._mode, self._current = mode, current
-        self._from = list(self._shown)
-        self._to = [self._target(i) for i in range(len(self._steps))]
-        ms = _motion_ms("step_color")
-        self._color_anim.stop()
-        if ms == 0:
-            self._shown = list(self._to)
-            self.update()
-        else:
-            self._color_anim.setDuration(ms)
-            self._color_anim.start()
-        self._sync_breathe()
-
-    def _target(self, index: int) -> tuple[QColor, QColor, QColor]:
-        if self._mode is StripMode.IDLE:
-            bg, text, edge = STEP_IDLE_COLORS
-        else:
-            bg, text, edge = STEP_COLORS[self.cell_state(index)]
-        return QColor(bg), QColor(text), QColor(edge)
-
-    def _on_color_step(self, value: object) -> None:
-        if not isinstance(value, float):
-            return
-        self._shown = [
-            (_mix(f[0], t[0], value), _mix(f[1], t[1], value), _mix(f[2], t[2], value))
-            for f, t in zip(self._from, self._to, strict=True)
-        ]
-        self.update()
-
-    def _sync_breathe(self) -> None:
-        active = self._mode in (StripMode.RUNNING, StripMode.CANCELLING) and self._current >= 0
-        # 視窗最小化或被隱藏時不呼吸 (看不到的動畫只會吃 CPU); 回來時從 1.0 重新開始
-        visible = self.isVisible() and not self.window().isMinimized()
-        if active and visible and theme.animations_enabled():
-            if not self.breathing:
-                self._breathe.start()
-        else:
-            self._breathe.stop()
-            self._opacity = 1.0
+    def _on_breath(self, value: object) -> None:
+        if isinstance(value, float):
+            self._halo_alpha = round(255 * value)
             self.update()
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        self.window().installEventFilter(self)  # 重複安裝同一個過濾器無害
-        self._sync_breathe()
+        self._sync_breath()
 
     def hideEvent(self, event: QHideEvent) -> None:
         super().hideEvent(event)
-        self._sync_breathe()
-
-    def _on_breathe(self, value: object) -> None:
-        if isinstance(value, float):
-            self._opacity = value
-            self.update()
-
-    # --- 繪製與 tooltip ---
-
-    def _cell_rect(self, index: int) -> QRectF:
-        x = index * (SIZE["step_cell_w"] + SIZE["step_gap"])
-        return QRectF(x, 0, SIZE["step_cell_w"], SIZE["step_cell_h"])
+        self._sync_breath()
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setFont(theme.font("step_letter"))
-        radius = RADIUS["step"]
-        for i, (letter, _tip) in enumerate(self._steps):
-            bg, text, edge = self._shown[i]
-            is_now = i == self._current and self._mode in (
-                StripMode.RUNNING,
-                StripMode.CANCELLING,
-            )
-            painter.setOpacity(self._opacity if is_now else 1.0)
-            width = float(SIZE["border"])
-            stopped_here = i == self._current and self._mode is StripMode.CANCELLED
-            if (is_now and self._mode is StripMode.CANCELLING) or stopped_here:
-                edge, width = QColor(tokens.STEP_NOW_EDGE_WARN), float(SIZE["focus_border"])
-            rect = self._cell_rect(i).adjusted(width / 2, width / 2, -width / 2, -width / 2)
-            painter.setPen(QPen(edge, width))
-            painter.setBrush(bg)
-            painter.drawRoundedRect(rect, radius, radius)
-            painter.setPen(text)
-            painter.drawText(self._cell_rect(i), Qt.AlignmentFlag.AlignCenter, letter)
+        super().paintEvent(event)
+        if len(self.milestone_labels) < 2:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pad = SIZE["progress_pad"]
+        width = self.width()
+        advance = paint.draw_text(
+            p, pad, SIZE["progress_title_y"], self.title, 14, tokens.INK, 700,
+            h=SIZE["row_title_lh"],
+        )  # fmt: skip
+        cancelling = self.mode is MilestoneState.CANCEL
+        paint.draw_text(
+            p, pad + advance + SIZE["progress_meta_gap"], SIZE["progress_title_y"], self.meta, 12,
+            tokens.WARNING if cancelling else tokens.TEXT_FAINT, 400, h=SIZE["row_title_lh"],
+        )  # fmt: skip
+        paint.milestones(
+            p, pad, SIZE["progress_ms_y"], width - 2 * pad, self.milestone_labels, self.current,
+            self.mode, self._halo_alpha,
+        )  # fmt: skip
+        if self.per_sample and self.sample is not None:
+            k, n = self.sample
+            widest = tr("樣本 {k}/{n}", k=n, n=n)
+            label_w = max(SIZE["progress_label_min_w"], math.ceil(text_width(widest, 12)) + pad)
+            paint.draw_text(
+                p, pad, SIZE["progress_samples_y"], tr("樣本 {k}/{n}", k=k, n=n), 12,
+                tokens.TEXT_MUTED, 400, h=SIZE["section_h"],
+            )  # fmt: skip
+            paint.sample_cells(
+                p, pad + label_w, SIZE["progress_samples_y"] + SIZE["progress_cells_dy"],
+                width - 2 * pad - label_w, k - 1, n, not cancelling,
+            )  # fmt: skip
 
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        # 視窗最小化 / 還原時調整呼吸 (最小化不一定會對子元件送 hide / show)
-        if event.type() == QEvent.Type.WindowStateChange:
-            self._sync_breathe()
-        return super().eventFilter(watched, event)
 
-    def event(self, event: QEvent) -> bool:
-        if isinstance(event, QHelpEvent):
-            for i in range(len(self._steps)):
-                if self._cell_rect(i).contains(event.pos().toPointF()):
-                    QToolTip.showText(event.globalPos(), self._steps[i][1], self)
-                    return True
-            QToolTip.hideText()
-            return True
-        return super().event(event)
+class RunSummary(GroupCard):
+    """「這次的設定」唯讀列: 標籤在左 (muted)、值在右 (ink); 緊湊模式收成一列, 點一下展開"""
 
-    def sizeHint(self) -> QSize:
-        return self.size()
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.items: list[tuple[str, str]] = []
+        self.short = ""
+        self.compact = False
+        self.expanded = False
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._apply_height()
+
+    def set_items(self, items: list[tuple[str, str]], short: str) -> None:
+        """items 是 (標籤, 值); short 是收成一列時顯示的一行文字"""
+        self.items, self.short = items, short
+        self._apply_height()
+        self.update()
+
+    def set_compact(self, compact: bool) -> None:
+        self.compact = compact
+        if not compact:
+            self.expanded = False
+        self._apply_height()
+        self.update()
+
+    @property
+    def collapsed(self) -> bool:
+        return self.compact and not self.expanded
+
+    def row_count(self) -> int:
+        return 1 if self.collapsed else len(self.items)
+
+    def _apply_height(self) -> None:
+        row = SIZE["ro_row_h_compact" if self.compact else "ro_row_h"]
+        self.setFixedHeight(row * max(1, self.row_count()) + 2 * B)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self.compact:
+            self.expanded = not self.expanded
+            self._apply_height()
+            self.update()
+        super().mouseReleaseEvent(event)
+
+    def separator_ys(self) -> list[int]:
+        row = SIZE["ro_row_h_compact" if self.compact else "ro_row_h"]
+        return [B + i * row for i in range(1, self.row_count())]
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pad = SIZE["row_pad"]
+        row = SIZE["ro_row_h_compact" if self.compact else "ro_row_h"]
+        width = self.width()
+        if self.collapsed:
+            chevron = "chev_d"
+            icons.paint(
+                p, chevron, width - pad - SIZE["icon"], B + (row - SIZE["icon"]) / 2,
+                SIZE["icon"], tokens.TEXT_FAINT,
+            )  # fmt: skip
+            paint.draw_text(
+                p, pad, B, self.short, 12, tokens.TEXT_MUTED, 400, h=row,
+                elide=width - 2 * pad - SIZE["icon"] - SPACE["md"],
+            )  # fmt: skip
+            return
+        for i, (name, value) in enumerate(self.items):
+            y = B + i * row
+            label_w = paint.draw_text(p, pad, y, name, 13, tokens.TEXT_MUTED, 400, h=row)
+            paint.draw_text(
+                p, width - pad, y, value, 13, tokens.INK, 400, h=row, align="r",
+                elide=width - 2 * pad - label_w - SPACE["xxl"],
+            )  # fmt: skip
+        if self.compact:
+            icons.paint(
+                p, "chev_u", width - pad - SIZE["icon"], B + (row - SIZE["icon"]) / 2,
+                SIZE["icon"], tokens.TEXT_FAINT,
+            )  # fmt: skip
 
 
 # --- 動作列 ---
@@ -628,207 +979,155 @@ class BarMode(StrEnum):
     RUNNING = "running"
     CANCELLING = "cancelling"
     CANCELLED = "cancelled"  # 已取消, 可再開始
-    FINISHED = "finished"  # 已結束, 可再開始
 
 
-_STARTABLE = (BarMode.READY, BarMode.CANCELLED, BarMode.FINISHED)
+_STARTABLE = (BarMode.READY, BarMode.CANCELLED)
+
+# 動作列文字片段的樣式 → (顏色, 字重) (唯一決定點)
+PART_STYLES: dict[str, tuple[str, int]] = {
+    "strong": (tokens.INK, 700),
+    "muted": (tokens.TEXT_MUTED, 400),
+    "error": (tokens.ERROR, 400),
+    "warning": (tokens.WARNING, 400),
+}
+PART_GAP = SPACE["sm"]
+ICON_GAP = SPACE["sm"]
+
+
+class StatusLine(QWidget):
+    """動作列左側: 可選的圖示加幾段文字 (放不下時最後一段尾端省略)"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.icon_name: str | None = None
+        self.icon_color = tokens.SUCCESS
+        self.parts: list[tuple[str, str]] = []
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(0)
+
+    @property
+    def text(self) -> str:
+        return " ".join(text for _style, text in self.parts)
+
+    def set_content(
+        self, parts: list[tuple[str, str]], icon_name: str | None = None, icon_color: str = ""
+    ) -> None:
+        self.parts = parts
+        self.icon_name = icon_name
+        self.icon_color = icon_color or tokens.SUCCESS
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        h, x = self.height(), 0.0
+        if self.icon_name:
+            icons.paint(p, self.icon_name, 0, (h - SIZE["icon"]) / 2, SIZE["icon"], self.icon_color)
+            x += SIZE["icon"] + ICON_GAP
+        for style, text in self.parts:
+            room = self.width() - x
+            if room < SIZE["path_min_w"] // 3:
+                break
+            color, weight = PART_STYLES[style]
+            x += paint.draw_text(p, x, 0, text, 13, color, weight, h=h, elide=room) + PART_GAP
 
 
 class ActionBar(QWidget):
-    """貼底的動作列: 步驟色塊、狀態文字 (執行中第二行是經過時間)、開始 / 取消鈕、進度條"""
+    """底部列 (分析分頁): 狀態文字在左, 「Log」與主要按鈕在右
+
+    高度與左右邊距由外殼決定 (內容欄寬、52 - 1); 執行中上緣的總進度線由外殼畫。
+    提示 (toast) 顯示時暫時蓋住狀態文字。
+    """
 
     start_clicked = Signal()
     cancel_clicked = Signal()
+    log_clicked = Signal()
 
-    def __init__(
-        self,
-        steps: Sequence[tuple[str, str]],
-        now: Callable[[], float] = time.monotonic,
-        parent: QWidget | None = None,
-    ) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._now = now
         self._mode = BarMode.BLOCKED
-        self._started_at = 0.0
-        self._progress_target = 0.0
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
-        self.detail_edit = QPlainTextEdit()
-        self.detail_edit.setReadOnly(True)
-        self.detail_edit.setFixedHeight(
-            ANALYSIS_SIZE["detail_lines"] * tokens.TYPE["body"].line + 2 * SPACE["sm"]
-        )
-        self.detail_edit.hide()
-        detail_wrap = QVBoxLayout()
-        detail_wrap.setContentsMargins(WORK_PAD_X, SPACE["sm"], WORK_PAD_X, 0)
-        detail_wrap.addWidget(self.detail_edit)
-        outer.addLayout(detail_wrap)
-
-        row_widget = QWidget()
-        row_widget.setFixedHeight(SIZE["action_bar_h"])
-        row = QHBoxLayout(row_widget)
-        row.setContentsMargins(WORK_PAD_X, 0, WORK_PAD_X, 0)
-        row.setSpacing(SPACE["md"])
-        self.strip = PipelineStrip(steps)
-        self.status_label = label("", wrap=True)
-        self.status_label.setMinimumWidth(ANALYSIS_SIZE["status_min_w"])
-        self.status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.detail_button = text_button(tr("詳細"))
-        self.detail_button.clicked.connect(self.toggle_detail)
-        self.detail_button.hide()
-        # 經過時間放在狀態文字下方 (第二行), 不佔橫向空間
-        self.elapsed_label = label("", "small")
-        self.elapsed_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        text_column = QWidget()
-        text_layout = QVBoxLayout(text_column)
-        text_layout.setContentsMargins(0, 0, 0, 0)
-        text_layout.setSpacing(0)
-        text_layout.addStretch(1)  # 上下各一個彈性空白: 兩行文字成組並垂直置中
-        text_layout.addWidget(self.status_label)
-        text_layout.addWidget(self.elapsed_label)
-        text_layout.addStretch(1)
-        self.start_button = primary_button(tr("開始分析"))
+        layout = QHBoxLayout(self)
+        # 下緣多留 1px: 外殼給的高度含上緣線, 這樣 30 高的按鈕上下各 10 / 11 的差距落在奇數高度的兩側
+        layout.setContentsMargins(0, 0, 0, B)
+        layout.setSpacing(PART_GAP)
+        self.status = StatusLine()
+        self.log_button = Button("Log", ButtonKind.GHOST, "log")
+        self.log_button.clicked.connect(self.log_clicked)
+        self.start_button = Button(tr("開始分析"), ButtonKind.PRIMARY)
         self.start_button.clicked.connect(self.start_clicked)
-        self.cancel_button = secondary_button(tr("取消"))
-        self.cancel_button.setMinimumWidth(SIZE["primary_min_w"])
-        self.cancel_button.setFixedHeight(SIZE["primary_h"])
+        self.cancel_button = Button(tr("取消"), ButtonKind.SECONDARY)
         self.cancel_button.clicked.connect(self.cancel_clicked)
-        row.addWidget(self.strip)
-        row.addWidget(text_column, 1)
-        row.addWidget(self.detail_button)
-        row.addWidget(self.start_button)
-        row.addWidget(self.cancel_button)
-        outer.addWidget(row_widget)
-
-        self.progress_wrap = QWidget()
-        self.progress_wrap.setFixedHeight(SIZE["action_bar_running_h"] - SIZE["action_bar_h"])
-        wrap_layout = QVBoxLayout(self.progress_wrap)
-        wrap_layout.setContentsMargins(
-            WORK_PAD_X,
-            0,
-            WORK_PAD_X,
-            self.progress_wrap.height() - SIZE["progress_h"],
-        )
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, PROGRESS_STEPS)
-        self.progress_bar.setTextVisible(False)
-        wrap_layout.addWidget(self.progress_bar)
-        outer.addWidget(self.progress_wrap)
-        self.progress_wrap.hide()
-
-        self._progress_anim = QVariantAnimation(self)
-        self._progress_anim.setEasingCurve(theme.EASE_OUT)
-        self._progress_anim.valueChanged.connect(self._on_progress_value)
-        self._clock = QTimer(self)
-        self._clock.setInterval(ANALYSIS_MOTION_MS["tick"])
-        self._clock.timeout.connect(self._update_elapsed)
-        self.set_mode(BarMode.BLOCKED, "")
-
-    # --- 狀態 ---
+        layout.addWidget(self.status, 1)
+        layout.addWidget(self.log_button)
+        layout.addWidget(self.start_button)
+        layout.addWidget(self.cancel_button)
+        self.toast = Toast(self)
+        self.toast.hide()
+        self._toast_timer = QTimer(self)
+        self._toast_timer.setSingleShot(True)
+        self._toast_timer.timeout.connect(self._end_toast)
+        self.set_state(BarMode.BLOCKED, [])
 
     @property
     def mode(self) -> BarMode:
         return self._mode
 
     @property
-    def progress_target(self) -> float:
-        """進度條的目標比例 (0 到 1); 顯示值會以動畫趕上"""
-        return self._progress_target
+    def status_text(self) -> str:
+        return self.status.text
 
-    @property
-    def elapsed_text(self) -> str:
-        return self.elapsed_label.text()
-
-    def set_mode(
+    def set_state(
         self,
         mode: BarMode,
-        text: str,
-        tone: str = "muted",
-        detail: str = "",
-        tooltip: str = "",
+        parts: list[tuple[str, str]],
+        icon_name: str | None = None,
+        icon_color: str = "",
     ) -> None:
-        """切換動作列狀態並設定文字 (text 呼叫端已翻譯); tone: muted / ok / warning / error"""
+        """切換動作列狀態; parts 是 (樣式, 已翻譯文字) 的片段 (樣式見 PART_STYLES)"""
         self._mode = mode
         running = mode in (BarMode.RUNNING, BarMode.CANCELLING)
-        self.status_label.setText(text)
-        set_prop(self.status_label, "tone", tone)
+        self.status.set_content(parts, icon_name, icon_color)
         self.start_button.setVisible(not running)
         self.cancel_button.setVisible(running)
         self.start_button.setEnabled(mode in _STARTABLE)
-        self.start_button.setToolTip("Ctrl+Enter" if mode in _STARTABLE else text)
         self.cancel_button.setEnabled(mode is BarMode.RUNNING)
         self.cancel_button.setText(tr("取消中…") if mode is BarMode.CANCELLING else tr("取消"))
-        self.cancel_button.setToolTip(text if mode is BarMode.CANCELLING else "")
-        self.progress_wrap.setVisible(running)
-        self.elapsed_label.setVisible(running)
-        if not running:
-            self.stop_clock()
-        self.set_detail(detail)
 
-    def set_detail(self, detail: str) -> None:
-        """設定「詳細」可展開的全文 (空字串代表沒有)"""
-        if detail == self.detail_edit.toPlainText():
-            return  # 沒變就不動, 免得收掉使用者已展開的內容
-        self.detail_edit.setPlainText(detail)
-        self.detail_button.setVisible(bool(detail))
-        self.detail_button.setText(tr("詳細"))
-        self.detail_edit.hide()
+    def show_toast(self, text: str) -> None:
+        self.status.hide()
+        self.toast.setGeometry(0, 0, SIZE["toast_max_w"], self.height())
+        self.toast.show()
+        self.toast.show_text(text)
+        total = tokens.MOTION_MS["toast_in"] + tokens.MOTION_MS["toast_hold"]
+        self._toast_timer.start(total + tokens.MOTION_MS["toast_out"])
 
-    @property
-    def detail_expanded(self) -> bool:
-        return not self.detail_edit.isHidden()
+    def _end_toast(self) -> None:
+        self.toast.hide()
+        self.status.show()
 
-    def toggle_detail(self) -> None:
-        show = self.detail_edit.isHidden()
-        self.detail_edit.setVisible(show)
-        self.detail_button.setText(tr("收合") if show else tr("詳細"))
-
-    # --- 進度 ---
-
-    def set_progress(self, fraction: float | None, animate: bool = True) -> None:
-        """進度條 (fraction 為 None 時維持原值); 新值以 240ms 趕上, 可被新值打斷"""
-        if fraction is None:
-            return
-        self._progress_target = min(max(fraction, 0.0), 1.0)
-        target = round(self._progress_target * PROGRESS_STEPS)
-        ms = _motion_ms("progress") if animate else 0
-        self._progress_anim.stop()
-        if ms == 0:
-            self.progress_bar.setValue(target)
-            return
-        self._progress_anim.setDuration(ms)
-        self._progress_anim.setStartValue(float(self.progress_bar.value()))
-        self._progress_anim.setEndValue(float(target))
-        self._progress_anim.start()
-
-    def _on_progress_value(self, value: object) -> None:
-        if isinstance(value, float):
-            self.progress_bar.setValue(round(value))
-
-    def reset_progress(self) -> None:
-        self._progress_anim.stop()
-        self._progress_target = 0.0
-        self.progress_bar.setValue(0)
-
-    # --- 經過時間 ---
-
-    def start_clock(self, elapsed: float = 0.0) -> None:
-        self._started_at = self._now() - elapsed
-        self._update_elapsed()
-        self._clock.start()
-
-    def stop_clock(self) -> None:
-        self._clock.stop()
-
-    def _update_elapsed(self) -> None:
-        self.elapsed_label.setText(
-            tr("已執行 {time}", time=format_elapsed(self._now() - self._started_at))
-        )
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.toast.setGeometry(0, 0, min(SIZE["toast_max_w"], self.width() // 2), self.height())
 
     def focus_chain(self) -> list[QWidget]:
-        return [self.start_button, self.cancel_button, self.detail_button]
+        return [self.start_button, self.cancel_button, self.log_button]
+
+
+class PageBar(QWidget):
+    """頁面交給外殼的底部列: 分析分頁用動作列, 結果分頁用結果元件的底部列"""
+
+    def __init__(self, action: ActionBar, results_bar: QWidget) -> None:
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(action)
+        self.stack.addWidget(results_bar)
+        layout.addWidget(self.stack)
+        self._action = action
+        self._results = results_bar
+
+    def show_results(self, results: bool) -> None:
+        self.stack.setCurrentWidget(self._results if results else self._action)
 
 
 # --- 頁面骨架 ---
@@ -845,130 +1144,160 @@ class SampleScan:
 
 @dataclass
 class _Sticky:
-    """動作列上保留到下一次操作的訊息 (取消說明、無法開始、結束)"""
+    """動作列上保留到下一次操作的訊息 (取消說明、無法開始)"""
 
     mode: BarMode
-    text: str
-    tone: str
-    detail: str = ""
+    parts: list[tuple[str, str]]
+    icon_name: str | None = None
+    icon_color: str = ""
+    cancelled_at: str | None = None  # 已取消時停在哪一步 (蝦虎的句子用)
 
 
 @dataclass
 class _RunInfo:
+    """一次分析的進行狀況 (時間用單調時鐘的秒數)"""
+
     count: int
     steps_total: int
+    started: float
+    step: int = 0
+    step_started: float = 0.0
+    last_progress: float = 0.0
     fraction: float | None = None
+    sample: tuple[int, int] | None = None  # (第 k 個, 共 n 個): 目前這一步的樣本進度
+    cancel_requested_at: float | None = None
     text: str = ""
-    cancel_requested: bool = False
+
+
+@dataclass(frozen=True)
+class StepInfo:
+    """一個流程步驟: letter 是里程碑上的字母 / 數字, short 是里程碑標籤, title 是面板標題用的完整名稱 (已翻譯)"""
+
+    letter: str
+    short: str
+    title: str
+
+
+def section_label(text: str) -> QLabel:
+    """區段標題 (12/400 faint, 高 16)"""
+    widget = QLabel(text)
+    set_role(widget, "section")
+    widget.setFixedHeight(SIZE["section_h"])
+    return widget
 
 
 class AnalysisPage(AnalysisPageBase):
-    """NGS / Sanger 共用的分析頁骨架 (標題列、分析|結果 分頁、表單、動作列、開始與結束流程)"""
+    """NGS / Sanger 共用的分析頁骨架 (分析分頁的表單與進度、結果分頁、底部列、開始與結束流程)"""
 
     results_kind: ClassVar[str] = ""
+    clickable_params: ClassVar[bool] = False  # 參數列是否能開設定 (NGS 才有)
+    per_sample: ClassVar[bool] = False  # 進度回報是否含每樣本進度 (NGS 才有)
 
     def __init__(self, shell: Shell, parent: QWidget | None = None) -> None:
         super().__init__(shell, parent)
+        self._now: Callable[[], float] = time.monotonic
+        self._tab = TAB_ANALYSIS
         self._running = False
         self._runner: TaskRunner | None = None
         self._run: object | None = None
         self._info: _RunInfo | None = None
         self._other_title: str | None = None
         self._sticky: _Sticky | None = None
+        self._flow_failed = False
         self._preflight_fields: set[str] = set()
         self._samples_count: int | None = None
         self._samples_reason = ""
         self._outputs_reason = ""
         self._database_reason = ""
         self._database_ready = False
+        self._compact = False
+        self._last_say: Say | None = None
+        self._last_fact = ""
         self._steps = self.step_definitions()
+        self._gaps: list[QSpacerItem] = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # 標題列
-        header = QWidget()
-        header.setFixedHeight(SIZE["header_h"])
-        self.header_layout = QHBoxLayout(header)
-        self.header_layout.setContentsMargins(WORK_PAD_X, 0, WORK_PAD_X, 0)
-        self.header_layout.setSpacing(SPACE["md"])
-        self.title_label = label(self.page_title(), "page_title")
-        self.summary_label = label("", "muted")
-        self.header_layout.addWidget(self.title_label)
-        self.header_layout.addStretch(1)
-        self.header_layout.addWidget(self.summary_label)
-        outer.addWidget(header)
-        outer.addWidget(divider())
+        # 表單 (沒有在分析時)
+        self.form_view = QWidget()
+        form = QVBoxLayout(self.form_view)
+        form.setContentsMargins(0, SIZE["block_gap"], 0, SIZE["block_gap"])
+        form.setSpacing(0)
+        form.addWidget(section_label(tr("樣本與資料庫")))
+        form.addSpacing(SIZE["section_gap"])
+        self.database_row = self.build_database_row()
+        self.samples_row = StepRow(2, tr("樣本資料夾"))
+        self.outputs_row = StepRow(3, tr("輸出資料夾"))
+        self.inputs_card = GroupCard()
+        for row in self.input_rows():
+            self.inputs_card.add_row(row)
+        form.addWidget(self.inputs_card)
+        self._add_gap(form)
+        form.addWidget(section_label(tr("分析設定")))
+        form.addSpacing(SIZE["section_gap"])
+        self.settings_card = GroupCard()
+        self.params_row = ParamRow(tr("參數"), "sliders", self.clickable_params)
+        self.params_row.round_top = True
+        self.ref_row = RefRow()
+        self.settings_card.add_row(self.params_row)
+        self.settings_card.add_row(self.ref_row)
+        form.addWidget(self.settings_card)
+        form.addStretch(1)
+        outer.addWidget(self.form_view)
 
-        # 分頁列
-        self.tabs = QTabBar()
-        self.tabs.setDrawBase(False)
-        self.tabs.setExpanding(False)
-        self.tabs.addTab(tr("分析"))
-        self.tabs.addTab(tr("結果"))
-        self.tabs.setTabEnabled(1, False)
-        self.tabs.setTabToolTip(1, tr("分析結束後顯示各樣本的結果"))
-        tab_row = QFrame()
-        tab_row.setObjectName("TabRow")  # 1px 下緣線在 QSS; 目前分頁的 2px 底線緊貼在這條線上
-        tab_row.setFixedHeight(SIZE["tab_h"])
-        tab_layout = QHBoxLayout(tab_row)
-        tab_layout.setContentsMargins(WORK_PAD_X, 0, WORK_PAD_X, 0)
-        tab_layout.addWidget(self.tabs)
-        tab_layout.addStretch(1)
-        outer.addWidget(tab_row)
-
-        self.stack = QStackedWidget()
-        outer.addWidget(self.stack, 1)
-
-        # 分析分頁: 可捲動的表單 + 貼底的動作列
-        analysis = QWidget()
-        analysis_layout = QVBoxLayout(analysis)
-        analysis_layout.setContentsMargins(0, 0, 0, 0)
-        analysis_layout.setSpacing(0)
-        self.scroll_area = QScrollArea()
-        self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.form = QWidget()
-        self.form.setObjectName("WorkArea")  # 底色與工作區相同
-        self.form_layout = QVBoxLayout(self.form)
-        self.form_layout.setContentsMargins(WORK_PAD_X, WORK_PAD_TOP, WORK_PAD_X, WORK_PAD_TOP)
-        self.form_layout.setSpacing(SPACE["xxl"])
-        self.scroll_area.setWidget(self.form)
-        analysis_layout.addWidget(self.scroll_area, 1)
-        analysis_layout.addWidget(divider())
-        self.action = ActionBar(self._steps)
-        analysis_layout.addWidget(self.action)
-        self.stack.addWidget(analysis)
+        # 執行中: 進度面板與「這次的設定」
+        self.run_view = QWidget()
+        run = QVBoxLayout(self.run_view)
+        run.setContentsMargins(0, SIZE["block_gap"], 0, SIZE["block_gap"])
+        run.setSpacing(0)
+        self.progress = ProgressPanel()
+        self.progress.set_per_sample(self.per_sample)
+        self.progress.set_steps([(step.letter, step.short) for step in self._steps])
+        run.addWidget(self.progress)
+        self._add_gap(run)
+        run.addWidget(section_label(tr("這次的設定")))
+        run.addSpacing(SIZE["section_gap"])
+        self.run_summary = RunSummary()
+        run.addWidget(self.run_summary)
+        run.addStretch(1)
+        self.run_view.hide()
+        outer.addWidget(self.run_view)
 
         # 結果分頁
         self.results = ResultsView(self.results_kind)
-        results_wrap = QWidget()
-        results_layout = QVBoxLayout(results_wrap)
-        results_layout.setContentsMargins(WORK_PAD_X, WORK_PAD_TOP, WORK_PAD_X, WORK_PAD_TOP)
-        results_layout.addWidget(self.results)
-        self.stack.addWidget(results_wrap)
+        self.results.hide()
+        outer.addWidget(self.results)
         self.results.open_log_requested.connect(self.shell.show_log)
         self.results.report_problem_requested.connect(self.shell.copy_diagnostics)
-        self.tabs.currentChanged.connect(self.stack.setCurrentIndex)
+        self.results.back_requested.connect(lambda: self.set_current_tab(TAB_ANALYSIS))
+        self.results.say_changed.connect(self._publish)
 
-        # 表單
-        self.database_row = self.build_database_row()
-        self.samples_row = StepRow(2, tr("樣本資料夾"), tr("存放樣本檔案的資料夾"))
-        self.outputs_row = StepRow(3, tr("輸出資料夾"), tr("分析結果寫入的資料夾"))
-        for row in (self.database_row, self.samples_row, self.outputs_row):
-            self.form_layout.addWidget(row)
-        self.form_layout.addStretch(1)
+        # 底部列
+        self.action = ActionBar()
+        self.action.start_clicked.connect(self.start_analysis)
+        self.action.cancel_clicked.connect(self.cancel_analysis)
+        self.action.log_clicked.connect(self.shell.show_log)
+        self._bar = PageBar(self.action, self.results.bottom_bar())
+
         self.samples_row.committed.connect(lambda _text: self._on_samples_changed())
         self.samples_row.browse_clicked.connect(self._browse_samples)
         self.outputs_row.committed.connect(lambda _text: self._on_outputs_changed())
         self.outputs_row.browse_clicked.connect(self._browse_outputs)
+        self.ref_row.supplement_clicked.connect(self.shell.open_supplement)
+        self.ref_row.replace_clicked.connect(self.shell.change_ref)
+        self.params_row.clicked.connect(self._on_params_clicked)
+        for row in (self.database_row, self.samples_row, self.outputs_row):
+            row.setAcceptDrops(True)
 
-        self.action.start_clicked.connect(self.start_analysis)
-        self.action.cancel_clicked.connect(self.cancel_analysis)
-
+        # 每秒一次: 已執行時間與蝦虎的句子 (只在分析中跑)
+        self._clock = QTimer(self)
+        self._clock.setInterval(CLOCK_MS)
+        self._clock.timeout.connect(self._tick)
+        # 前一個分析還在收尾時, 等它結束再放行
         self._poll = QTimer(self)
-        self._poll.setInterval(ANALYSIS_MOTION_MS["poll"])
+        self._poll.setInterval(POLL_MS)
         self._poll.timeout.connect(self._refresh_action)
 
         self._shortcuts: list[QShortcut] = []
@@ -980,17 +1309,24 @@ class AnalysisPage(AnalysisPageBase):
         open_results.activated.connect(self._open_results_if_shown)
         self._shortcuts.append(open_results)
 
+    def _add_gap(self, layout: QVBoxLayout) -> None:
+        item = QSpacerItem(
+            0, SIZE["block_gap"], QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
+        )
+        layout.addSpacerItem(item)
+        self._gaps.append(item)
+
     # --- 子類別 hook ---
 
-    def page_title(self) -> str:
-        raise NotImplementedError
-
-    def step_definitions(self) -> list[tuple[str, str]]:
-        """色塊 (字, tooltip) 清單"""
+    def step_definitions(self) -> list[StepInfo]:
         raise NotImplementedError
 
     def build_database_row(self) -> StepRow:
         raise NotImplementedError
+
+    def input_rows(self) -> list[StepRow]:
+        """輸入面板的列 (依顯示順序)"""
+        return [self.database_row, self.samples_row, self.outputs_row]
 
     def eval_database(self) -> None:
         """依目前的資料庫欄位更新 self._database_ready / _database_reason 與回饋"""
@@ -1017,11 +1353,23 @@ class AnalysisPage(AnalysisPageBase):
         """交給 TaskRunner.start 的函式 (work(report, cancel))"""
         raise NotImplementedError
 
-    def deliver_report(self, report: object) -> None:
+    def deliver_report(self, report: object, elapsed: float) -> None:
         raise NotImplementedError
 
-    def refresh_summary(self) -> None:
+    def summary_text(self) -> str:
+        """「參數」列的值與標頭右側的事實 (已翻譯)"""
         raise NotImplementedError
+
+    def run_summary_items(self) -> tuple[list[tuple[str, str]], str]:
+        """「這次的設定」的 (標籤, 值) 清單與緊湊模式的一行文字 (開始分析時取用)"""
+        raise NotImplementedError
+
+    def say_context(self) -> Say | None:
+        """子類別對蝦虎句子的覆寫 (例如預讀尚未完成時的 H-2); 沒有就回傳 None"""
+        return None
+
+    def on_running_ui(self, running: bool) -> None:
+        """子類別在開始 / 結束時停用或恢復自己的元件"""
 
     def missing_database(self) -> bool:
         """資料庫還沒選好 (用來列在「還缺」)"""
@@ -1030,6 +1378,9 @@ class AnalysisPage(AnalysisPageBase):
     @property
     def state_section(self) -> str:
         return self.mode_key
+
+    def _on_params_clicked(self) -> None:
+        """參數列被點: 只有 NGS 開設定 (子類別覆寫)"""
 
     # --- 欄位 ---
 
@@ -1060,8 +1411,7 @@ class AnalysisPage(AnalysisPageBase):
         self.eval_database()
         self._eval_samples()
         self._eval_outputs()
-        self._refresh_action()
-        self.refresh_summary()
+        self._after_eval()
 
     def fill_database(self, database_dir: str, database: str) -> None:
         raise NotImplementedError
@@ -1139,8 +1489,14 @@ class AnalysisPage(AnalysisPageBase):
 
     def _after_edit(self) -> None:
         self._save_state()
+        self._after_eval()
+
+    def _after_eval(self) -> None:
+        """欄位驗證完: 更新編號圓、動作列、參數摘要與蝦虎"""
+        self._refresh_badges()
+        self.params_row.set_value(self.summary_text())
         self._refresh_action()
-        self.refresh_summary()
+        self._publish()
 
     def _save_state(self) -> None:
         values = {k: v for k, v in self.save_values().items() if v}
@@ -1149,7 +1505,30 @@ class AnalysisPage(AnalysisPageBase):
     def restore_state(self, folder_keys: Sequence[str], text_keys: Sequence[str]) -> dict[str, str]:
         return ui_state.load_state(self.state_section, folder_keys, text_keys)
 
-    # --- 動作列狀態 ---
+    # --- 編號圓與動作列狀態 ---
+
+    def field_done(self) -> dict[str, bool]:
+        """各欄位是否已填好且沒有錯誤"""
+        outputs = self.outputs_row.path_field
+        return {
+            "database": self._database_ready and not self._database_reason,
+            "samples": self._samples_count is not None and not self._samples_reason,
+            "outputs": bool(outputs and outputs.path()) and not self._outputs_reason,
+        }
+
+    def _refresh_badges(self) -> None:
+        done = self.field_done()
+        now_assigned = False
+        for key, row in self.rows().items():
+            if row.feedback.kind is FeedbackKind.ERROR or key in self._preflight_fields:
+                row.set_state(BadgeState.ERROR)
+            elif done[key]:
+                row.set_state(BadgeState.DONE)
+            elif not now_assigned:
+                row.set_state(BadgeState.NOW)
+                now_assigned = True
+            else:
+                row.set_state(BadgeState.TODO)
 
     def missing_items(self) -> list[str]:
         items: list[str] = []
@@ -1160,6 +1539,11 @@ class AnalysisPage(AnalysisPageBase):
         if self.outputs_row.path_field and not self.outputs_row.path_field.path():
             items.append(tr("輸出資料夾"))
         return items
+
+    def missing_fields(self) -> list[str]:
+        """蝦虎選句用: 還沒填好 (空白或有錯) 的欄位代號 (fish_lines.FIELD_*)"""
+        done = self.field_done()
+        return [key for key in fish_lines.FORM_FIELDS if not done[key]]
 
     def block_reasons(self) -> list[str]:
         return [r for r in (self._samples_reason, self._outputs_reason, self._database_reason) if r]
@@ -1174,8 +1558,13 @@ class AnalysisPage(AnalysisPageBase):
             and self._samples_count is not None
         )
 
+    def _output_name(self) -> str:
+        field_ = self.outputs_row.path_field
+        path = field_.path() if field_ else ""
+        return Path(path).name or path
+
     def _refresh_action(self) -> None:
-        """依目前狀態決定動作列 (執行中時由 _begin 與進度訊息管理, 這裡不碰)"""
+        """依目前狀態決定動作列 (執行中時由 _update_running 管理, 這裡不碰)"""
         if self._running:
             return
         finalizing = TaskRunner.any_running()
@@ -1186,30 +1575,30 @@ class AnalysisPage(AnalysisPageBase):
         bar = self.action
         if self._other_title is not None:
             text = tr("{mode} 分析進行中", mode=self._other_title)
-            bar.set_mode(BarMode.BLOCKED, text)
+            bar.set_state(BarMode.BLOCKED, [("muted", text)])
         elif finalizing:
-            bar.set_mode(BarMode.BLOCKED, tr("上一個分析停止中"))
+            bar.set_state(BarMode.BLOCKED, [("muted", tr("上一個分析停止中"))])
         elif missing := self.missing_items():
-            bar.set_mode(BarMode.BLOCKED, tr("還缺: {items}", items=ITEM_SEPARATOR.join(missing)))
+            text = tr("還缺: {items}", items=ITEM_SEPARATOR.join(missing))
+            bar.set_state(BarMode.BLOCKED, [("muted", text)])
         elif reasons := self.block_reasons():
-            bar.set_mode(BarMode.BLOCKED, reasons[0], "error")
+            bar.set_state(BarMode.BLOCKED, [("error", reasons[0])])
         elif self._samples_count is None:
-            bar.set_mode(BarMode.BLOCKED, tr("還缺: {items}", items=tr("樣本資料夾")))
+            text = tr("還缺: {items}", items=tr("樣本資料夾"))
+            bar.set_state(BarMode.BLOCKED, [("muted", text)])
         elif self._sticky is not None:
             s = self._sticky
-            bar.set_mode(s.mode, s.text, s.tone, s.detail)
+            bar.set_state(s.mode, s.parts, s.icon_name, s.icon_color)
         else:
-            bar.set_mode(
-                BarMode.READY,
-                tr("可以開始: {count} 個樣本", count=self._samples_count),
-                "default",
-            )
+            parts = [
+                ("strong", tr("可以開始: {count} 個樣本", count=self._samples_count)),
+                ("muted", f"{ARROW} {self._output_name()}"),
+            ]
+            bar.set_state(BarMode.READY, parts, "check", tokens.SUCCESS)
 
     def _clear_notices(self) -> None:
         """使用者動了任何欄位: 清掉保留的訊息與開始前檢查留下的欄位錯誤"""
         self._sticky = None
-        if not self._running and self.action.strip.mode in (StripMode.DONE, StripMode.CANCELLED):
-            self.action.strip.set_progress(StripMode.IDLE)
         fields, self._preflight_fields = self._preflight_fields, set()
         for name in fields:
             if name == "database":
@@ -1219,7 +1608,123 @@ class AnalysisPage(AnalysisPageBase):
             elif name == "outputs":
                 self._eval_outputs()
 
-    # --- 外殼介面 ---
+    # --- 外殼介面: 側邊欄與標頭 ---
+
+    def mode_title(self) -> str:
+        raise NotImplementedError
+
+    def tabs(self) -> list[TabSpec]:
+        count = self.results.sample_count()
+        enabled = self.results.has_content() and not self._running
+        return [
+            TabSpec(TAB_ANALYSIS, tr("分析")),
+            TabSpec(TAB_RESULTS, tr("結果"), count, enabled),
+        ]
+
+    def current_tab(self) -> str:
+        return self._tab
+
+    def set_current_tab(self, key: str) -> None:
+        if key == TAB_RESULTS and not (self.results.has_content() and not self._running):
+            return
+        if key not in (TAB_ANALYSIS, TAB_RESULTS):
+            return
+        self._tab = key
+        self._sync_views()
+        self.tabs_changed.emit()
+        self._publish()
+
+    def header_fact(self) -> str:
+        if self._tab == TAB_RESULTS:
+            return self.results.header_fact()
+        if self._running and self._info is not None:
+            return tr("已執行 {time}", time=format_elapsed(self._now() - self._info.started))
+        return self.summary_text()
+
+    def content_width(self) -> int:
+        return SIZE["col_wide" if self._tab == TAB_RESULTS else "col_form"]
+
+    def bottom_bar(self) -> QWidget:
+        return self._bar
+
+    def set_compact(self, compact: bool) -> None:
+        self._compact = compact
+        gap = SIZE["block_gap_compact" if compact else "block_gap"]
+        for item in self._gaps:
+            item.changeSize(0, gap, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        for layout_widget in (self.form_view, self.run_view):
+            layout = layout_widget.layout()
+            if layout is not None:
+                layout.setContentsMargins(0, gap, 0, gap)
+                layout.invalidate()
+        for row in self.input_rows():
+            row.set_compact(compact)
+        self.params_row.set_compact(compact)
+        self.ref_row.set_compact(compact)
+        self.run_summary.set_compact(compact)
+        self.results.set_compact(compact)
+        self.updateGeometry()
+
+    def show_toast(self, text: str) -> None:
+        if self._tab == TAB_RESULTS:
+            self.results.show_toast(text)
+        else:
+            self.action.show_toast(text)
+
+    def _sync_views(self) -> None:
+        results = self._tab == TAB_RESULTS
+        self.form_view.setVisible(not results and not self._running)
+        self.run_view.setVisible(not results and self._running)
+        self.results.setVisible(results)
+        self._bar.show_results(results)
+
+    # --- 蝦虎 ---
+
+    def say(self) -> Say:
+        if self._tab == TAB_RESULTS:
+            said = self.results.say()
+            if said is not None:
+                return said
+            if self._flow_failed:
+                return fish_lines.pick_flow_error()
+        return self._compute_say()
+
+    def _compute_say(self) -> Say:
+        info = self._info
+        if self._running and info is not None:
+            now = self._now()
+            letter = self._steps[min(info.step, len(self._steps) - 1)].letter
+            cancelling_for = (
+                now - info.cancel_requested_at if info.cancel_requested_at is not None else None
+            )
+            if cancelling_for is None:
+                override = self.say_context()
+                if override is not None:
+                    return override
+            return fish_lines.pick_running(
+                self.mode_key,
+                letter,
+                now - info.started,
+                now - info.step_started,
+                now - info.last_progress,
+                cancelling_for,
+            )
+        if self._sticky is not None and self._sticky.cancelled_at is not None:
+            return fish_lines.pick_cancelled()
+        return fish_lines.pick_form(self.mode_key, self.missing_fields())
+
+    def _publish(self) -> None:
+        """蝦虎的句子或標頭的事實變了就發訊號 (每秒計時器與每次欄位變動都會呼叫)"""
+        said = self.say()
+        if said != self._last_say:
+            self._last_say = said
+            self.say_changed.emit()
+        fact = self.header_fact()
+        if fact != self._last_fact:
+            self._last_fact = fact
+            self.header_changed.emit()
+
+    # --- 外殼介面: 執行 ---
 
     def is_running(self) -> bool:
         return self._running
@@ -1233,18 +1738,17 @@ class AnalysisPage(AnalysisPageBase):
         self._refresh_action()
 
     def on_ref_changed(self) -> None:
-        # 對照表路徑在開始分析時才讀 (shell.current_ref_path()), 這裡沒有需要更新的畫面
-        return None
+        self.ref_row.set_status(self.shell.ref_status(), self.shell.supplement_count())
 
     # --- 開始 / 取消 / 結束 ---
 
     def _start_if_ready(self) -> None:
-        if self.is_ready() and self.isVisible():
+        if self.is_ready() and self.isVisible() and self._tab == TAB_ANALYSIS:
             self.start_analysis()
 
     def _open_results_if_shown(self) -> None:
         """Ctrl+O: 在「結果」分頁開啟結果資料夾 (其他分頁不作用)"""
-        if self.isVisible() and self.tabs.currentIndex() == 1 and self.results.can_open_folder():
+        if self.isVisible() and self._tab == TAB_RESULTS and self.results.has_content():
             self.results.open_result_folder()
 
     def start_analysis(self) -> None:
@@ -1254,8 +1758,10 @@ class AnalysisPage(AnalysisPageBase):
         self._clear_notices()
         # prepare_run 會清掉輸出資料夾裡上一輪的檔案: 先清空並停用結果分頁, 不留過期的結果
         self.results.clear()
-        self.tabs.setTabEnabled(1, False)
-        self.tabs.setCurrentIndex(0)
+        self._flow_failed = False
+        self._tab = TAB_ANALYSIS
+        self._sync_views()
+        self.tabs_changed.emit()
         try:
             run = self.prepare_run()
         except PreflightError as error:
@@ -1273,136 +1779,189 @@ class AnalysisPage(AnalysisPageBase):
     def _show_preflight(self, error: PreflightError) -> None:
         """開始前檢查沒過: 錯誤顯示在對應欄位下方 (tools / general 在動作列), 不跳對話框"""
         row = self.rows().get(error.field)
-        detail = ""
         if row is not None:
             lines = [line.strip() for line in error.message.splitlines() if line.strip()]
             first = (lines[0] if lines else error.title).rstrip(TRAILING_COLONS)
             rest = tuple((line,) for line in lines[1:])
-            row.set_feedback(
-                Feedback(FeedbackKind.ERROR, first, rest, toggle_text=tr("詳細")),
-            )
+            row.set_feedback(Feedback(FeedbackKind.ERROR, first, rest, toggle_text=tr("詳細")))
             self._preflight_fields.add(error.field)
             row.focus_target().setFocus()
-        else:
-            detail = error.message
         reason = tr("無法開始: {reason}", reason=error.title)
-        self._sticky = _Sticky(BarMode.READY, reason, "error", detail)
-        self._refresh_action()
+        self._sticky = _Sticky(BarMode.READY, [("error", reason)])
+        self._after_eval()
 
     def _begin(self, run: object) -> None:
         count = self.run_sample_count(run)
+        now = self._now()
         self._run = run
-        self._info = _RunInfo(count=count, steps_total=len(self._steps))
+        self._info = _RunInfo(
+            count=count,
+            steps_total=len(self._steps),
+            started=now,
+            step_started=now,
+            last_progress=now,
+        )
         self._running = True
         self._poll.stop()
-        self._set_form_locked(True)
-        self.form.setToolTip(tr("分析進行中"))
+        items, short = self.run_summary_items()
+        self.run_summary.set_items(items, short)
         self.on_running_ui(True)
-        self.action.reset_progress()
-        self.action.strip.set_progress(StripMode.RUNNING, 0)
-        self.action.set_mode(BarMode.RUNNING, tr("開始分析 {count} 個樣本", count=count), "muted")
-        self.action.start_clock()
+        self._update_running()
+        self._sync_views()
+        self._clock.start()
         runner = TaskRunner()  # 不給 parent: 視窗關閉後背景執行緒仍可能送訊號
         self._runner = runner
+        runner.step_position.connect(self._on_step_position)
         runner.progress.connect(self._on_progress)
         runner.done.connect(self._on_done)
         runner.failed.connect(self._on_failed)
         runner.cancelled.connect(self._on_cancelled)
         self.running_changed.emit(True)
         self.progress_changed.emit(None)
+        self.tabs_changed.emit()
+        self._publish()
         runner.start(self.run_work(run))  # type: ignore[arg-type]
 
     def cancel_analysis(self) -> None:
         """按下取消: 步驟之間生效; 按鈕變「取消中…」"""
         if not self._running or self._runner is None or self._info is None:
             return
-        if self._info.cancel_requested:
+        if self._info.cancel_requested_at is not None:
             return
-        self._info.cancel_requested = True
+        self._info.cancel_requested_at = self._now()
         self._runner.cancel()
-        self.action.strip.set_progress(StripMode.CANCELLING, self.action.strip.current)
-        self.action.set_mode(BarMode.CANCELLING, tr("取消中: 本步驟結束後停止"), "warning")
+        self._update_running()
+        self._publish()
+
+    def _step_title(self, index: int) -> str:
+        step = self._steps[min(max(index, 0), len(self._steps) - 1)]
+        return tr("{letter} · {name}", letter=step.letter, name=step.title)
+
+    def _update_running(self) -> None:
+        """分析中: 依 _info 更新進度面板與動作列"""
+        info = self._info
+        if info is None:
+            return
+        cancelling = info.cancel_requested_at is not None
+        meta = (
+            tr("取消中, 等這一步跑完")
+            if cancelling
+            else tr("第 {step}/{total} 步", step=info.step + 1, total=info.steps_total)
+        )
+        self.progress.set_state(
+            self._step_title(info.step),
+            meta,
+            info.step,
+            MilestoneState.CANCEL if cancelling else MilestoneState.RUN,
+            info.sample if self.per_sample else None,
+        )
+        if cancelling:
+            parts = [("strong", tr("取消中")), ("muted", tr("這一步做完就停"))]
+            self.action.set_state(BarMode.CANCELLING, parts)
+        else:
+            if info.sample is not None and self.per_sample:
+                where = tr("樣本 {k}/{n}", k=info.sample[0], n=info.sample[1])
+            else:
+                where = tr("第 {step}/{total} 步", step=info.step + 1, total=info.steps_total)
+            self.action.set_state(BarMode.RUNNING, [("muted", tr("分析中 · {where}", where=where))])
+
+    def _on_step_position(self, position: object) -> None:
+        info = self._info
+        if not self._running or info is None or not isinstance(position, tuple):
+            return
+        step, done, total = position
+        if step - 1 != info.step:
+            info.step = step - 1
+            info.step_started = self._now()
+        info.sample = (done + 1, total)
 
     def _on_progress(self, text: str, fraction: object) -> None:
         info = self._info
         if not self._running or info is None:
             return
-        value = float(fraction) if isinstance(fraction, int | float) else None
-        if value is not None:
-            info.fraction = value
-            self.action.set_progress(value)
-            mode = StripMode.CANCELLING if info.cancel_requested else StripMode.RUNNING
-            self.action.strip.set_progress(mode, step_index_for(value, info.steps_total))
+        now = self._now()
+        info.last_progress = now
         info.text = text
-        if not info.cancel_requested:
-            self.action.set_mode(BarMode.RUNNING, text, "muted")
+        if isinstance(fraction, int | float):
+            info.fraction = float(fraction)
+            step = step_index_for(info.fraction, info.steps_total)
+            if info.sample is None and step != info.step:
+                info.step, info.step_started = step, now
+            elif info.sample is not None and not self.per_sample:
+                info.sample = None
+        self._update_running()
         self.progress_changed.emit(info.fraction)
+        self._publish()
 
-    def _set_form_locked(self, locked: bool) -> None:
-        for row in (self.database_row, self.samples_row, self.outputs_row):
-            row.set_locked(locked)
+    def _tick(self) -> None:
+        if self._running:
+            self._publish()
 
-    def _end_run(self) -> None:
+    def _end_run(self) -> float:
+        """收尾: 停計時器、回到表單; 回傳經過的秒數"""
+        elapsed = self._now() - self._info.started if self._info is not None else 0.0
         self._running = False
         self._runner = None
         self._run = None
-        self._info = None
-        self._set_form_locked(False)
-        self.form.setToolTip("")
+        self._clock.stop()
         self.on_running_ui(False)
-        self.action.stop_clock()
-        self.action.reset_progress()
+        self.progress.set_state("", "", 0, MilestoneState.IDLE, None)
+        return elapsed
+
+    def _finish(self, notify: bool) -> None:
+        self._info = None
+        self._sync_views()
+        self.running_changed.emit(False)
+        self.tabs_changed.emit()
+        self.finished.emit(notify)
+        self._refresh_action()
+        self._publish()
 
     def _on_done(self, report: object) -> None:
-        self._end_run()
-        self.action.strip.set_progress(StripMode.DONE)
+        elapsed = self._end_run()
         try:
-            self.deliver_report(report)
+            self.deliver_report(report, elapsed)
         except Exception as error:
             # 結果頁出錯不能讓動作列卡在執行中
             logger.exception(tr("顯示分析結果時發生錯誤"))
-            self.results.show_error(describe_error(error))
-        self._show_results_tab()
-        self._sticky = _Sticky(BarMode.FINISHED, tr("分析結束, 看「結果」分頁"), "ok")
-        self.running_changed.emit(False)
-        self.finished.emit(True)
-        self._refresh_action()
+            self._flow_failed = True
+            self.results.show_error(describe_error(error), self._stopped_at())
+        self._tab = TAB_RESULTS
+        self._finish(True)
+
+    def _stopped_at(self) -> str | None:
+        return self._step_title(self._info.step) if self._info is not None else None
 
     def _on_failed(self, error: object) -> None:
+        stopped_at = self._stopped_at()
         self._end_run()
-        self.action.strip.set_progress(StripMode.IDLE)
         message = describe_error(error) if isinstance(error, BaseException) else str(error)
-        self.results.show_error(message)
-        self._show_results_tab()
-        self._sticky = _Sticky(BarMode.FINISHED, tr("分析失敗, 看「結果」分頁"), "error")
-        self.running_changed.emit(False)
-        self.finished.emit(True)
-        self._refresh_action()
+        self._flow_failed = True
+        self.results.show_error(message, stopped_at)
+        self._tab = TAB_RESULTS
+        self._finish(True)
 
     def _on_cancelled(self) -> None:
-        stopped_at = self.action.strip.current
-        self._end_run()
-        self.action.strip.set_progress(StripMode.CANCELLED, stopped_at)
+        stopped_at = self._step_title(self._info.step) if self._info is not None else ""
+        elapsed = self._end_run()
+        where = tr(
+            "停在 {step} · {elapsed}",
+            step=stopped_at,
+            elapsed=tr("已執行 {time}", time=format_elapsed(elapsed)),
+        )
         self._sticky = _Sticky(
             BarMode.CANCELLED,
-            tr("已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"),
-            "warning",
+            [("strong", tr("已取消")), ("muted", where)],
+            "info",
+            tokens.TEXT_FAINT,
+            cancelled_at=stopped_at,
         )
-        self.running_changed.emit(False)
-        self.finished.emit(False)
-        self._refresh_action()
-
-    def _show_results_tab(self) -> None:
-        self.tabs.setTabEnabled(1, True)
-        self.tabs.setCurrentIndex(1)
-
-    def on_running_ui(self, running: bool) -> None:
-        """子類別在開始 / 結束時停用或恢復自己的額外元件 (例如設定鈕)"""
+        self._tab = TAB_ANALYSIS
+        self._finish(False)
 
     # --- Tab 順序 ---
 
     def extra_tab_widgets(self) -> list[QWidget]:
-        """動作列之後、分頁列之前的元件 (例如設定鈕)"""
         return []
 
     def finish_init(self) -> None:
@@ -1411,16 +1970,17 @@ class AnalysisPage(AnalysisPageBase):
         self.eval_database()
         self._eval_samples()
         self._eval_outputs()
-        self.refresh_summary()
-        self._refresh_action()
+        self.on_ref_changed()
+        self._sync_views()
+        self._after_eval()
 
     def setup_tab_order(self) -> None:
         chain: list[QWidget] = []
-        for row in (self.database_row, self.samples_row, self.outputs_row):
+        for row in self.input_rows():
             chain += row.focus_chain()
+        chain.append(self.params_row)
+        chain += [self.ref_row.supplement_button, self.ref_row.replace_button]
         chain += self.action.focus_chain()
-        chain += self.extra_tab_widgets()
-        chain.append(self.tabs)
         for a, b in pairwise(chain):
             QWidget.setTabOrder(a, b)
         self.tab_chain = chain
@@ -1430,12 +1990,17 @@ __all__ = [
     "ActionBar",
     "AnalysisPage",
     "BarMode",
+    "Dropdown",
     "Feedback",
     "FeedbackKind",
-    "PipelineStrip",
+    "ParamRow",
+    "ProgressPanel",
+    "RefRow",
+    "RunSummary",
     "SampleScan",
+    "StatusLine",
+    "StepInfo",
     "StepRow",
-    "StripMode",
     "format_elapsed",
     "step_index_for",
 ]

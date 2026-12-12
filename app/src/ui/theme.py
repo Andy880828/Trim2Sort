@@ -160,6 +160,7 @@ def build_qss() -> str:
 QWidget {{ color: {t.INK}; }}
 QMainWindow {{ background: {t.BG}; }}
 QDialog, QMessageBox {{ background: {t.RAISED}; }}
+QDialog#SettingsDialog {{ background: transparent; }}
 #WorkArea {{ background: {t.BG}; }}
 QToolTip {{ background: {t.RAISED}; color: {t.INK}; border: {border}px solid {t.CONTROL_EDGE};
     padding: {t.SPACE["xs"]}px {t.SPACE["sm"]}px; {_font("meta")} }}
@@ -215,6 +216,7 @@ QLineEdit[role="path"]:focus {{ background: {t.PANEL}; color: {t.INK}; border: {
 QLineEdit[role="path"][error="true"]:focus {{ border-color: {t.ERROR}; }}
 QLineEdit:disabled, QComboBox:disabled {{ background: {t.BG}; color: {t.TEXT_DISABLED}; border-color: {t.EDGE}; }}
 QLineEdit:read-only {{ background: {t.BG}; color: {t.TEXT_MUTED}; border-color: {t.EDGE}; }}
+QLineEdit[plain="true"] {{ background: transparent; border: none; padding: 0; color: {t.INK}; }}
 QComboBox::drop-down {{ border: none; width: {SIZE["field_h"] - 8}px; }}
 QComboBox::down-arrow {{ image: url({arrow}); width: {SIZE["icon"]}px; height: {SIZE["icon"]}px; }}
 QComboBox::down-arrow:disabled {{ image: url({arrow_disabled}); }}
@@ -262,6 +264,10 @@ QTableView {{ background: {t.PANEL}; border: {border}px solid {t.EDGE}; gridline
 QTableView::item {{ padding: 0 {t.SPACE["sm"]}px; }}
 QTableView::item:hover {{ background: {t.ROW_HOVER}; }}
 QTableView::item:selected {{ background: {t.SELECTION}; color: {t.INK}; }}
+/* results table (results_view.py): cells, header and the rounded frame are painted by hand; only the viewport background and no border come from here */
+QTableView[role="results"] {{ background: {t.PANEL}; border: none; }}
+QTableView[role="results"]::item {{ padding: 0; }}
+QTableView[role="results"]::item:hover {{ background: transparent; }}
 QHeaderView::section {{ background: {t.PANEL}; color: {t.TEXT_FAINT}; border: none;
     border-bottom: {border}px solid {t.SEP}; padding: 0 {t.SPACE["sm"]}px; {_font("table_head")} }}
 QHeaderView::section:hover {{ color: {t.INK}; }}
