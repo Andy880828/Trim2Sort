@@ -1320,7 +1320,8 @@ def test_english_interface_has_no_chinese(make: Factory, tmp_path: Path) -> None
     found = texts(view) + texts(view.bottom_bar())
     assert not [t for t in found if CJK.search(t)], [t for t in found if CJK.search(t)]
     assert cell(view, "site1", COL_TOP).startswith("Planiliza macrolepis 41%")  # 英文一律學名
-    assert "Status" in found and "Top species by reads" in found
+    # 「主要物種」欄放不下完整表頭時改用短版, 放不放得下取決於字型寬度 (Linux 的字型較寬)
+    assert "Status" in found and {"Top species by reads", "Top species"} & set(found)
     sanger = make(sanger_report(tmp_path), width=NARROW)
     shown_bar(sanger, NARROW)
     assert not [t for t in texts(sanger) + texts(sanger.bottom_bar()) if CJK.search(t)]

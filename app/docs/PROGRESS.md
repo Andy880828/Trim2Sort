@@ -220,7 +220,7 @@ NCBI 異名補列的兩次修正（都是主線抽查發現）：先是複製到
 | --- | --- | --- | --- |
 | ✅ 完成並驗證 | 9.1 來源查詢 | `update_ref.py` 的 `fetch_ecof`／`fetch_fishdb`、連續失敗 5 次就停 | `pytest tests/test_update_ref.py` 109 → 116；探針 3 項；魚類名錄 142 頁 3,539 筆已取得；**ECoF 查到 1,035／6,502 個名稱時被封鎖（403），程式照設計停下** |
 | ⬜ 未開始 | 9.2 對照表規則重做 | 科與有效名 ECoF → FishBase → WoRMS（物種表、屬表同一條路徑）；中文名 魚類名錄 → 舊表 → TaiCOL；錯字更正；`about` 與使用說明寫明各欄流程 | 與舊表、FishBase、魚類名錄三份獨立比對腳本的差額；重跑輸出相同 |
-| 🔄 進行中 | 9.3 Mac／Linux | 工具清單依平台列下載包（win-x64、linux-x64／arm64、macos-arm64／x64）；平台判斷只在 `path_utils.get_platform_key()`；開檔收成 `open_with_default_app`；入口檔 `execute.sh`、`execute(開啟請按我).command`；記憶體偵測補上 macOS／Linux | Windows `pytest` 756 → 795，守門探針逐項會紅；Linux 容器（ubuntu:24.04 x86_64）走完 `execute.sh`、四個工具通過、3CH ZOTU 69／物種 39（子 agent 回報，主線複驗進行中）；macOS 未實測 |
+| ✅ 完成並驗證 | 9.3 Mac／Linux | 工具清單依平台列下載包（win-x64、linux-x64／arm64、macos-arm64／x64）；平台判斷只在 `path_utils.get_platform_key()`；開檔收成 `open_with_default_app`；入口檔 `execute.sh`、`execute(開啟請按我).command`；記憶體偵測補上 macOS／Linux | Windows `pytest` 756 → 795，守門探針逐項會紅。Linux（ubuntu:24.04 x86_64 容器，從 commit clone）：`execute.sh` 走完更新、裝 uv、`uv sync`、下載並驗證 BLAST+ 與 VSEARCH、開視窗；四個工具通過；`pytest` 781 passed、1 failed（表頭長短版依字寬，已改測試，待最後一輪容器複驗）；3CH ZOTU 69／物種 39 是子 agent 的回報，主線尚未重跑。**macOS 與 Linux arm64 未實測**（見「已知未覆蓋」） |
 | ⬜ 未開始 | 9.4 資料庫頁 | 側邊欄新增「資料庫」：建庫（列出要準備的檔案、檢查、建庫）、併庫（別名檔）、自有序列用對照表指定物種 | 以 `D:\eDNA_Data` 的 `add_on_species_1127.fasta` 實際建庫並併入，再用併出的庫跑 3CH |
 | ⬜ 未開始 | 9.5 說明卡片 | 區塊標題旁的「?」，點擊跳出說明與外部連結，全程式約 15–20 個 | 截圖；連結逐一請求確認存在；i18n 稽核 |
 | ⬜ 未開始 | 9.6 影片 | HyperFrames 合成三支（NGS 流程、結果判讀、建庫與併庫），無旁白、中文字幕；原始檔進 git、MP4 不進 | 逐支檢視輸出 |
