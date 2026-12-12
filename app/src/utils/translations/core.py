@@ -8,8 +8,8 @@ CORE: dict[str, str] = {
         "Marked invalid in TaiCOL and not used (see skipped.csv): {count}"
     ),
     # --- dependencies/tools.toml 的 install_hint (key 必須與 toml 的文字一字不差) ---
-    "cutadapt 由 uv 安裝，請在 app 資料夾執行 uv sync（或重新執行 .bat）。": (
-        "cutadapt is installed by uv. Run uv sync in the app folder (or run the .bat again)."
+    "cutadapt 由 uv 安裝，請在 app 資料夾執行 uv sync（或重新執行啟動檔）。": (
+        "cutadapt is installed by uv. Run uv sync in the app folder (or run the launcher again)."
     ),
     "vsearch 會自動下載到 dependencies/；也可用環境變數 TRIM2SORT_VSEARCH 指定自備的執行檔。": (
         "vsearch is downloaded to dependencies/ automatically; "
@@ -37,9 +37,8 @@ CORE: dict[str, str] = {
     "以下工具無法使用，請先排除後再執行分析：": (
         "The following tools are unavailable. Please fix them before running the analysis:"
     ),
-    "可下載的工具請重新執行「execute(開啟請按我).bat」，或在 app 資料夾執行：": (
-        "To download missing tools, run the launcher .bat file again, "
-        "or run this in the app folder:"
+    "可下載的工具請重新執行「{launcher}」，或在 app 資料夾執行：": (
+        "To download missing tools, run the {launcher} again, or run this in the app folder:"
     ),
     "開始下載：{url}": "Downloading: {url}",
     "下載完成且 sha256 相符 ({size} MB)": "Download complete and sha256 matches ({size} MB)",
@@ -104,11 +103,11 @@ CORE: dict[str, str] = {
     "以下檔案有本機修改，這通常就是更新被擋下的原因：": (
         "These files have local changes, which is usually why the update was blocked:"
     ),
-    "請先還原或另存這些修改，再重新執行 .bat。": (
-        "Please revert or save these changes elsewhere, then run the .bat again."
+    "請先還原或另存這些修改，再重新執行 {launcher}。": (
+        "Please revert or save these changes elsewhere, then run the {launcher} again."
     ),
-    "請確認網路連線後重新執行 .bat，並留意視窗中 git 的錯誤訊息。": (
-        "Check your network connection and run the .bat again, "
+    "請確認網路連線後重新執行 {launcher}，並留意視窗中 git 的錯誤訊息。": (
+        "Check your network connection and run the {launcher} again, "
         "and watch for git error messages in the window."
     ),
     "找不到": "not found",
@@ -165,9 +164,6 @@ CORE: dict[str, str] = {
     "    問題：{problem}": "    Problem: {problem}",
     "tools.toml：tools.{name}.package 指向不存在的套件：{package}": (
         "tools.toml: tools.{name}.package points to a package that does not exist: {package}"
-    ),
-    "tools.toml：tools.{name}.path ({path}) 不在 packages.{package}.files 內": (
-        "tools.toml: tools.{name}.path ({path}) is not in packages.{package}.files"
     ),
     "環境變數 {env} 指定的 {name} 不存在：{value}\n請修正或移除這個環境變數。": (
         "{name} specified by environment variable {env} does not exist: {value}\n"

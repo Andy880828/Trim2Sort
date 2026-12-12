@@ -12,7 +12,6 @@ None 代表「沒有算」, 顯示 NOT_COUNTED, 絕不顯示成 0。開檔集中
 from dataclasses import dataclass
 import logging
 import math
-import os
 from pathlib import Path
 import re
 from typing import NamedTuple
@@ -77,6 +76,7 @@ from src.ui.widgets import (
     set_prop,
 )
 from src.utils.i18n import N_, get_language, tr
+from src.utils.path_utils import open_with_default_app
 from src.utils.tools import append_version
 
 logger = logging.getLogger(__name__)
@@ -1147,7 +1147,7 @@ def open_path(path: Path) -> None:
     """
     if not path.exists():
         raise FileNotFoundError(tr("檔案或資料夾不存在"))
-    os.startfile(path)  # type: ignore[attr-defined]
+    open_with_default_app(path)
 
 
 def show_open_error(parent: QWidget, path: Path, error: BaseException) -> None:

@@ -15,7 +15,7 @@ External tool management: lookup, auto-download, preflight checks and version re
 
 import argparse
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from functools import lru_cache
@@ -36,9 +36,16 @@ import urllib.error
 import urllib.request
 import zipfile
 
-from src.utils.i18n import N_, join_items, tr
+from src.utils.i18n import DEFAULT_LANGUAGE, N_, get_language, join_items, tr
 from src.utils.logger_utils import get_logger, init_logger
-from src.utils.path_utils import get_app_root, get_log_file, get_workspace_root
+from src.utils.path_utils import (
+    get_app_root,
+    get_launcher_name,
+    get_log_file,
+    get_platform_key,
+    get_workspace_root,
+    is_windows,
+)
 
 logger = get_logger(__name__)
 
@@ -98,6 +105,7 @@ class PackageFile:
     member: str  # 封存檔內的路徑
     dest: str  # 安裝位置, 相對於 dependencies/
     sha256: str
+    tool: str | None = None  # 這個檔案是哪個工具的執行檔 (tools.toml 的工具名稱); None 表示附屬檔案
 
 
 @dataclass(frozen=True)
@@ -123,7 +131,9 @@ class ToolSpec:
     version_regex: str
     env: str | None = None
     package: str | None = None
-    path: str | None = None  # 相對於 dependencies/ 的執行檔路徑 (source=download 才有)
+    # 目前平台下相對於 dependencies/ 的執行檔路徑 (source=download 才有);
+    # None 代表這個平台沒有下載包, 要自行安裝
+    path: str | None = None
     install_hint: str = ""
 
 
@@ -132,7 +142,11 @@ class Registry:
     """tools.toml 的解析結果"""
 
     tools: Mapping[str, ToolSpec]
+    # 只含目前平台有下載包的套件
     packages: Mapping[str, Package]
+    platform: str = ""
+    # 目前平台沒有下載包的套件名稱 (要自行安裝, 以環境變數或 PATH 指定)
+    unavailable: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -204,40 +218,65 @@ def get_registry_path() -> Path:
     return get_dependencies_dir() / "tools.toml"
 
 
-def parse_registry(data: Mapping[str, Any]) -> Registry:
+def _parse_package_platform(name: str, platform_key: str, raw: Mapping[str, Any]) -> Package:
+    """解析 [packages.<名稱>.platforms.<平台>] 一個平台的下載包"""
+    label = f"{name}.platforms.{platform_key}"
+    url = raw["url"]
+    if not url.startswith("https://"):
+        raise ValueError(
+            tr("tools.toml：packages.{name}.url 必須是 https 網址：{url}", name=label, url=url)
+        )
+    if raw["format"] not in ("tar.gz", "zip"):
+        raise ValueError(
+            tr(
+                "tools.toml：packages.{name}.format 不支援：{format}",
+                name=label,
+                format=raw["format"],
+            )
+        )
+    files = tuple(
+        PackageFile(
+            member=f["member"],
+            dest=f["dest"],
+            sha256=f["sha256"].lower(),
+            tool=f.get("tool"),
+        )
+        for f in raw["files"]
+    )
+    if not files:
+        raise ValueError(tr("tools.toml：packages.{name}.files 不可為空", name=label))
+    return Package(
+        name=name,
+        version=raw["version"],
+        url=url,
+        sha256=raw["sha256"].lower(),
+        format=raw["format"],
+        files=files,
+    )
+
+
+def parse_registry(data: Mapping[str, Any], platform_key: str | None = None) -> Registry:
     """把 tools.toml 的內容轉成 Registry, 並檢查欄位是否自洽
 
     設定寫錯要在這裡就失敗, 不要等到使用者按下分析才發現。
+    所有平台的下載包都會檢查 (不只目前這台), 在任何平台上改壞別的平台的設定都會被擋下;
+    Registry 只收錄目前平台 (platform_key, 預設 get_platform_key()) 的下載包。
     """
+    platform_key = platform_key or get_platform_key()
     packages: dict[str, Package] = {}
+    unavailable: set[str] = set()
+    all_platform_files: dict[str, list[tuple[str, Package]]] = {}
     for name, raw in data.get("packages", {}).items():
-        url = raw["url"]
-        if not url.startswith("https://"):
-            raise ValueError(
-                tr("tools.toml：packages.{name}.url 必須是 https 網址：{url}", name=name, url=url)
-            )
-        if raw["format"] not in ("tar.gz", "zip"):
-            raise ValueError(
-                tr(
-                    "tools.toml：packages.{name}.format 不支援：{format}",
-                    name=name,
-                    format=raw["format"],
-                )
-            )
-        files = tuple(
-            PackageFile(member=f["member"], dest=f["dest"], sha256=f["sha256"].lower())
-            for f in raw["files"]
-        )
-        if not files:
-            raise ValueError(tr("tools.toml：packages.{name}.files 不可為空", name=name))
-        packages[name] = Package(
-            name=name,
-            version=raw["version"],
-            url=url,
-            sha256=raw["sha256"].lower(),
-            format=raw["format"],
-            files=files,
-        )
+        per_platform = raw["platforms"]
+        if not per_platform:
+            raise ValueError(tr("tools.toml：packages.{name}.platforms 不可為空", name=name))
+        for key, platform_raw in per_platform.items():
+            pkg = _parse_package_platform(name, key, {"version": raw["version"], **platform_raw})
+            all_platform_files.setdefault(name, []).append((key, pkg))
+            if key == platform_key:
+                packages[name] = pkg
+        if name not in packages:
+            unavailable.add(name)
 
     tools: dict[str, ToolSpec] = {}
     for name, raw in data.get("tools", {}).items():
@@ -249,11 +288,10 @@ def parse_registry(data: Mapping[str, Any]) -> Registry:
             version_regex=raw["version_regex"],
             env=raw.get("env"),
             package=raw.get("package"),
-            path=raw.get("path"),
             install_hint=raw.get("install_hint", ""),
         )
         if spec.source is ToolSource.DOWNLOAD:
-            if spec.package not in packages:
+            if spec.package not in all_platform_files:
                 raise ValueError(
                     tr(
                         "tools.toml：tools.{name}.package 指向不存在的套件：{package}",
@@ -261,19 +299,27 @@ def parse_registry(data: Mapping[str, Any]) -> Registry:
                         package=spec.package,
                     )
                 )
-            dests = {f.dest for f in packages[spec.package].files}
-            if spec.path not in dests:
-                raise ValueError(
-                    tr(
-                        "tools.toml：tools.{name}.path ({path}) 不在 packages.{package}.files 內",
-                        name=name,
-                        path=spec.path,
-                        package=spec.package,
+            # 每個平台的下載包都要有這個工具的執行檔, 否則該平台會「有下載包卻沒有工具」
+            for key, pkg in all_platform_files[spec.package]:
+                if not any(f.tool == name for f in pkg.files):
+                    raise ValueError(
+                        tr(
+                            "tools.toml：tools.{name} 的執行檔不在 packages.{package}.platforms.{platform}.files 內"
+                            '（要在該檔案加上 tool = "{name}"）',
+                            name=name,
+                            package=spec.package,
+                            platform=key,
+                        )
                     )
-                )
+            current = packages.get(spec.package or "")
+            if current is not None:
+                dest = next(f.dest for f in current.files if f.tool == name)
+                spec = replace(spec, path=dest)
         tools[name] = spec
 
-    return Registry(tools=tools, packages=packages)
+    return Registry(
+        tools=tools, packages=packages, platform=platform_key, unavailable=frozenset(unavailable)
+    )
 
 
 @lru_cache(maxsize=1)
@@ -399,9 +445,22 @@ def resolve_tool(name: str, explicit: str | None = None) -> tuple[Path, ToolOrig
 
     found = _find_default(spec)
     if found is None:
-        hint = f"\n{tr(spec.install_hint)}" if spec.install_hint else ""
-        raise ToolNotFoundError(tr("找不到 {name}。{hint}", name=name, hint=hint))
+        raise ToolNotFoundError(tr("找不到 {name}。{hint}", name=name, hint=_install_hint(spec)))
     return found
+
+
+def _install_hint(spec: ToolSpec) -> str:
+    """找不到工具時的補充說明 (含開頭換行); 這個平台沒有下載包時明講要自行安裝"""
+    registry = load_registry()
+    if spec.package in registry.unavailable:
+        return "\n" + tr(
+            "這個平台（{platform}）沒有提供 {name} 的自動下載，請自行安裝，"
+            "並用環境變數 {env} 或系統 PATH 指定。",
+            platform=registry.platform,
+            name=spec.name,
+            env=spec.env or tr("無"),
+        )
+    return f"\n{tr(spec.install_hint)}" if spec.install_hint else ""
 
 
 def find_tool(name: str) -> Path | None:
@@ -541,6 +600,14 @@ def tool_paths(statuses: Iterable[ToolStatus]) -> dict[str, Path]:
     return paths
 
 
+def _launcher_label() -> str:
+    """訊息裡指啟動檔的寫法: 中文介面寫實際檔名; 其他語言只寫副檔名 (檔名含中文, 英文介面不放中文)"""
+    name = get_launcher_name()
+    if get_language() == DEFAULT_LANGUAGE:
+        return name
+    return tr("{suffix} 啟動檔", suffix=Path(name).suffix)
+
+
 def format_problems(statuses: Iterable[ToolStatus]) -> str:
     """把檢查失敗的工具整理成給使用者看的中文訊息; 全部通過時回傳空字串"""
     failed = [s for s in statuses if not s.ok]
@@ -551,7 +618,12 @@ def format_problems(statuses: Iterable[ToolStatus]) -> str:
         lines.append(f"● {status.name}")
         lines.extend(f"    {line}" for line in str(status.problem).splitlines())
         lines.append("")
-    lines.append(tr("可下載的工具請重新執行「execute(開啟請按我).bat」，或在 app 資料夾執行："))
+    lines.append(
+        tr(
+            "可下載的工具請重新執行「{launcher}」，或在 app 資料夾執行：",
+            launcher=_launcher_label(),
+        )
+    )
     lines.append("    uv run python -m src.utils.tools")
     return "\n".join(lines)
 
@@ -670,8 +742,17 @@ def _download(url: str, target: Path, expected_sha256: str) -> None:
     logger.info(tr("下載完成且 sha256 相符 ({size} MB)", size=target.stat().st_size // 1048576))
 
 
-def _install_file(source_stream: IO[bytes], dest: Path, expected_sha256: str, label: str) -> None:
-    """把資料流寫成 dest: 先寫 .part 並驗證雜湊, 通過才取代正式檔 (避免留下半個執行檔)"""
+def _install_file(
+    source_stream: IO[bytes],
+    dest: Path,
+    expected_sha256: str,
+    label: str,
+    executable: bool = False,
+) -> None:
+    """把資料流寫成 dest: 先寫 .part 並驗證雜湊, 通過才取代正式檔 (避免留下半個執行檔)
+
+    executable 為 True 且不是 Windows 時補上執行權限: 從封存檔以串流寫出的檔案不會保留 mode。
+    """
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     with part.open("wb") as f:
@@ -688,6 +769,8 @@ def _install_file(source_stream: IO[bytes], dest: Path, expected_sha256: str, la
                 actual=actual,
             )
         )
+    if executable and not is_windows():
+        part.chmod(part.stat().st_mode | 0o111)
     try:
         part.replace(dest)
     except PermissionError as e:
@@ -783,7 +866,13 @@ def ensure_package(package: Package) -> bool:
                             )
                         ) from e
                     with stream:
-                        _install_file(stream, _safe_dest(file.dest), file.sha256, package.name)
+                        _install_file(
+                            stream,
+                            _safe_dest(file.dest),
+                            file.sha256,
+                            package.name,
+                            executable=file.tool is not None,
+                        )
         else:
             # 只掃一遍封存檔: gz 無法隨機存取, 逐檔 extractfile 會讓每個檔案都從頭解壓一次
             remaining = {f.member: f for f in wanted}
@@ -802,7 +891,13 @@ def ensure_package(package: Package) -> bool:
                             )
                         )
                     with stream:
-                        _install_file(stream, _safe_dest(file.dest), file.sha256, package.name)
+                        _install_file(
+                            stream,
+                            _safe_dest(file.dest),
+                            file.sha256,
+                            package.name,
+                            executable=file.tool is not None,
+                        )
                     if not remaining:
                         break
             if remaining:
@@ -833,6 +928,15 @@ def ensure_tools() -> list[str]:
     """
     registry = load_registry()
     errors: list[str] = []
+    for name in sorted(registry.unavailable):
+        # 不算錯誤: 使用者可能已用環境變數或 PATH 提供; 真的找不到時由 check_tools 的說明回報
+        logger.warning(
+            tr(
+                "{name}：這個平台（{platform}）沒有提供自動下載，請自行安裝並用環境變數或系統 PATH 指定",
+                name=name,
+                platform=registry.platform,
+            )
+        )
     for package in registry.packages.values():
         specs = [s for s in registry.tools.values() if s.package == package.name]
         # 該套件的工具全都由環境變數指定時, 使用者已自備執行檔, 不需要下載
@@ -898,7 +1002,7 @@ def _parse_porcelain_z(output: str) -> tuple[str, ...]:
 def get_app_version() -> AppVersion:
     """取得 Trim2Sort 本身的 git 版本狀態
 
-    .bat 的 git pull 失敗時程式仍會以舊版啟動; 這裡提供的資訊讓啟動畫面與
+    啟動檔的 git pull 失敗時程式仍會以舊版啟動; 這裡提供的資訊讓啟動畫面與
     versions.txt 能明確指出「現在跑的是哪一版、是否落後」, 而不是靜靜地跑舊程式。
     """
     commit = _git("rev-parse", "--short", "HEAD")
@@ -959,9 +1063,16 @@ def format_outdated_warning(app: AppVersion) -> str:
         lines.append("")
         lines.append(tr("以下檔案有本機修改，這通常就是更新被擋下的原因："))
         lines.extend(f"    {name}" for name in app.modified_files)
-        lines.append(tr("請先還原或另存這些修改，再重新執行 .bat。"))
+        lines.append(
+            tr("請先還原或另存這些修改，再重新執行 {launcher}。", launcher=_launcher_label())
+        )
     else:
-        lines.append(tr("請確認網路連線後重新執行 .bat，並留意視窗中 git 的錯誤訊息。"))
+        lines.append(
+            tr(
+                "請確認網路連線後重新執行 {launcher}，並留意視窗中 git 的錯誤訊息。",
+                launcher=_launcher_label(),
+            )
+        )
     return "\n".join(lines)
 
 

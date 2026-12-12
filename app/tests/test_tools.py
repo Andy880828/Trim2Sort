@@ -17,6 +17,9 @@ import pytest
 from src.utils import tools
 from src.utils.path_utils import get_log_file
 
+# 假清單用的平台代號 (與真實平台無關, 讓這些測試在 Windows / Linux / macOS 上行為相同)
+TEST_PLATFORM = "test-x64"
+
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -30,7 +33,6 @@ def _registry(deps_dir: Path, exe_bytes: bytes = b"exe") -> tools.Registry:
                 "demo": {
                     "source": "download",
                     "package": "demo",
-                    "path": "bin/demo.exe",
                     "env": "TRIM2SORT_TEST_DEMO",
                     "names": ["trim2sort-demo-not-on-path"],
                     "version_args": ["--version"],
@@ -40,19 +42,25 @@ def _registry(deps_dir: Path, exe_bytes: bytes = b"exe") -> tools.Registry:
             "packages": {
                 "demo": {
                     "version": "1.0",
-                    "url": "https://example.invalid/demo.tar.gz",
-                    "sha256": "0" * 64,
-                    "format": "tar.gz",
-                    "files": [
-                        {
-                            "member": "pkg/bin/demo.exe",
-                            "dest": "bin/demo.exe",
-                            "sha256": _sha(exe_bytes),
+                    "platforms": {
+                        TEST_PLATFORM: {
+                            "url": "https://example.invalid/demo.tar.gz",
+                            "sha256": "0" * 64,
+                            "format": "tar.gz",
+                            "files": [
+                                {
+                                    "member": "pkg/bin/demo.exe",
+                                    "dest": "bin/demo.exe",
+                                    "sha256": _sha(exe_bytes),
+                                    "tool": "demo",
+                                }
+                            ],
                         }
-                    ],
+                    },
                 }
             },
-        }
+        },
+        TEST_PLATFORM,
     )
 
 
@@ -89,46 +97,251 @@ def test_real_registry_is_consistent() -> None:
             assert len(file.sha256) == 64
 
 
+SUPPORTED_PLATFORMS = {"win-x64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64"}
+
+
+def test_real_registry_covers_every_supported_platform() -> None:
+    """真實的 tools.toml: 每個列出的平台代號都是已知的, 且每個套件都有該平台的下載包"""
+    import tomllib
+
+    with tools.get_registry_path().open("rb") as f:
+        data = tomllib.load(f)
+    assert data["packages"], "空跑防護: tools.toml 應該有套件"
+    for name, package in data["packages"].items():
+        assert set(package["platforms"]) <= SUPPORTED_PLATFORMS, name
+        assert set(package["platforms"]) == SUPPORTED_PLATFORMS, name
+    for platform_key in SUPPORTED_PLATFORMS:
+        registry = tools.parse_registry(data, platform_key)
+        assert registry.platform == platform_key
+        assert not registry.unavailable
+        for spec in registry.tools.values():
+            if spec.source is tools.ToolSource.DOWNLOAD:
+                assert spec.path, (platform_key, spec.name)
+        for package in registry.packages.values():
+            assert package.url.startswith("https://")
+
+
+def test_real_registry_windows_keeps_exe_paths() -> None:
+    import tomllib
+
+    with tools.get_registry_path().open("rb") as f:
+        registry = tools.parse_registry(tomllib.load(f), "win-x64")
+    assert registry.tools["vsearch"].path == "vsearch/vsearch.exe"
+    assert registry.tools["blastn"].path == "blast+/bin/blastn.exe"
+
+
+# ---------- 平台選擇 ----------
+
+
+@pytest.mark.parametrize(
+    ("sys_platform", "machine", "expected", "launcher"),
+    [
+        ("win32", "AMD64", "win-x64", "execute(開啟請按我).bat"),
+        ("linux", "x86_64", "linux-x64", "execute.sh"),
+        ("linux", "aarch64", "linux-arm64", "execute.sh"),
+        ("darwin", "arm64", "macos-arm64", "execute(開啟請按我).command"),
+        ("darwin", "x86_64", "macos-x64", "execute(開啟請按我).command"),
+        ("freebsd14", "amd64", "freebsd14-x64", "execute.sh"),
+        ("linux", "riscv64", "linux-riscv64", "execute.sh"),
+    ],
+)
+def test_platform_key_and_launcher_name(
+    monkeypatch: pytest.MonkeyPatch, sys_platform: str, machine: str, expected: str, launcher: str
+) -> None:
+    from src.utils import path_utils
+
+    monkeypatch.setattr(path_utils.sys, "platform", sys_platform)
+    monkeypatch.setattr(path_utils.platform, "machine", lambda: machine)
+    assert path_utils.get_platform_key() == expected
+    assert path_utils.get_launcher_name() == launcher
+    assert path_utils.is_windows() == (sys_platform == "win32")
+
+
+@pytest.mark.parametrize(
+    ("platform_key", "vsearch_path", "blastn_path"),
+    [
+        ("win-x64", "vsearch/vsearch.exe", "blast+/bin/blastn.exe"),
+        ("linux-x64", "vsearch/vsearch", "blast+/bin/blastn"),
+        ("linux-arm64", "vsearch/vsearch", "blast+/bin/blastn"),
+        ("macos-arm64", "vsearch/vsearch", "blast+/bin/blastn"),
+        ("macos-x64", "vsearch/vsearch", "blast+/bin/blastn"),
+    ],
+)
+def test_real_registry_selects_package_for_platform(
+    monkeypatch: pytest.MonkeyPatch, platform_key: str, vsearch_path: str, blastn_path: str
+) -> None:
+    """模擬各平台: load_registry 依 get_platform_key() 選下載包, 網址帶有對應的平台字樣"""
+    monkeypatch.setattr(tools, "get_platform_key", lambda: platform_key)
+    tools.load_registry.cache_clear()
+    try:
+        registry = tools.load_registry()
+    finally:
+        tools.load_registry.cache_clear()
+    assert registry.platform == platform_key
+    assert registry.tools["vsearch"].path == vsearch_path
+    assert registry.tools["blastn"].path == blastn_path
+    markers = {
+        "win-x64": ("win",),
+        "linux-x64": ("linux",),
+        "linux-arm64": ("linux", "aarch64"),
+        "macos-arm64": ("macos", "aarch64"),
+        "macos-x64": ("macos", "x64", "x86_64"),
+    }[platform_key]
+    for package in registry.packages.values():
+        assert any(m in package.url for m in markers), package.url
+
+
+def test_unsupported_platform_says_to_install_it_yourself(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """沒有下載包的平台: 不下載、不當成錯誤, 但找不到時明講要自行安裝並指出環境變數"""
+    real_registry_path = tools.get_registry_path()
+    monkeypatch.setattr(tools, "get_platform_key", lambda: "linux-riscv64")
+    monkeypatch.setattr(tools, "get_registry_path", lambda: real_registry_path)
+    monkeypatch.setattr(tools, "get_dependencies_dir", lambda: tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for var in ("TRIM2SORT_VSEARCH", "TRIM2SORT_BLASTN", "TRIM2SORT_MAKEBLASTDB"):
+        monkeypatch.delenv(var, raising=False)
+    tools.load_registry.cache_clear()
+    try:
+        assert tools.ensure_tools() == []  # 沒有可下載的套件, 也不算失敗
+        status = tools.inspect_tool("vsearch")
+    finally:
+        tools.load_registry.cache_clear()
+    assert not status.ok
+    assert status.problem is not None
+    assert "linux-riscv64" in status.problem
+    assert "TRIM2SORT_VSEARCH" in status.problem
+    assert "自行安裝" in status.problem
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 才有執行權限位元")
+def test_installed_tool_executable_gets_exec_bit(deps: Path, tmp_path: Path) -> None:
+    """tar 以串流寫出的檔案沒有 mode: 工具的執行檔要補上 x, 附屬檔案不補"""
+    stream = io.BytesIO(b"exe")
+    tools._install_file(stream, deps / "bin" / "demo", _sha(b"exe"), "demo", executable=True)
+    tools._install_file(io.BytesIO(b"exe"), deps / "bin" / "data", _sha(b"exe"), "demo")
+    assert (deps / "bin" / "demo").stat().st_mode & 0o111 == 0o111
+    assert (deps / "bin" / "data").stat().st_mode & 0o111 == 0
+
+
+@pytest.mark.parametrize(
+    ("sys_platform", "expected"),
+    [("linux", ["xdg-open"]), ("darwin", ["open"])],
+)
+def test_open_with_default_app_uses_platform_opener(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sys_platform: str, expected: list[str]
+) -> None:
+    from src.utils import path_utils
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(path_utils.sys, "platform", sys_platform)
+    monkeypatch.setattr(path_utils.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(path_utils.subprocess, "Popen", lambda cmd, **_kw: calls.append(cmd))
+    path_utils.open_with_default_app(tmp_path)
+    assert calls == [[*expected, str(tmp_path)]]
+
+
+def test_open_with_default_app_on_windows_uses_startfile(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from src.utils import path_utils
+
+    opened: list[Path] = []
+    monkeypatch.setattr(path_utils.sys, "platform", "win32")
+    monkeypatch.setattr(path_utils.platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(path_utils.os, "startfile", opened.append, raising=False)
+    path_utils.open_with_default_app(tmp_path)
+    assert opened == [tmp_path]
+
+
+def test_open_with_default_app_missing_opener_is_oserror(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """沒有 xdg-open 時要丟 OSError (呼叫端會顯示錯誤), 不可靜靜沒反應"""
+    from src.utils import path_utils
+
+    def missing(*_a: object, **_k: object) -> None:
+        raise FileNotFoundError("xdg-open")
+
+    monkeypatch.setattr(path_utils.sys, "platform", "linux")
+    monkeypatch.setattr(path_utils.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(path_utils.subprocess, "Popen", missing)
+    with pytest.raises(OSError, match="xdg-open"):
+        path_utils.open_with_default_app(tmp_path)
+
+
 def test_registry_rejects_non_https_url(tmp_path: Path) -> None:
     data = {
         "packages": {
             "p": {
                 "version": "1",
-                "url": "http://example.invalid/x",
-                "sha256": "0" * 64,
-                "format": "zip",
-                "files": [{"member": "x.exe", "dest": "x.exe", "sha256": "0" * 64}],
+                "platforms": {
+                    TEST_PLATFORM: {
+                        "url": "http://example.invalid/x",
+                        "sha256": "0" * 64,
+                        "format": "zip",
+                        "files": [{"member": "x.exe", "dest": "x.exe", "sha256": "0" * 64}],
+                    }
+                },
             }
         }
     }
     with pytest.raises(ValueError, match="https"):
-        tools.parse_registry(data)
+        tools.parse_registry(data, TEST_PLATFORM)
 
 
-def test_registry_rejects_tool_path_outside_package() -> None:
-    data = {
+def _one_tool_data(platforms: dict) -> dict:
+    """一個工具 t、一個套件 p 的清單資料; platforms 是 packages.p.platforms 的內容"""
+    return {
         "tools": {
             "t": {
                 "source": "download",
                 "package": "p",
-                "path": "other.exe",
                 "names": ["t"],
                 "version_args": [],
                 "version_regex": "(.*)",
             }
         },
-        "packages": {
-            "p": {
-                "version": "1",
-                "url": "https://example.invalid/x",
-                "sha256": "0" * 64,
-                "format": "zip",
-                "files": [{"member": "x.exe", "dest": "x.exe", "sha256": "0" * 64}],
-            }
-        },
+        "packages": {"p": {"version": "1", "platforms": platforms}},
     }
-    with pytest.raises(ValueError, match=r"other\.exe"):
-        tools.parse_registry(data)
+
+
+def _platform_entry(tool: str | None = "t") -> dict:
+    file: dict = {"member": "x", "dest": "bin/x", "sha256": "0" * 64}
+    if tool:
+        file["tool"] = tool
+    return {
+        "url": "https://example.invalid/x",
+        "sha256": "0" * 64,
+        "format": "zip",
+        "files": [file],
+    }
+
+
+def test_registry_rejects_platform_without_the_tool_executable() -> None:
+    """任一平台的下載包少了工具的執行檔都要擋下 (即使不是目前這個平台)"""
+    data = _one_tool_data({"linux-x64": _platform_entry(), "macos-arm64": _platform_entry(None)})
+    with pytest.raises(ValueError, match=r"macos-arm64"):
+        tools.parse_registry(data, "linux-x64")
+
+
+def test_registry_picks_only_the_current_platform() -> None:
+    data = _one_tool_data({"linux-x64": _platform_entry(), "macos-arm64": _platform_entry()})
+    registry = tools.parse_registry(data, "macos-arm64")
+    assert registry.platform == "macos-arm64"
+    assert set(registry.packages) == {"p"}
+    assert registry.tools["t"].path == "bin/x"
+    assert not registry.unavailable
+
+
+def test_registry_marks_platform_without_download_as_unavailable() -> None:
+    """這個平台沒有下載包: 不收錄套件、工具沒有 path, 並列入 unavailable"""
+    data = _one_tool_data({"linux-x64": _platform_entry()})
+    registry = tools.parse_registry(data, "linux-riscv64")
+    assert not registry.packages
+    assert registry.unavailable == {"p"}
+    assert registry.tools["t"].path is None
 
 
 # ---------- 查找順序 ----------

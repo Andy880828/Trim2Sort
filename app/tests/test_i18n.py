@@ -26,6 +26,8 @@ MARKERS = {"tr", "N_"}
 ALLOWLIST: dict[tuple[str, str], str] = {
     ("src/utils/i18n.py", "中文"): "語言切換按鈕上的語言名稱，兩種語言下都顯示原文",
     ("src/utils/i18n.py", "、"): "清單項目之間的分隔符號 (標點, 不是句子; 英文模式用逗號)",
+    ("src/utils/path_utils.py", "execute(開啟請按我).bat"): "啟動檔的實際檔名 (給中文介面的訊息引用)",
+    ("src/utils/path_utils.py", "execute(開啟請按我).command"): "啟動檔的實際檔名 (給中文介面的訊息引用)",
     **{
         ("scripts/ui_preview.py", name): "截圖用的示意資料：魚種中文名（資料，不是介面文字）"
         for name in (
@@ -191,7 +193,6 @@ HALF_WIDTH_NEXT_TO_CJK = re.compile(
 )
 # 允許半形標點的中文字串: 字串 → 理由
 HALF_WIDTH_ALLOWED: dict[str, str] = {
-    "可下載的工具請重新執行「execute(開啟請按我).bat」，或在 app 資料夾執行：": "括號是實際檔名的一部分",
     "{count} 條序列的標頭含多個 accession（以 ; 連接），建庫時會改以其中一個 accession 為 ID": "分號是被說明的字元本身",
 }
 

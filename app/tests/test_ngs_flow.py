@@ -3,7 +3,10 @@
 這些都是結果會不會悄悄出錯的地方: 配錯樣本、殘留舊檔、失敗卻顯示成功、讀數憑空消失。
 """
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import datetime
+import os
 from pathlib import Path
 import random
 import threading
@@ -118,13 +121,37 @@ def test_prepare_output_folders_removes_previous_results(tmp_path: Path) -> None
     assert all(folder.is_dir() for folder in folders.values())
 
 
+@contextmanager
+def _undeletable(path: Path) -> Generator[None]:
+    """讓 path 在區塊內刪不掉 (模擬檔案還開在 Excel 裡)
+
+    Windows: 檔案開著就刪不掉, 直接用真實的檔案鎖。
+    macOS 與 Linux: 開著的檔案照樣能刪, 改讓 os.unlink 對這個檔名失敗。
+    """
+    if os.name == "nt":
+        with path.open("rb"):
+            yield
+        return
+    real_unlink = os.unlink
+
+    def unlink(target: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(os.fsdecode(target)).name == path.name:
+            raise PermissionError(13, "simulated lock", os.fsdecode(target))
+        real_unlink(target, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patcher:
+        patcher.setattr(os, "unlink", unlink)
+        yield
+
+
 def test_prepare_output_folders_reports_files_it_cannot_remove(tmp_path: Path) -> None:
     """舊結果刪不掉 (例如還開在 Excel 裡) 時要停下來說明, 不可吞掉錯誤繼續分析"""
     locked = tmp_path / "I_sorted_blasts" / "open_in_excel.xlsx"
     locked.parent.mkdir()
     locked.write_text("x")
-    with locked.open("rb"), pytest.raises(ngs.OutputFolderError, match=r"open_in_excel\.xlsx"):
+    with _undeletable(locked), pytest.raises(ngs.OutputFolderError, match=r"open_in_excel\.xlsx"):
         ngs.prepare_output_folders(tmp_path)
+    assert locked.exists()
 
 
 # ---------- 逐樣本結果 ----------
@@ -326,7 +353,7 @@ def test_describe_error_shows_the_tool_message_not_the_command_line() -> None:
 
     error = subprocess.CalledProcessError(
         1,
-        [r"C:\tools\vsearch.exe", "--fastq_mergepairs", "a" * 300],
+        [str(Path("tools") / "vsearch.exe"), "--fastq_mergepairs", "a" * 300],
         output="",
         stderr="vsearch v2.32.0\n\nFatal error: Unable to open file for reading\n",
     )
@@ -828,7 +855,7 @@ def test_prepare_ngs_run_reports_files_it_cannot_clear(tmp_path: Path, tools_ok:
     folder.mkdir()
     locked = folder / "open_in_excel.xlsx"
     locked.write_text("x")
-    with locked.open("rb"):
+    with _undeletable(locked):
         assert _preflight_field(request) == "outputs"
 
 
@@ -1096,9 +1123,25 @@ def test_should_warm_only_when_the_database_fits_in_memory() -> None:
     assert ngs.should_warm(40 * GIB, None)  # 取不到記憶體資訊: 照常預讀 (不當成 0)
 
 
-def test_total_physical_memory_is_a_positive_number_or_none() -> None:
+def test_total_physical_memory_is_read_on_this_platform() -> None:
+    """Windows、macOS、Linux 都要取得到: 回 None 的話「資料庫太大就不預讀」的保護不會生效"""
     memory = ngs.total_physical_memory()
-    assert memory is None or memory > GIB
+    assert memory is not None and memory > GIB
+
+
+def test_total_physical_memory_on_posix_uses_sysconf(monkeypatch: pytest.MonkeyPatch) -> None:
+    values = {"SC_PHYS_PAGES": 4 * 1024 * 1024, "SC_PAGE_SIZE": 4096}
+    monkeypatch.setattr(ngs, "is_windows", lambda: False)
+    monkeypatch.setattr(os, "sysconf", lambda name: values[name], raising=False)
+    assert ngs.total_physical_memory() == 16 * GIB
+    values["SC_PHYS_PAGES"] = -1  # sysconf 取不到時回 -1: 不可當成有效數字
+    assert ngs.total_physical_memory() is None
+
+    def unsupported(name: str) -> int:
+        raise ValueError(name)
+
+    monkeypatch.setattr(os, "sysconf", unsupported, raising=False)
+    assert ngs.total_physical_memory() is None
 
 
 def test_warm_worker_skips_reading_when_the_database_is_bigger_than_memory(

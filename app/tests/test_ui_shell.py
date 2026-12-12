@@ -1500,7 +1500,7 @@ def test_open_supplement_creates_and_notifies(
     path = tmp_path / "custom_ref.xlsx"
     monkeypatch.setattr(main_window, "get_user_ref_path", lambda: path)
     opened: list[Path] = []
-    monkeypatch.setattr(main_window.os, "startfile", opened.append, raising=False)
+    monkeypatch.setattr(main_window, "open_with_default_app", opened.append)
     with mock.patch.object(window.pages["ngs"], "on_ref_changed") as changed:
         window.open_supplement()
     assert path.exists() and opened == [path]

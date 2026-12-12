@@ -9,7 +9,6 @@ Main window: sidebar and the work area (header, banners, scrolling content, log 
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-import os
 from pathlib import Path
 from typing import ClassVar
 
@@ -73,6 +72,7 @@ from src.utils.path_utils import (
     get_readme_path,
     get_ref_dir,
     get_user_ref_path,
+    open_with_default_app,
 )
 from src.utils.tools import (
     AppVersion,
@@ -932,7 +932,7 @@ class MainWindow(QMainWindow):
         path = get_user_ref_path()
         try:
             created = ensure_supplement_file(path)
-            os.startfile(path)  # type: ignore[attr-defined]
+            open_with_default_app(path)
         except Exception as e:
             logger.exception(tr("無法建立補充表：{path}", path=path))
             self._error_box(

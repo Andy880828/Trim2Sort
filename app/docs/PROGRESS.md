@@ -8,7 +8,7 @@
 
 - 版本 5.0.0（第二版介面：深色、側邊欄、蝦虎；資料夾重整；新圖示），在分支 `feat/qt-ui`，**尚未合併到 `main`、尚未 push**：等使用者驗收。
   `origin/main` 是 4.5.0。合併並 push 之後，實驗室電腦下次執行 `.bat` 會自動轉換資料夾結構並在 `app/.venv` 重裝套件。
-- 驗證基準（在 `app/` 底下執行）：`uv run pytest` 750 passed（整套約 3–4 分鐘）；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過。
+- 驗證基準（在 `app/` 底下執行）：`uv run pytest` 795 passed、1 skipped（整套約 2–4 分鐘）；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過。
 - 八輪工作都已完成，明細在下方「進度」。
 
 **下一輪（使用者指定的三個方向；候選項目是主線整理的，先和使用者確認範圍再動手）**
@@ -34,7 +34,7 @@
        FishBase 整包在 Source Cooperative（HuggingFace 上的停在 v25.04，已過期，鸚哥魚仍列 `Scaridae`）。
      - 🔄 進行中：`update_ref.py` 已加入 ECoF 與魚類名錄的查詢（`fetch_ecof`／`fetch_fishdb`，快取在 `logs/ref_update/cache/`），
        `pytest tests/test_update_ref.py` 109 → 116。**還沒接進產表規則**：科與有效名改依 ECoF → FishBase → WoRMS（物種表與屬表同一條路徑）、
-       中文名改依魚類名錄 → TaiCOL、「䲁」統一成「鳚」、錯字更正清單。
+       中文名改依魚類名錄 → 舊表 → TaiCOL、「鳚」統一成「䲁」、錯字更正清單。
      - 明細與兩份調查報告在 `app/logs/ref_update/`（不進 git）：`old_vs_new_diff.csv`、`ref_vs_fishbase.csv`、`cn_changed_vs_fishdb2014.csv`、`sources_report.md`、`taxonomy_report.md`。
      - `review.csv` 990 筆（國際名錄查無、科與 NCBI 不同）仍沒人看過。
    - Sanger 沒有用實驗室的 ab1 跑過（含這一輪新增的「可取消」）；開發機沒有 ab1 與 `db-12S`／`db-CO1`。
@@ -82,6 +82,8 @@
 - **臺灣魚類資料庫與 ECoF 只能慢速取得**（使用者 2026-12-13 同意，取代先前「不要爬 fishdb」的規定）：
   fishdb 只讀「魚類名錄」的分頁（`/taxalist?page=N`，約 142 頁），每個請求間隔 11 秒（robots.txt 的 Crawl-delay 是 10），不逐一開物種頁、不用它禁止的 `/search/`；
   ECoF 每 2.5 秒一個請求、同時只跑一份、不可從 VPN 或雲端主機連線（首頁的規定）。兩者連續失敗 5 次就停，不要繞過。間隔與上限是 `update_ref.py` 的常數。
+- **ECoF 已封鎖這台電腦的網路位址**（2026-12-13 01:53，照規定速率查到第 1,035 個名稱時回 403）。**不可再對 ECoF 發任何請求**，除非使用者取得加州科學院的許可或解除封鎖。
+  快取 `logs/ref_update/cache/ecof.jsonl` 只有 1,035 個名稱（字母序 A 到 Caranx），所以科全表依 FishBase，ECoF 只用在已查到的有效名與交叉核對。
 
 ## 進度
 
@@ -216,17 +218,17 @@ NCBI 異名補列的兩次修正（都是主線抽查發現）：先是複製到
 
 | 狀態 | 項目 | 範圍 | 驗收 |
 | --- | --- | --- | --- |
-| ✅ 完成並驗證 | 9.1 來源查詢 | `update_ref.py` 的 `fetch_ecof`／`fetch_fishdb`、連續失敗 5 次就停 | `pytest tests/test_update_ref.py` 109 → 116；探針 3 項；魚類名錄 142 頁 3,539 筆已取得 |
+| ✅ 完成並驗證 | 9.1 來源查詢 | `update_ref.py` 的 `fetch_ecof`／`fetch_fishdb`、連續失敗 5 次就停 | `pytest tests/test_update_ref.py` 109 → 116；探針 3 項；魚類名錄 142 頁 3,539 筆已取得；**ECoF 查到 1,035／6,502 個名稱時被封鎖（403），程式照設計停下** |
 | ⬜ 未開始 | 9.2 對照表規則重做 | 科與有效名 ECoF → FishBase → WoRMS（物種表、屬表同一條路徑）；中文名 魚類名錄 → 舊表 → TaiCOL；錯字更正；`about` 與使用說明寫明各欄流程 | 與舊表、FishBase、魚類名錄三份獨立比對腳本的差額；重跑輸出相同 |
-| ⬜ 未開始 | 9.3 Mac／Linux | 工具清單加兩個平台、`os.startfile` 收成一個跨平台函式、入口檔 `.command`／`.sh` | Linux 在 Docker 容器實跑；Mac 只做靜態檢查（列入已知未覆蓋） |
+| 🔄 進行中 | 9.3 Mac／Linux | 工具清單依平台列下載包（win-x64、linux-x64／arm64、macos-arm64／x64）；平台判斷只在 `path_utils.get_platform_key()`；開檔收成 `open_with_default_app`；入口檔 `execute.sh`、`execute(開啟請按我).command`；記憶體偵測補上 macOS／Linux | Windows `pytest` 756 → 795，守門探針逐項會紅；Linux 容器（ubuntu:24.04 x86_64）走完 `execute.sh`、四個工具通過、3CH ZOTU 69／物種 39（子 agent 回報，主線複驗進行中）；macOS 未實測 |
 | ⬜ 未開始 | 9.4 資料庫頁 | 側邊欄新增「資料庫」：建庫（列出要準備的檔案、檢查、建庫）、併庫（別名檔）、自有序列用對照表指定物種 | 以 `D:\eDNA_Data` 的 `add_on_species_1127.fasta` 實際建庫並併入，再用併出的庫跑 3CH |
 | ⬜ 未開始 | 9.5 說明卡片 | 區塊標題旁的「?」，點擊跳出說明與外部連結，全程式約 15–20 個 | 截圖；連結逐一請求確認存在；i18n 稽核 |
 | ⬜ 未開始 | 9.6 影片 | HyperFrames 合成三支（NGS 流程、結果判讀、建庫與併庫），無旁白、中文字幕；原始檔進 git、MP4 不進 | 逐支檢視輸出 |
 
 **這一輪使用者的決定**（2026-12-13）
 
-- 對照表：中文名「魚類名錄 → 舊表 → TaiCOL」，舊表確實有誤（錯字、亂碼、簡體字）就改；科與有效名「ECoF → FishBase → WoRMS」；「䲁」統一成「鳚」。
-  魚類名錄自己用的是「䲁」（109 處）與「簑」，統一成「鳚」是使用者在看到名錄之前決定的：轉換只放在一個常數，要改回來只動那一處。
+- 對照表：中文名「魚類名錄 → 舊表 → TaiCOL」，舊表確實有誤（錯字、亂碼、簡體字）就改；科與有效名「ECoF → FishBase → WoRMS」；「鳚」統一成「䲁」。
+  使用者原本選「鳚」，得知魚類名錄全部用「䲁」（109 處）後改為與名錄一致；轉換只放在一個常數。
 - 被改成 TaiCOL 的 149 筆中文名，魚類名錄現行寫法與 TaiCOL 相同 80、與舊表相同 50、兩者皆非 2、名錄沒有 17（明細 `logs/ref_update/cn_changed_vs_fishdb.csv`）。
 - Mac／Linux 要完整支援（入口檔、工具自動下載、移除 Windows 專用程式碼）；Mac 由使用者驗收時實測。
 - 建庫：**不自動下載、不代替使用者判斷**，使用者要知道自己在做什麼；介面列出該準備什麼、為什麼，檢查後才建。併庫沿用別名檔（`.nal`）。

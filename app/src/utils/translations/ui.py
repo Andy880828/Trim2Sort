@@ -81,7 +81,7 @@ UI: dict[str, str] = {
     "結果檔：{path}": "Result file: {path}",
     "資料夾內沒有 .ab1 檔：\n{folder}": "No .ab1 files in the folder:\n{folder}",
     "以下樣本編號對應到多個 ab1 檔，結果會分不出是哪一個，請修改檔名：\n": "The following sample IDs match more than one ab1 file, so results cannot be told apart. Please rename the files:\n",
-    "找不到資料庫 {name}。\nSanger 分析的資料庫需放在專案資料夾下的 {folder}\\ :\n{path}": "Database {name} not found.\nThe database for Sanger analysis must be placed in {folder}\\ under the project folder:\n{path}",
+    "找不到資料庫 {name}。\nSanger 分析的資料庫需放在專案資料夾下的 {folder}：\n{path}": "Database {name} not found.\nThe database for Sanger analysis must be placed in {folder} under the project folder:\n{path}",
     "步驟 {step}/{total} {name}": "Step {step}/{total} {name}",
     "找到 {count} 個 ab1 檔": "Found {count} ab1 files",
     "Primer 檔": "Primer file",

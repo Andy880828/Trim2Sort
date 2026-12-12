@@ -47,4 +47,18 @@ APP: dict[str, str] = {
     "Trim2Sort {label}": "Trim2Sort {label}",
     "顯示 Log": "Show Log",
     "工具：檢查中": "Tools: checking",
+    "這個平台（{platform}）沒有提供 {name} 的自動下載，請自行安裝，並用環境變數 {env} 或系統 PATH 指定。": (
+        "No automatic download is provided for {name} on this platform ({platform}). "
+        "Install it yourself and point to it with the environment variable {env} or the system PATH."
+    ),
+    "{name}：這個平台（{platform}）沒有提供自動下載，請自行安裝並用環境變數或系統 PATH 指定": (
+        "{name}: no automatic download is provided on this platform ({platform}); "
+        "install it yourself and point to it with an environment variable or the system PATH"
+    ),
+    "{suffix} 啟動檔": "{suffix} launcher",
+    "tools.toml：packages.{name}.platforms 不可為空": "tools.toml: packages.{name}.platforms must not be empty",
+    'tools.toml：tools.{name} 的執行檔不在 packages.{package}.platforms.{platform}.files 內（要在該檔案加上 tool = "{name}"）': (
+        "tools.toml: the executable of tools.{name} is not in packages.{package}.platforms.{platform}.files "
+        '(add tool = "{name}" to that file entry)'
+    ),
 }

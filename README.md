@@ -1,7 +1,7 @@
 # Trim2Sort
 
 把魚類 eDNA 定序資料整理成每個樣本的物種清單（Excel），列出物種、讀數與比對品質。
-支援 NGS（配對端 FASTQ）與 Sanger（ab1）。僅支援 Windows。
+支援 NGS（配對端 FASTQ）與 Sanger（ab1）。支援 Windows、macOS 與 Linux。
 
 各版本的變化見[更新日誌](app/docs/CHANGELOG.md)。
 
@@ -10,14 +10,29 @@
 ### 安裝與啟動
 
 1. 取得程式：`git clone https://github.com/Andy880828/Trim2Sort.git`
-2. 執行資料夾裡的 `execute(開啟請按我).bat`。之後每次都從這裡開啟。
+2. 執行資料夾裡的啟動檔。之後每次都從這裡開啟。
 
-`.bat` 會更新程式、安裝 Python 套件、下載並驗證 VSEARCH 與 BLAST+，最後開啟程式。
-第一次要下載 BLAST+（約 140 MB），需要幾分鐘，斷線會自動續傳；之後啟動只要幾秒。
-電腦沒有 Git 時程式不會啟動，黑色視窗會自動安裝 Git 或開啟下載頁面；裝好後重新執行 `.bat`。
+| 系統 | 啟動檔 | 開啟方式 |
+| --- | --- | --- |
+| Windows | `execute(開啟請按我).bat` | 連按兩下 |
+| macOS | `execute(開啟請按我).command` | 在 Finder 連按兩下（第一次若被擋，按右鍵選「打開」） |
+| Linux | `execute.sh` | 在終端機執行 `./execute.sh` |
 
-資料夾裡會用到的只有 `.bat`、`ref/`（中文名對照表與補充表）與自備的資料庫資料夾；`app/` 是程式本體，不需要打開。
-從 5.0 以前的版本更新時，第一次啟動會自動搬移舊檔，細節見更新日誌。
+啟動檔會更新程式、安裝 Python 套件、下載並驗證 VSEARCH 與 BLAST+，最後開啟程式。
+第一次要下載 BLAST+（約 200 到 300 MB，依系統而定），需要幾分鐘，斷線會自動續傳；之後啟動只要幾秒。
+電腦沒有 Git 時程式不會啟動：Windows 的黑色視窗會自動安裝 Git 或開啟下載頁面，macOS 與 Linux 會說明安裝指令；裝好後重新執行啟動檔。
+沒有 uv 時啟動檔會自動安裝（需要 `curl`）。
+
+資料夾裡會用到的只有啟動檔、`ref/`（中文名對照表與補充表）與自備的資料庫資料夾；`app/` 是程式本體，不需要打開。
+從 5.0 以前的版本更新時，Windows 第一次啟動會自動搬移舊檔，細節見更新日誌。
+
+**Linux 要先裝的系統套件**：`git` 與 `curl`；Qt 視窗需要 `libegl1`、`libgl1`、`libxkbcommon0`、`libfontconfig1`、`libdbus-1-3`、`libglib2.0-0`；BLAST+ 需要 `libgomp1`（少了它 blastn 會報 `libgomp.so.1` 找不到）。
+Debian／Ubuntu：`sudo apt install git curl libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0 libgomp1`。
+有桌面環境的系統通常已經裝好大部分；要開啟檔案與資料夾（「開啟輸出資料夾」等按鈕）需要 `xdg-open`（套件 `xdg-utils`）。
+
+**macOS 的工具**：BLAST+ 與 VSEARCH 的下載包（Apple 晶片與 Intel 各一份）已列入清單，但尚未在真機實測。若工具檢查失敗，可自行安裝後用環境變數 `TRIM2SORT_VSEARCH`、`TRIM2SORT_BLASTN`、`TRIM2SORT_MAKEBLASTDB` 指定。
+
+**沒有下載包的 CPU**（例如 Linux 的 RISC-V）：程式會說明要自行安裝，並用上面的環境變數或 `PATH` 指定。
 
 ### 跑第一次分析
 
@@ -84,7 +99,7 @@ Primer、品質門檻、長度門檻與工具路徑在「分析設定」的「�
 
 ### 準備資料庫
 
-Sanger 的資料庫固定放在 `.bat` 所在的資料夾底下（不是 `app/` 裡），第一次使用前放好即可：
+Sanger 的資料庫固定放在啟動檔所在的資料夾底下（不是 `app/` 裡），第一次使用前放好即可：
 
 | 選單名稱 | Primer 檔 | 資料庫位置 |
 | --- | --- | --- |
@@ -136,7 +151,7 @@ Sanger 的資料庫固定放在 `.bat` 所在的資料夾底下（不是 `app/` 
 
 ### 視窗上方出現「程式不是最新版本」或「工具檢查失敗」
 
-按橫幅上的「詳細」看原因，確認網路後重新執行 `.bat`。
+按橫幅上的「詳細」看原因，確認網路後重新執行啟動檔。
 
 - 程式不是最新版本：自動更新沒有成功，目前執行的是舊版。通常是沒有網路，或資料夾裡的程式檔被修改過。
 - 工具檢查失敗：外部工具沒有下載成功，「詳細」會寫是哪一個。這不會擋住填欄位，按下「開始分析」時會再檢查一次。
@@ -176,7 +191,7 @@ Sanger 的資料庫固定放在 `.bat` 所在的資料夾底下（不是 `app/` 
 ### 介面可以換成英文嗎？
 
 可以。點側邊欄右下角的地球圖示，選「English」。選擇會被記住，已填的欄位會保留。
-視窗、對話框、`versions.txt`、黑色視窗與 log 都會換成英文；本說明不翻譯，`.bat` 自己印的狀態訊息固定是英文。
+視窗、對話框、`versions.txt`、黑色視窗與 log 都會換成英文；本說明不翻譯，啟動檔自己印的狀態訊息固定是英文。
 
 ## 參考
 

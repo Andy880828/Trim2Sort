@@ -5,7 +5,6 @@ Live log panel, and the logging handler that delivers records to the main thread
 
 from collections import deque
 import logging
-import os
 
 from PySide6.QtCore import QObject, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QClipboard, QColor, QGuiApplication, QTextCharFormat, QTextCursor
@@ -16,7 +15,7 @@ from src.ui.tokens import SIZE, SPACE
 from src.ui.widgets import Button, ButtonKind, label
 from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import get_log_file
+from src.utils.path_utils import get_log_file, open_with_default_app
 
 logger = get_logger(__name__)
 
@@ -180,7 +179,7 @@ class LogPanel(QWidget):
         """用預設程式開啟完整的 log 檔; 失敗寫 log (面板本身會顯示這行)"""
         path = get_log_file()
         try:
-            os.startfile(path)  # type: ignore[attr-defined]
+            open_with_default_app(path)
         except OSError as e:
             logger.error(tr("無法開啟 log 檔 {path}：{error}", path=path, error=e))
 

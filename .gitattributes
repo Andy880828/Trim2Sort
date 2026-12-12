@@ -1,3 +1,6 @@
 # 批次檔必須是 CRLF: cmd.exe 遇到只有 LF 的批次檔會把指令切碎 (見 execute(...).bat 開頭的說明)。
 # 不依賴每台電腦的 core.autocrlf 設定。
 *.bat text eol=crlf
+# Mac / Linux 的啟動檔必須是 LF: shebang 行帶 CR 會變成找不到直譯器 (bad interpreter)。
+*.sh text eol=lf
+*.command text eol=lf

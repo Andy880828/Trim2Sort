@@ -9,6 +9,7 @@ import ctypes
 from dataclasses import dataclass, field
 from enum import StrEnum
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -32,7 +33,7 @@ from src.utils.excel_utils import (
 )
 from src.utils.i18n import N_, join_items, tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import find_latest_ref_file, get_user_ref_path
+from src.utils.path_utils import find_latest_ref_file, get_user_ref_path, is_windows
 from src.utils.sequence_utils import IUPAC_BASES, reverse_complement
 from src.utils.subprocess_utils import WORKER_THREADS, describe_error, run_command
 from src.utils.tools import check_tools, format_problems, tool_paths, write_versions_file
@@ -519,7 +520,21 @@ WARM_MEMORY_RATIO = 0.5
 
 
 def total_physical_memory() -> int | None:
-    """實體記憶體總量 (位元組); 取不到 (非 Windows 或呼叫失敗) 時回傳 None, 不當成 0"""
+    """實體記憶體總量 (位元組); 取不到時回傳 None, 不當成 0
+
+    Windows 用 GlobalMemoryStatusEx; macOS 與 Linux 用 sysconf 的實體頁數乘以頁大小。
+    """
+    if not is_windows():
+        sysconf = getattr(os, "sysconf", None)  # Windows 的 os 沒有這個函式
+        if sysconf is None:
+            return None
+        try:
+            pages = int(sysconf("SC_PHYS_PAGES"))
+            page_size = int(sysconf("SC_PAGE_SIZE"))
+        except (ValueError, OSError):
+            return None
+        # sysconf 取不到時回 -1, 不可當成有效數字
+        return pages * page_size if pages > 0 and page_size > 0 else None
 
     class MemoryStatus(ctypes.Structure):
         _fields_ = (

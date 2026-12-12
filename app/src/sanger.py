@@ -281,7 +281,7 @@ def check_sanger_database(database: SangerDatabase) -> Path:
     if not any((db_dir / f"{database.name}{ext}").is_file() for ext in (".nal", ".ndb", ".nsq")):
         raise SangerInputError(
             tr(
-                "找不到資料庫 {name}。\nSanger 分析的資料庫需放在專案資料夾下的 {folder}\\ :\n{path}",
+                "找不到資料庫 {name}。\nSanger 分析的資料庫需放在專案資料夾下的 {folder}：\n{path}",
                 name=database.name,
                 folder=database.folder,
                 path=db_dir,

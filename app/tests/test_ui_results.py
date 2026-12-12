@@ -103,7 +103,9 @@ class Recorder:
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     rec = Recorder()
-    monkeypatch.setattr(os, "startfile", lambda path: rec.opened.append(Path(path)), raising=False)
+    monkeypatch.setattr(
+        results_view, "open_with_default_app", lambda path: rec.opened.append(Path(path))
+    )
     monkeypatch.setattr(
         results_view, "show_open_error", lambda _parent, path, err: rec.errors.append((path, err))
     )
@@ -1039,7 +1041,7 @@ def test_os_error_from_startfile_shows_error(
     def boom(_path: object) -> None:
         raise OSError("no application associated")
 
-    monkeypatch.setattr(os, "startfile", boom, raising=False)
+    monkeypatch.setattr(results_view, "open_with_default_app", boom)
     view = make(ngs_report(tmp_path))
     view._activate(index_of(view, "site1"))
     assert len(recorder.errors) == 1

@@ -5,8 +5,8 @@
 ## §0 接手速覽
 
 - **這是什麼**：PySide6 桌面程式，把 NGS（配對端 FASTQ）與 Sanger（ab1）資料跑成物種清單 Excel。
-  分析靠外部工具：cutadapt、VSEARCH、BLAST+。僅支援 Windows。
-- **怎麼跑起來**：使用者執行根目錄的 `execute(開啟請按我).bat`；開發時在 `app/` 執行 `uv run python -m src.main`。
+  分析靠外部工具：cutadapt、VSEARCH、BLAST+。支援 Windows、macOS、Linux。
+- **怎麼跑起來**：使用者執行根目錄的啟動檔（Windows：`execute(開啟請按我).bat`、macOS：`execute(開啟請按我).command`、Linux：`execute.sh`）；開發時在 `app/` 執行 `uv run python -m src.main`。
 - **怎麼跑檢查**（在 `app/`）：
 
   ```bash
@@ -22,7 +22,7 @@
 
 | 位置 | 屬於誰 |
 | --- | --- |
-| 根目錄 | 使用者：`.bat`、`README.md`、`ref/`（對照表與補充表）、自備的 `db-12S/`、`db-CO1/` |
+| 根目錄 | 使用者：啟動檔（`.bat`、`.command`、`.sh`）、`README.md`、`ref/`（對照表與補充表）、自備的 `db-12S/`、`db-CO1/` |
 | `app/src/` | 分析流程（`ngs.py`、`sanger.py`）、介面（`ui/`）、共用工具（`utils/`） |
 | `app/scripts/` | 不在介面裡的工具：更新對照表、建庫、截圖、資料夾轉換 |
 | `app/static/` | 圖示、標誌、蝦虎圖、Sanger 的 Primer 檔 |
@@ -58,6 +58,7 @@
 | 什麼 | 在哪裡 |
 | --- | --- |
 | 路徑 | `utils/path_utils.py` 的 `get_app_root()`／`get_workspace_root()` 與其衍生函式 |
+| 平台、啟動檔名、用預設程式開檔 | `utils/path_utils.py` 的 `get_platform_key()`、`get_launcher_name()`、`open_with_default_app()`（平台只在 `get_platform_key()` 判斷一次） |
 | 程式版本 | `app/pyproject.toml` 的 `version` |
 | 外部工具版本、網址、sha256 | `app/dependencies/tools.toml`（cutadapt 由 `pyproject.toml` 管） |
 | NGS 步驟、輸出資料夾、字母 | `ngs.py` 的 `OUTPUT_FOLDERS` 與 `NGS_STEPS` |
@@ -69,7 +70,11 @@
 → `app/dependencies/`（cutadapt 為 `app/.venv`）→ `PATH`。
 `dependencies/` 內與清單雜湊不符的檔案會備份成 `.bak` 再換回清單版本；要用自備的執行檔，請用環境變數或 GUI 指定。
 
-**升級工具**：改 `tools.toml` 的 `url`、`version` 與各個 `sha256`；cutadapt 改 `pyproject.toml` 後執行 `uv lock`。
+**下載包依平台選**：`tools.toml` 的 `[packages.<名稱>.platforms.<平台>]` 各放一組網址與雜湊，平台代號是 `win-x64`、`linux-x64`、`linux-arm64`、`macos-arm64`、`macos-x64`；
+檔案的 `tool = "<工具名>"` 標出該工具的執行檔（Unix 會補上執行權限）。官方沒有提供下載包的平台不列，程式會明說「要自行安裝，並用環境變數或 PATH 指定」。
+解析時所有平台都會檢查，在任一平台上改壞別的平台的設定也會被擋下。
+
+**升級工具**：改 `tools.toml` 每個平台的 `url`、`version` 與各個 `sha256`；cutadapt 改 `pyproject.toml` 後執行 `uv lock`。
 
 **`ref/` 只能追蹤一份 `ref_*.xlsx`**：程式挑修改時間最新的一份，剛 clone 時修改時間沒有意義。
 
@@ -97,7 +102,7 @@
 | `test_tools.py` | 工具下載、雜湊、斷線續傳、查找順序、版本標示 |
 | `test_update_ref.py` | 對照表更新的每一條合併規則 |
 | `test_release.py` | 版本號、更新日誌最上面一筆、`uv.lock` 一致；只追蹤一份對照表 |
-| `test_launcher.py` | `.bat` 的格式與 `git pull` 位移、舊版資料夾轉換 |
+| `test_launcher.py` | `.bat` 的格式與 `git pull` 位移、`.sh`／`.command` 的換行與執行位元、舊版資料夾轉換 |
 | `test_i18n.py` | 靜態：中文字串都經過 `tr()`／`N_()` 且有翻譯、沒有死翻譯；執行期：英文模式逐一擺出畫面掃描 |
 | `test_ui_docs.py` | 說明視窗：Markdown 轉換、目錄、連結、搜尋、鍵盤、窄視窗；README 沒有失效連結 |
 | `test_ui_*.py` | 外殼、分析頁、結果頁、共用元件；offscreen 平台 |
@@ -113,6 +118,8 @@
 - 從檔案開頭到 `git pull` 那一行的位元組長度不可變：舊 `.bat` 在 pull 之後會從同一個位移讀新檔。
 - 不要用 `sed -i` 改檔，它會把 CRLF 改成 LF。用編輯器或以 bytes 讀寫。
 - 測試 `.bat` 時用副本，並把會安裝東西的行（uv 安裝、winget）換成 `echo`。
+- `execute.sh`（Linux 與 macOS 共用的步驟）與 `execute(開啟請按我).command`（Finder 雙擊，只負責呼叫 `execute.sh`）必須是 LF 換行且在 git 裡是可執行（`git update-index --chmod=+x`），`.gitattributes` 固定 `eol=lf`。
+  步驟與 `.bat` 對等（更新失敗明講、沒有 git 時說明、自動安裝 uv、`uv sync`、工具檢查、啟動）；`test_launcher.py` 的對照表會擋掉漏步驟。舊結構轉換只有 Windows 需要。
 - `scripts/migrate_layout.ps1` 把 5.0 以前的結構轉成新的；可重複執行、支援 `-WhatIf`、不覆蓋既有檔案。
   改規則前先看 `test_launcher.py` 的轉換測試。PowerShell 腳本要存成 UTF-8 with BOM。
 

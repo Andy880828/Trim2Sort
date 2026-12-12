@@ -33,6 +33,97 @@ def _launchers() -> list[Path]:
     return files
 
 
+# ---------- macOS / Linux 的啟動檔 ----------
+
+UNIX_LAUNCHERS = ("execute.sh", "execute(開啟請按我).command")
+
+# .bat 的每個關鍵步驟在 .sh 都要有對應指令 (步驟漏掉等於 Mac / Linux 使用者少一道保護)
+BAT_SH_PARITY = {
+    "git pull": ("git pull", "command -v git"),
+    "更新失敗要明講": ("UPDATE FAILED", "an OLD version will be started"),
+    "uv 檢查與安裝": ("command -v uv", "astral.sh/uv/install.sh"),
+    "套件": ("uv sync",),
+    "工具檢查": ("uv run python -m src.utils.tools",),
+    "啟動": ("uv run python -m src.main",),
+}
+
+
+def _unix_launcher(name: str) -> Path:
+    path = get_workspace_root() / name
+    assert path.is_file(), f"工作區根目錄應該有 {name}"
+    return path
+
+
+@pytest.mark.parametrize("name", UNIX_LAUNCHERS)
+def test_unix_launcher_uses_lf_and_shebang(name: str) -> None:
+    """含 CR 的 shebang 會變成 bad interpreter (找不到 /bin/bash\\r), 檔案根本跑不起來"""
+    data = _unix_launcher(name).read_bytes()
+    assert b"\r" not in data, f"{name} 含 CR 換行"
+    assert data.startswith(b"#!/"), f"{name} 沒有 shebang"
+
+
+@pytest.mark.parametrize("name", UNIX_LAUNCHERS)
+def test_unix_launcher_is_executable_in_git(name: str) -> None:
+    """Windows 的檔案系統沒有執行位元, 以 git index 的 mode 為準 (clone 到 Mac / Linux 才會保留)"""
+    _unix_launcher(name)
+    result = subprocess.run(
+        ["git", "ls-files", "-s", "--", name],
+        cwd=get_workspace_root(),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert result.stdout.startswith("100755 "), (
+        f"{name} 在 git 裡不是可執行 (git update-index --chmod=+x)：{result.stdout!r}"
+    )
+
+
+@pytest.mark.parametrize("name", UNIX_LAUNCHERS)
+def test_gitattributes_forces_lf_for_unix_launchers(name: str) -> None:
+    _unix_launcher(name)
+    result = subprocess.run(
+        ["git", "check-attr", "eol", "--", name],
+        cwd=get_workspace_root(),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert result.stdout.strip().endswith("eol: lf"), result.stdout
+
+
+@pytest.mark.parametrize("step", BAT_SH_PARITY)
+def test_sh_launcher_has_every_step_of_the_bat(step: str) -> None:
+    sh = _unix_launcher("execute.sh").read_text(encoding="utf-8")
+    for needle in BAT_SH_PARITY[step]:
+        assert needle in sh, f"execute.sh 缺少「{step}」：{needle}"
+
+
+def test_bat_still_has_the_steps_the_parity_table_names() -> None:
+    """對照表的另一端: .bat 改了步驟時, 這張表也要跟著改 (否則表本身會失真)"""
+    bat = _launchers()[0].read_text(encoding="ascii")
+    for needle in ("git pull", "UPDATE FAILED", "uv sync", "src.utils.tools", "src.main"):
+        assert needle in bat
+
+
+def test_command_launcher_delegates_to_sh() -> None:
+    command = _unix_launcher("execute(開啟請按我).command").read_text(encoding="utf-8")
+    assert "bash ./execute.sh" in command
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="需要 bash 檢查語法")
+@pytest.mark.parametrize("name", UNIX_LAUNCHERS)
+def test_unix_launcher_syntax_is_valid(name: str) -> None:
+    result = subprocess.run(
+        ["bash", "-n"],  # 內容從 stdin 傳入: 檔名的括號與中文會被某些 Windows 的 bash 包裝層弄壞
+        input=_unix_launcher(name).read_bytes(),
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+
+
 def test_launcher_is_pure_ascii() -> None:
     """cmd.exe 以主控台字碼頁 (繁中 Windows 為 CP950) 讀批次檔, UTF-8 中文會吃掉後面的換行"""
     for bat in _launchers():
@@ -84,7 +175,8 @@ def test_launcher_scripts_exist() -> None:
         called = re.findall(r'-File "%~dp0([^"]+)"', bat.read_text(encoding="ascii"))
         assert called, f"{bat.name} 掃不到任何 -File 呼叫: 稽核會變成永遠通過"
         for relative in called:
-            assert (get_workspace_root() / relative).is_file(), (
+            # .bat 內是 Windows 的反斜線; 在 Linux / macOS 跑測試時要換成 /
+            assert (get_workspace_root() / relative.replace("\\", "/")).is_file(), (
                 f"{bat.name} 呼叫不存在的 {relative}"
             )
 

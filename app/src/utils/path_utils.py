@@ -3,12 +3,82 @@
 Path-related utility functions.
 """
 
+import os
 from pathlib import Path
+import platform
+import subprocess
+import sys
 
 from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 
 logger = get_logger(__name__)
+
+# 啟動檔名稱 (在工作區根目錄): 依平台決定, 訊息一律從 get_launcher_name() 取
+_LAUNCHERS = {
+    "win": "execute(開啟請按我).bat",
+    "macos": "execute(開啟請按我).command",
+    "linux": "execute.sh",
+}
+_ARCH_ALIASES = {
+    "amd64": "x64",
+    "x86_64": "x64",
+    "arm64": "arm64",
+    "aarch64": "arm64",
+}
+
+
+def get_platform_key() -> str:
+    """目前平台的代號 (整個程式唯一的平台判斷點): win-x64、linux-x64、linux-arm64、macos-arm64、macos-x64
+
+    Platform key used by tools.toml, the launcher name and the file opener.
+    不認得的平台照實回傳 (例如 `freebsd-x64`、`linux-riscv64`), 由呼叫端決定「沒有對應項目」要怎麼說明,
+    不在這裡猜成別的平台。
+    """
+    if sys.platform == "win32":
+        os_name = "win"
+    elif sys.platform == "darwin":
+        os_name = "macos"
+    elif sys.platform.startswith("linux"):
+        os_name = "linux"
+    else:
+        os_name = sys.platform
+    machine = platform.machine().lower()
+    return f"{os_name}-{_ARCH_ALIASES.get(machine, machine)}"
+
+
+def is_windows() -> bool:
+    """目前是否為 Windows (由 get_platform_key() 決定)"""
+    return get_platform_key().startswith("win-")
+
+
+def get_launcher_name() -> str:
+    """目前平台的啟動檔名稱 (Windows 是 .bat、macOS 是 .command、Linux 是 .sh); 未知平台用 .sh"""
+    return _LAUNCHERS.get(get_platform_key().split("-", 1)[0], _LAUNCHERS["linux"])
+
+
+def open_with_default_app(path: Path) -> None:
+    """用系統預設程式開啟檔案或資料夾 (Windows `os.startfile`、macOS `open`、Linux `xdg-open`)
+
+    Open a file or folder with the OS default application.
+
+    macOS / Linux 以子行程啟動且不等待結束 (xdg-open 可能一直等到程式關閉);
+    因此「找不到 open / xdg-open」會丟 OSError, 但開啟後程式自己失敗不會被察覺。
+
+    Raises:
+        OSError: 系統無法開啟 (含沒有 open / xdg-open 指令) / The OS cannot open it.
+    """
+    if is_windows():
+        os.startfile(path)  # type: ignore[attr-defined]
+        return
+    opener = "open" if get_platform_key().startswith("macos-") else "xdg-open"
+    subprocess.Popen(
+        [opener, str(path)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
 
 
 def get_app_root() -> Path:
@@ -23,7 +93,7 @@ def get_app_root() -> Path:
 
 
 def get_workspace_root() -> Path:
-    """取得工作區 (git 倉庫根目錄): README、ref/、db-12S、db-CO1 與啟動用 .bat 所在
+    """取得工作區 (git 倉庫根目錄): README、ref/、db-12S、db-CO1 與啟動檔所在
 
     Get the workspace (git repository root).
 
