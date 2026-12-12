@@ -1,0 +1,139 @@
+# Trim2Sort 架構
+
+給維護與修改程式的人。使用方式見根目錄的 `README.md`，進度與待辦見 `app/docs/PROGRESS.md`。
+
+## §0 接手速覽
+
+- **這是什麼**：PySide6 桌面程式，把 NGS（配對端 FASTQ）與 Sanger（ab1）資料跑成物種清單 Excel。
+  分析靠外部工具：cutadapt、VSEARCH、BLAST+。僅支援 Windows。
+- **怎麼跑起來**：使用者執行根目錄的 `execute(開啟請按我).bat`；開發時在 `app/` 執行 `uv run python -m src.main`。
+- **怎麼跑檢查**（在 `app/`）：
+
+  ```bash
+  uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest
+  ```
+
+- **動手前先讀**：本文件的「路徑與版本」「翻譯與文字」「啟動檔與舊版轉換」三節，
+  以及 `PROGRESS.md` 的「動手前一定要知道的事」。
+
+## 資料夾與責任
+
+工作區（git 根目錄）只放使用者會碰的東西；程式本體全部在 `app/`。
+
+| 位置 | 屬於誰 |
+| --- | --- |
+| 根目錄 | 使用者：`.bat`、`README.md`、`ref/`（對照表與補充表）、自備的 `db-12S/`、`db-CO1/` |
+| `app/src/` | 分析流程（`ngs.py`、`sanger.py`）、介面（`ui/`）、共用工具（`utils/`） |
+| `app/scripts/` | 不在介面裡的工具：更新對照表、建庫、截圖、資料夾轉換 |
+| `app/static/` | 圖示、標誌、蝦虎圖、Sanger 的 Primer 檔 |
+| `app/dependencies/` | 外部工具清單 `tools.toml`；執行檔啟動時下載，不進 git |
+| `app/logs/` | log、介面記錄、對照表更新的快取；不進 git |
+
+不進 git 的還有 `ref/custom_ref.xlsx` 與 `db-12S/`、`db-CO1/`。
+
+判斷新東西放哪裡，問「它屬於誰」：
+分析規則屬於 `ngs.py`／`sanger.py`，不放進介面；只有介面用得到的顯示運算（例如共同後綴）放在介面的 model 層。
+
+## 分析流程與介面的分工
+
+流程模組完全不依賴介面，介面也不重做流程的判斷。
+
+- **`prepare_ngs_run()`／`prepare_sanger_run()`**：開始前的所有檢查，通過才回傳可執行的物件。
+  清空輸出資料夾放在所有檢查之後，任何一項沒過都不會刪到上一次的結果。
+- **`PreflightError`**（`utils/background.py`）：檢查沒過時丟出，帶 `field`（`database`／`samples`／`outputs`／`tools`／`general`）。
+  介面依 `field` 把原因寫在對應欄位下方，所以流程不必知道畫面長什麼樣。
+- **背景執行**（`ui/worker.py`）：耗時的 `run()` 在背景執行緒跑，進度以 Qt 訊號回到主執行緒。
+  取消只在兩個外部指令之間生效；視窗關閉後執行緒仍要被追蹤，避免下一輪與收尾中的分析同時寫同一個資料夾。
+- **頁面與外殼**：`MainWindow` 是外殼（側邊欄、標頭、動作列、Log、橫幅）；NGS／Sanger 是頁面（`AnalysisPageBase` 的子類別）。
+  兩者只透過 `page_base.py` 的 `Shell` protocol 與頁面的訊號溝通，外殼測試因此能用 `tests/placeholder_page.py` 的替身頁面。
+- **單一樣本與整個流程分開回報**：`SampleStatus` 分「完成／沒有結果／失敗」，分類軸是使用者接下來該做什麼；
+  整個流程中斷才改顯示錯誤面板。
+- **BLAST 預讀**：`warm_database` 只讀檔案、不啟動外部程式；資料庫大於實體記憶體的 `WARM_MEMORY_RATIO`（0.5）時略過，
+  取不到記憶體大小時照常預讀。
+
+## 唯一決定點
+
+改這些值只改一處，其他地方一律引用。
+
+| 什麼 | 在哪裡 |
+| --- | --- |
+| 路徑 | `utils/path_utils.py` 的 `get_app_root()`／`get_workspace_root()` 與其衍生函式 |
+| 程式版本 | `app/pyproject.toml` 的 `version` |
+| 外部工具版本、網址、sha256 | `app/dependencies/tools.toml`（cutadapt 由 `pyproject.toml` 管） |
+| NGS 步驟、輸出資料夾、字母 | `ngs.py` 的 `OUTPUT_FOLDERS` 與 `NGS_STEPS` |
+| Sanger 資料庫與 Primer | `sanger.py` 的 `SANGER_DATABASES` |
+| 顏色、字型、間距、尺寸 | `ui/tokens.py`（每個值的用途與對比度寫在該檔） |
+| 蝦虎的台詞 | `ui/fish_lines.py` |
+
+**外部工具的查找順序**：GUI 欄位 → 環境變數（`TRIM2SORT_CUTADAPT`、`TRIM2SORT_VSEARCH`、`TRIM2SORT_BLASTN`、`TRIM2SORT_MAKEBLASTDB`）
+→ `app/dependencies/`（cutadapt 為 `app/.venv`）→ `PATH`。
+`dependencies/` 內與清單雜湊不符的檔案會備份成 `.bak` 再換回清單版本；要用自備的執行檔，請用環境變數或 GUI 指定。
+
+**升級工具**：改 `tools.toml` 的 `url`、`version` 與各個 `sha256`；cutadapt 改 `pyproject.toml` 後執行 `uv lock`。
+
+**`ref/` 只能追蹤一份 `ref_*.xlsx`**：程式挑修改時間最新的一份，剛 clone 時修改時間沒有意義。
+
+## 翻譯與文字
+
+- 給使用者看的文字一律寫中文並經過 `tr()`；模組層級的常數用 `N_()` 標記，顯示時再 `tr()`。
+- 不可用 f-string 組訊息：查表需要固定的原文，變動部分用 `{名稱}` 佔位。
+- 英文翻譯在 `src/utils/translations/`，依介面區塊分檔；同一個中文鍵只放一處。
+- 介面標點用全形；中文介面用「Primer」不用「引子」。
+- 示意與測試資料用正式中文名與測站代碼樣本名（如長鰭鰤、`SXT-3aL-1`），不用俗名。
+- `README.md` 與 `CHANGELOG.md` 只有中文，說明視窗直接顯示原文，不翻譯。
+- 說明視窗（`ui/doc_viewer.py`）由 `ui/doc_markdown.py` 把 Markdown 轉成 HTML，只支援文件實際用到的語法
+  （標題、清單、表格、`>` 引言、圍欄程式碼、行內程式碼、粗體、斜體、連結）；要用新語法先加進轉換器。
+  目錄由 `##`／`###` 標題產生（更新日誌只列 `##`），所以改標題就是改目錄。`>` 引言一律畫成警告樣式。
+  連結：外部網址用瀏覽器；`#錨點` 捲到同名標題；相對路徑指向說明文件就切換，其他檔案用預設程式開啟。
+
+## 測試與稽核
+
+所有測試不需要人操作，也不會開始真的分析（`test_pipeline.py` 例外，會實際執行 cutadapt）。
+
+| 檔案 | 守什麼 |
+| --- | --- |
+| `test_ngs_flow.py`、`test_sanger_flow.py` | 配對、輸出檔名、逐樣本結果、結果表：會讓結果悄悄出錯的地方 |
+| `test_pipeline.py` | 實際發生過的流程錯誤的回歸測試 |
+| `test_tools.py` | 工具下載、雜湊、斷線續傳、查找順序、版本標示 |
+| `test_update_ref.py` | 對照表更新的每一條合併規則 |
+| `test_release.py` | 版本號、更新日誌最上面一筆、`uv.lock` 一致；只追蹤一份對照表 |
+| `test_launcher.py` | `.bat` 的格式與 `git pull` 位移、舊版資料夾轉換 |
+| `test_i18n.py` | 靜態：中文字串都經過 `tr()`／`N_()` 且有翻譯、沒有死翻譯；執行期：英文模式逐一擺出畫面掃描 |
+| `test_ui_docs.py` | 說明視窗：Markdown 轉換、目錄、連結、搜尋、鍵盤、窄視窗；README 沒有失效連結 |
+| `test_ui_*.py` | 外殼、分析頁、結果頁、共用元件；offscreen 平台 |
+
+依字寬的版面斷言（英文 900×540 不截字、對話框高度）在子行程用真實視窗平台量，offscreen 沒有系統字型。
+
+**截圖**：`scripts/ui_preview.py` 把主視窗擺到指定狀態並存成 PNG，不開始分析，也不動 `app/logs/ui_state.json`。
+狀態寫在檔內的 `STATES`；新增畫面時加一列，`test_i18n.py` 的執行期稽核會自動掃到它。
+
+## 啟動檔與舊版轉換
+
+- `.bat` 必須是純 ASCII、CRLF 換行：cmd 以主控台字碼頁讀檔，UTF-8 中文會吃掉換行，把指令切碎。
+- 從檔案開頭到 `git pull` 那一行的位元組長度不可變：舊 `.bat` 在 pull 之後會從同一個位移讀新檔。
+- 不要用 `sed -i` 改檔，它會把 CRLF 改成 LF。用編輯器或以 bytes 讀寫。
+- 測試 `.bat` 時用副本，並把會安裝東西的行（uv 安裝、winget）換成 `echo`。
+- `scripts/migrate_layout.ps1` 把 5.0 以前的結構轉成新的；可重複執行、支援 `-WhatIf`、不覆蓋既有檔案。
+  改規則前先看 `test_launcher.py` 的轉換測試。PowerShell 腳本要存成 UTF-8 with BOM。
+
+## 發布新版本
+
+1. 改 `app/pyproject.toml` 的 `version`，執行 `uv lock`。
+2. 在 `app/docs/CHANGELOG.md` 最上面加一段 `## vX.Y.Z - YYYY-MM-DD`。
+3. 跑完整檢查 → commit → `git tag vX.Y.Z` → `git push --tags`。
+
+版本號：結果可能改變、或使用者要重新安裝東西時進第一碼；新增功能進第二碼；只修問題進第三碼。
+
+## 常用指令
+
+在 `app/` 執行：
+
+```bash
+uv run python -m src.main                       # 開啟程式
+uv run python -m src.utils.tools                # 下載缺少的工具並列出狀態
+uv run python -m src.utils.tools --check        # 只檢查，不下載
+uv run python scripts/ui_preview.py --help      # 列出可截圖的畫面狀態
+uv run python scripts/ui_preview.py --state results-ngs-partial --lang en --size 1040x660 --out shots
+uv run python scripts/update_ref.py             # 更新中文名對照表
+uv run python scripts/make_blastndb_helper.py   # 建立 BLAST 資料庫
+```

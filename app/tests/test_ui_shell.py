@@ -1509,6 +1509,49 @@ def test_open_supplement_creates_and_notifies(
     assert window.supplement_count() == 0
 
 
+# --- 說明視窗的入口 ---
+
+
+def test_guide_and_changelog_share_one_window(window: MainWindow) -> None:
+    """側邊欄的使用說明與頁尾選單的更新日誌開的是同一個視窗, 只是顯示的文件不同"""
+    window.rail.guide_requested.emit()
+    viewers = list(window._viewers.values())
+    assert len(viewers) == 1 and viewers[0].isVisible()
+    assert viewers[0].current_key == "guide"
+    window._on_version_action("changelog")
+    assert list(window._viewers.values()) == viewers, "沒有另開第二個說明視窗"
+    assert viewers[0].current_key == "changelog"
+    window.open_guide()
+    assert viewers[0].current_key == "guide"
+
+
+def test_f1_opens_the_guide(window: MainWindow) -> None:
+    f1 = next(s for s in window._shortcuts if s.key().toString() == "F1")
+    f1.activated.emit()
+    assert next(iter(window._viewers.values())).current_key == "guide"
+
+
+def test_unreadable_guide_shows_the_error_box_and_no_window(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(main_window, "get_readme_path", lambda: tmp_path / "missing.md")
+    window._viewers.clear()
+    with mock.patch.object(main_window.QMessageBox, "critical") as box:
+        window.open_guide()
+    box.assert_called_once()
+    assert box.call_args.args[1] == "無法開啟文件" and "missing.md" in box.call_args.args[2]
+    assert not any(v.isVisible() for v in window._viewers.values())
+
+
+def test_closing_the_main_window_closes_the_document_window(window: MainWindow) -> None:
+    window.open_guide()
+    viewer = next(iter(window._viewers.values()))
+    assert viewer.isVisible()
+    window._rebuilding = True
+    window.close()
+    assert not viewer.isVisible()
+
+
 # --- 視窗大小 ---
 
 

@@ -53,7 +53,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.ui import icons, paint, theme, tokens
-from src.ui.doc_viewer import DocViewer, read_document
+from src.ui.doc_viewer import DocSource, DocViewer
 from src.ui.fish_lines import notice_text
 from src.ui.log_panel import LogPanel, QtLogHandler
 from src.ui.ngs_page import NgsPage
@@ -102,6 +102,9 @@ DEFAULT_MODE = "ngs"
 SWITCH_ICONS = {"ngs": "wave", "sanger": "dna"}
 
 # 版本選單的項目代碼
+GUIDE_KEY = "guide"  # 說明視窗的兩份文件
+CHANGELOG_KEY = "changelog"
+DOC_WINDOW = "docs"  # _viewers 裡說明視窗的鍵 (只有一個視窗)
 MENU_CHANGELOG = "changelog"
 MENU_REPORT = "report"
 MENU_LOG = "log"
@@ -637,11 +640,11 @@ class MainWindow(QMainWindow):
 
     def open_guide(self) -> None:
         """開啟使用說明 (README.md)"""
-        self._open_document(get_readme_path(), tr("使用說明"))
+        self._open_document(GUIDE_KEY)
 
     def open_changelog(self) -> None:
         """開啟更新日誌 (app/docs/CHANGELOG.md)"""
-        self._open_document(get_changelog_path(), tr("更新日誌"))
+        self._open_document(CHANGELOG_KEY)
 
     # --- 類型與頁面 ---
 
@@ -943,19 +946,19 @@ class MainWindow(QMainWindow):
 
     # --- 文件與對話框 ---
 
-    def _open_document(self, path: Path, title: str) -> None:
-        viewer = self._viewers.get(path.name)
-        if viewer is None or not viewer.isVisible():
-            try:
-                text = read_document(path)
-            except OSError as e:
-                self._error_box(tr("無法開啟文件"), str(e))
-                return
-            viewer = DocViewer(title, text, path.parent)
-            self._viewers[path.name] = viewer
-        viewer.show()
-        viewer.raise_()
-        viewer.activateWindow()
+    def _open_document(self, key: str) -> None:
+        """開啟說明視窗並顯示指定文件 (同一個視窗內可切換使用說明與更新日誌); 讀檔失敗由視窗呼叫錯誤框"""
+        viewer = self._viewers.get(DOC_WINDOW)
+        if viewer is None:
+            viewer = DocViewer(
+                (
+                    DocSource(GUIDE_KEY, tr("使用說明"), get_readme_path(), (2, 3)),
+                    DocSource(CHANGELOG_KEY, tr("更新日誌"), get_changelog_path(), (2,)),
+                ),
+                self._error_box,
+            )
+            self._viewers[DOC_WINDOW] = viewer
+        viewer.open(key, anchor=self)
 
     def _error_box(self, title: str, message: str) -> None:
         """錯誤對話框 (訊息最後附版本標示, 使用者截圖回報時帶著版本)"""

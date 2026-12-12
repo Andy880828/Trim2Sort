@@ -289,7 +289,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.ui import paint
-from src.ui.doc_viewer import DocViewer
+from src.ui.doc_viewer import DocViewer, TocList
 from src.ui.theme import apply_theme
 from src.utils import i18n, ui_state
 
@@ -352,7 +352,8 @@ def texts(widget):
             isinstance(w, QTextBrowser) and isinstance(w.window(), DocViewer)
         ):
             yield w.toPlainText()  # 說明視窗的本文是 README / CHANGELOG 原文 (不翻譯), 不掃
-        if isinstance(w, QAbstractItemView) and w.model() is not None:
+        # 說明視窗左側的目錄項目是文件標題 (屬於文件內容, 不翻譯); 視窗的按鈕、分段選項、搜尋列都照掃
+        if isinstance(w, QAbstractItemView) and w.model() is not None and not isinstance(w, TocList):
             model = w.model()
             for column in range(model.columnCount()):
                 for role in ROLES:
@@ -367,9 +368,12 @@ def texts(widget):
 
 seen = 0
 painted_total = 0
+doc_chrome = set()  # 說明視窗上「本文與目錄以外」被掃到的文字: 排除規則不可誤放大, 這些一定要在
 offending = []
 for name in sorted(ui_preview.STATES):
     window, target = ui_preview.open_state(name)
+    if name.startswith(("guide", "changelog")):
+        ui_preview.render_state(name, window, target)  # 說明視窗是 render 型的狀態: 要真的開出來才掃得到
     ui_preview.settle(60)
     painted.clear()
     shown = [top for top in QApplication.topLevelWidgets() if top.isVisible()]  # 前一個畫面關掉的視窗不算
@@ -379,6 +383,8 @@ for name in sorted(ui_preview.STATES):
     found = [*painted]
     for top in shown:
         found.extend(texts(top))
+        if isinstance(top, DocViewer):
+            doc_chrome.update(t for t in texts(top) if isinstance(t, str) and t)
     for text in found:
         if not isinstance(text, str) or not text:
             continue
@@ -397,6 +403,7 @@ print(f"WIDGET_TEXTS={seen}")
 print(f"PAINTED_TEXTS={painted_total}")
 print(f"OFFENDING={sorted(set(offending))}")
 print(f"MISSING={sorted(set(missing_warnings))}")
+print(f"DOC_CHROME={json.dumps(sorted(doc_chrome), ensure_ascii=False)}")
 """
 
 
@@ -436,7 +443,8 @@ def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
     畫面: 主視窗、兩個分析頁 (空白、回饋、錯誤、執行中、取消後)、設定對話框 (含驗證錯誤)、
     結果分頁 (NGS 與 Sanger 的各種報告與流程錯誤)、說明視窗、橫幅、Log 面板。
     掃描: 標題、tooltip、按鈕、欄位文字與 placeholder、下拉、分頁、表頭與表格內容、Log 面板。
-    排除: 語言切換鈕上的「中文」; 說明視窗的本文 (README / CHANGELOG 原文, 不翻譯)。
+    排除: 語言切換鈕上的「中文」; 說明視窗的本文與左側目錄 (README / CHANGELOG 原文與其標題, 不翻譯)。
+    說明視窗的按鈕、分段選項與搜尋列不排除 (斷言它們有被掃到)。
     使用者資料 (路徑、樣本名) 不需要排除: 假資料都是 ASCII, 所以出現中文一定是漏翻的介面文字。
 
     靜態稽核看不到「常數有用 N_() 標記, 但顯示時忘了包 tr()」這種漏網的情況。
@@ -449,3 +457,9 @@ def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
     assert lines["OFFENDING"] == "[]", lines["OFFENDING"]
     # 擺過所有畫面後 log 裡不可有「missing English translation」警告 (純格式字串不可經過 tr())
     assert lines["MISSING"] == "[]", lines["MISSING"]
+    # 說明視窗只排除本文與目錄: 按鈕、分段選項、搜尋列的文字仍被掃描 (英文)
+    chrome = json.loads(lines["DOC_CHROME"])
+    for expected in ("Guide", "Changelog", "Contents", "Search in document", "Close search"):
+        assert any(expected in text for text in chrome), (
+            f"說明視窗的 {expected!r} 沒被掃到: {chrome}"
+        )

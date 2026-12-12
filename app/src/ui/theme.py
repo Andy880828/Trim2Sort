@@ -246,6 +246,14 @@ QPlainTextEdit, QTextBrowser, QTextEdit {{ background: {t.LOG_BG}; color: {t.INK
     border: {border}px solid {t.EDGE}; selection-background-color: {t.SELECTION}; selection-color: {t.INK}; }}
 QLabel {{ selection-background-color: {t.SELECTION}; selection-color: {t.INK}; }}
 
+/* document viewer (doc_viewer.py): bar and search bar on BG, contents on the sidebar surface, body on BG */
+#DocViewer {{ background: {t.BG}; }}
+#DocBar, #DocSearch {{ background: {t.BG}; border: none; border-bottom: {border}px solid {t.EDGE}; }}
+#DocBar QLabel, #DocSearch QLabel {{ background: transparent; }}
+QListWidget#DocToc {{ background: {t.SIDEBAR}; border: none; border-right: {border}px solid {t.EDGE};
+    outline: 0; padding: {t.SPACE["sm"]}px 0; }}
+QTextBrowser#DocBody {{ background: {t.BG}; border: none; }}
+
 /* tables */
 QTableView {{ background: {t.PANEL}; border: {border}px solid {t.EDGE}; gridline-color: {t.SEP};
     selection-background-color: {t.SELECTION}; selection-color: {t.INK}; outline: 0; }}

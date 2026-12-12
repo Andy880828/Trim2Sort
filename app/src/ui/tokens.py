@@ -80,9 +80,13 @@ TYPE: dict[str, TypeStyle] = {
         13, 400, 18
     ),  # 回饋行、提示、狀態說明、表格內文 (需要被讀懂的句子一律 13)
     "meta": TypeStyle(12, 400, 16),  # 標籤型短字: 路徑、百分比、頁尾
-    "doc_h1": TypeStyle(18, 700, 26),  # 說明文件的標題
-    "doc_h2": TypeStyle(15, 700, 22),
-    "doc_h3": TypeStyle(14, 700, 20),
+    "doc_body": TypeStyle(
+        14, 400, 24
+    ),  # 說明文件的正文 (一行約 38 個全形字, 見 SIZE["doc_prose_chars"])
+    "doc_h1": TypeStyle(22, 700, 30),  # 說明文件的標題
+    "doc_h2": TypeStyle(18, 700, 26),
+    "doc_h3": TypeStyle(15, 700, 22),
+    "doc_h4": TypeStyle(14, 700, 20),  # 文件中的小標 (四級以下標題)
     "section": TypeStyle(12, 400, 16),  # 區段標題、側邊欄模式標題
     "table_head": TypeStyle(12, 400, 32),  # 結果表表頭
     "table_body": TypeStyle(13, 400, 32),  # 結果表內文
@@ -202,8 +206,21 @@ SIZE = {
     "path_min_w": 110,
     "path_h": 28,
     "link_h": 20,
-    "viewer_w": 760,
-    "viewer_h": 600,
+    # 說明視窗 (doc_viewer.py)
+    "viewer_w": 880,
+    "viewer_h": 640,
+    "viewer_min_w": 640,
+    "viewer_min_h": 480,
+    "doc_col_w": 760,  # 文件欄 (表格與程式碼區塊) 最寬; 正文另受 doc_prose_chars 限制
+    "doc_prose_chars": 38,  # 正文一行最多幾個全形字 (寬 = 字數 * doc_body 字級)
+    "doc_toc_w": 220,  # 左側目錄欄寬 (固定)
+    "doc_narrow_below": 760,  # 視窗寬低於此: 目錄收起, 改用按鈕展開
+    "doc_h2_gap": 40,  # 二級標題上方的間距 (大於下方的 12, 讓章節分界看得出來)
+    "doc_line_pct": 150,  # 正文行距 (百分比)
+    "doc_search_h": 44,  # 搜尋列高
+    "doc_search_w": 220,  # 搜尋欄寬
+    "doc_toc_item_pad": 6,  # 目錄項目上下內距
+    "doc_toc_indent": 14,  # 三級標題比二級多縮排的寬度
     "scrollbar_w": 9,
     "scrollbar_inset": 2,  # 把手兩側內縮: 把手實寬 = scrollbar_w - 2 * inset
     "scrollbar_min_h": 24,

@@ -33,8 +33,9 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from src.ngs import AnalysisReport, SampleOutcome, SampleStatus, SpeciesShare
 from src.sanger import SangerReport
-from src.ui import fish_lines, main_window, ngs_page
+from src.ui import fish_lines, main_window, ngs_page, tokens
 from src.ui.analysis import AnalysisPage, _RunInfo
+from src.ui.doc_viewer import DocViewer
 from src.ui.fish_lines import Say
 from src.ui.main_window import MainWindow, StartupInfo
 from src.ui.ngs_page import NgsPage
@@ -467,12 +468,33 @@ def _results_error(window: MainWindow) -> None:
     _show_results(window, page)
 
 
-def _doc_pixmap(window: MainWindow, name: str) -> QPixmap:
-    """說明視窗 (使用說明或更新日誌, 獨立視窗)"""
+def _doc_pixmap(
+    window: MainWindow, name: str, setup: Callable[[DocViewer], None] | None = None
+) -> QPixmap:
+    """說明視窗 (使用說明或更新日誌, 獨立視窗); setup 在開啟後調整視窗 (搜尋、縮窄、捲動)"""
     getattr(window, f"open_{name}")()
     viewer = next(iter(window._viewers.values()))
     settle(300)
+    if setup is not None:
+        setup(viewer)
+        settle(300)
     return viewer.grab()
+
+
+def _doc_search(viewer: DocViewer) -> None:
+    """搜尋列開著並標示「OTU」的所有出現處"""
+    viewer.open_search()
+    viewer.search_edit.setText("OTU")
+
+
+def _doc_narrow(viewer: DocViewer) -> None:
+    """窄視窗: 目錄收起, 只剩上方的「目錄」按鈕"""
+    viewer.resize(tokens.SIZE["viewer_min_w"] + 40, tokens.SIZE["viewer_h"] - 80)
+
+
+def _doc_cite(viewer: DocViewer) -> None:
+    """捲到最後一個二級標題 (「引用」一節, 文獻清單很長的那段)"""
+    viewer.goto_heading(max(i for i, h in enumerate(viewer.headings()) if h.level == 2))
 
 
 def _results_tab(window: MainWindow) -> None:
@@ -602,6 +624,9 @@ STATES: dict[str, State] = {
     "results-sanger-all-matched": State(apply=_results_sanger("all-matched")),
     "results-error": State(apply=_results_error),
     "guide": State(render=lambda w: _doc_pixmap(w, "guide")),
+    "guide-search": State(render=lambda w: _doc_pixmap(w, "guide", _doc_search)),
+    "guide-narrow": State(render=lambda w: _doc_pixmap(w, "guide", _doc_narrow)),
+    "guide-cite": State(render=lambda w: _doc_pixmap(w, "guide", _doc_cite)),
     "changelog": State(render=lambda w: _doc_pixmap(w, "changelog")),
     "settings": State(render=lambda w: _dialog_pixmap(w, errors=False)),
     "settings-error": State(render=lambda w: _dialog_pixmap(w, errors=True)),
