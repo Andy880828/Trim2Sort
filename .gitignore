@@ -1,17 +1,15 @@
-# 忽略以 "db-" 開頭的資料夾
+# 忽略以 "db-" 開頭的資料夾 (Sanger 資料庫, 使用者自備)
 db-*/
 
-# UV 相關資料夾
-.venv/
+# Python / uv
+app/.venv/
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 .Python
 .ruff_cache/
-
-# UV 鎖定文件（如果不想追蹤）
-# uv.lock
+.pytest_cache/
 
 # IDE 相關
 .vscode/
@@ -27,20 +25,20 @@ Thumbs.db
 # 其他
 .cursor/
 
-# 日誌檔案
-logs/
+# 執行時產生的日誌與介面記錄
+app/logs/
 *.log
 
 # R 相關
 .renv/
 
-# 外部工具下載的暫存檔與被取代版本的備份 (見 src/utils/tools.py)
-dependencies/.download/
-dependencies/**/*.part
-dependencies/**/*.bak
-# 外部執行檔由 src/utils/tools.py 依 dependencies/tools.toml 下載, 不進 git
-dependencies/vsearch/
-dependencies/blast+/
+# 外部工具下載的暫存檔與被取代版本的備份 (見 app/src/utils/tools.py)
+app/dependencies/.download/
+app/dependencies/**/*.part
+app/dependencies/**/*.bak
+# 外部執行檔由 app/src/utils/tools.py 依 app/dependencies/tools.toml 下載, 不進 git
+app/dependencies/vsearch/
+app/dependencies/blast+/
 
-# 使用者自己的中文名補充表 (見 src/utils/path_utils.py 的 get_user_ref_path)
-docs/custom_ref.xlsx
+# 使用者自己的中文名補充表 (見 app/src/utils/path_utils.py 的 get_user_ref_path)
+ref/custom_ref.xlsx

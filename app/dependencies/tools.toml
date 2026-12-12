@@ -1,0 +1,80 @@
+# 外部工具清單 —— 版本、下載來源、sha256、查找方式的唯一決定點。
+# 由 src/utils/tools.py 讀取; 程式其他地方不寫死工具路徑或版本。
+#
+# 查找順序: GUI 指定 → 環境變數 (env) → dependencies/ (或 venv) → 系統 PATH (names)
+#
+# [tools.<名稱>] 一個可執行工具
+#   source        "download" 缺少或雜湊不符時自動下載到 dependencies/
+#                 "venv"     由 uv 依 pyproject.toml / uv.lock 安裝; 版本以 uv.lock 為準, 這裡不重複記
+#   version_args  查版本用的參數; version_regex 的第一個括號是版本字串
+#
+# [packages.<名稱>] 一個下載單位 (一個網址)
+#   sha256        下載檔本身的雜湊
+#   format        "tar.gz" 或 "zip"
+#   files         要安裝的檔案: member 是封存檔內路徑,
+#                 dest 是相對於 dependencies/ 的安裝位置, sha256 是該檔的雜湊
+#
+# 升級版本: 同時更新 url、version、sha256 與每個 files 的 sha256。
+# 雜湊可用 `certutil -hashfile <檔案> SHA256` 取得。
+
+[tools.cutadapt]
+source = "venv"
+env = "TRIM2SORT_CUTADAPT"
+names = ["cutadapt"]
+version_args = ["--version"]
+version_regex = '(\d[\w.]*)'
+install_hint = "cutadapt 由 uv 安裝, 請在 app 資料夾執行 uv sync (或重新執行 .bat)。"
+
+[tools.vsearch]
+source = "download"
+package = "vsearch"
+path = "vsearch/vsearch.exe"
+env = "TRIM2SORT_VSEARCH"
+names = ["vsearch"]
+version_args = ["--version"]
+version_regex = 'vsearch (v[\d.]+)'
+install_hint = "vsearch 會自動下載到 dependencies/; 也可用環境變數 TRIM2SORT_VSEARCH 指定自備的執行檔。"
+
+[tools.blastn]
+source = "download"
+package = "blast"
+path = "blast+/bin/blastn.exe"
+env = "TRIM2SORT_BLASTN"
+names = ["blastn"]
+version_args = ["-version"]
+version_regex = 'blastn:\s*(\S+)'
+install_hint = "BLAST+ 會自動下載到 dependencies/; 也可用環境變數 TRIM2SORT_BLASTN 指定自備的執行檔。"
+
+[tools.makeblastdb]
+source = "download"
+package = "blast"
+path = "blast+/bin/makeblastdb.exe"
+env = "TRIM2SORT_MAKEBLASTDB"
+names = ["makeblastdb"]
+version_args = ["-version"]
+version_regex = 'makeblastdb:\s*(\S+)'
+install_hint = "BLAST+ 會自動下載到 dependencies/; 也可用環境變數 TRIM2SORT_MAKEBLASTDB 指定自備的執行檔。"
+
+# 只安裝實際用到的 blastn.exe、makeblastdb.exe 與 blastn 執行時需要的 nghttp2.dll
+# (實測: 少了 nghttp2.dll blastn 無法啟動; makeblastdb 不需要額外 dll)
+[packages.blast]
+version = "2.17.0"
+url = "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/ncbi-blast-2.17.0+-x64-win64.tar.gz"
+sha256 = "ccde8788641e8f4137536aaadedfeac2f3599dbbc6166e701b5d89d19fa79038"
+format = "tar.gz"
+files = [
+    { member = "ncbi-blast-2.17.0+/bin/blastn.exe", dest = "blast+/bin/blastn.exe", sha256 = "edb4642391bc47f4bb791dabf8a125779795070c32c8c888098e4cd6294265b8" },
+    { member = "ncbi-blast-2.17.0+/bin/makeblastdb.exe", dest = "blast+/bin/makeblastdb.exe", sha256 = "7f98495406ff48f1c7e723a067e3d0e682e42df3700fab45494f952e522ca160" },
+    { member = "ncbi-blast-2.17.0+/bin/nghttp2.dll", dest = "blast+/bin/nghttp2.dll", sha256 = "3b4f8fa83d98cbcf7d74c67cddde615950c85dbea0b937ca425b35dd084d596d" },
+]
+
+# 壓縮檔內另有 zlib1.dll / libbz2.dll, 只在讀取 .gz / .bz2 輸入時需要;
+# 本專案的流程都是未壓縮檔, 實測單獨的 vsearch.exe 即可執行, 所以不安裝。
+[packages.vsearch]
+version = "2.32.0"
+url = "https://github.com/torognes/vsearch/releases/download/v2.32.0/vsearch-2.32.0-win-x86_64.zip"
+sha256 = "50ead8474607a325c9021bae890f10d0fa296489d5c266a4dc621e23b98637cf"
+format = "zip"
+files = [
+    { member = "vsearch-2.32.0-win-x86_64/bin/vsearch.exe", dest = "vsearch/vsearch.exe", sha256 = "309190c6299a027e9e66366ca24aaa3fa27ef81cc235c8023271c7e8448bc65d" },
+]

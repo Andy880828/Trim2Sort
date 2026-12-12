@@ -8,7 +8,7 @@ REM Chinese Windows). UTF-8 Chinese text - even inside REM comments - can swallo
 REM the following line break, and with LF-only endings whole commands get cut
 REM into pieces. That once made the "where uv" check fail and reinstalled uv.
 REM tests/test_launcher.py enforces both rules; .gitattributes forces CRLF.
-REM Messages that must be in Chinese live in scripts\require_git.ps1.
+REM Messages that must be in Chinese live in app\scripts\req_git.ps1.
 REM ---------------------------------------------------------------------------
 cd /d "%~dp0"
 
@@ -30,7 +30,7 @@ REM installing it instead of silently starting a version that can never update.
 echo Checking if Git is installed...
 where git >nul 2>nul
 IF %ERRORLEVEL% NEQ 0 (
-    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\require_git.ps1"
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\scripts\req_git.ps1"
     echo.
     pause
     exit /b 1
@@ -51,6 +51,26 @@ IF %ERRORLEVEL% NEQ 0 (
     echo ============================================================
     echo.
 )
+
+REM Old (pre-5.0) layout: downloaded tools, settings and logs lived next to the
+REM program files. Move them into app\ once. The script is safe to run again.
+set NEED_MIGRATE=
+IF EXIST "%~dp0.venv" set NEED_MIGRATE=1
+IF EXIST "%~dp0src" set NEED_MIGRATE=1
+IF EXIST "%~dp0dependencies\blast+" set NEED_MIGRATE=1
+IF EXIST "%~dp0logs" set NEED_MIGRATE=1
+IF DEFINED NEED_MIGRATE (
+    echo Moving files from the old folder layout into app...
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\scripts\migrate_layout.ps1"
+    IF ERRORLEVEL 1 echo Warning: some files could not be moved. Details are shown above.
+)
+
+REM Hide the developer dot files so the folder only shows what users need.
+REM git can still update them (it replaces the file), so this is safe to repeat.
+attrib +h "%~dp0.gitignore" >nul 2>nul
+attrib +h "%~dp0.gitattributes" >nul 2>nul
+
+cd /d "%~dp0app"
 
 echo Checking if uv is installed...
 where uv >nul 2>nul

@@ -1,0 +1,238 @@
+"""Sanger 流程中不呼叫外部工具的部分: 樣本編號、輸出檔名、結果表、資料庫檢查"""
+
+from datetime import datetime
+from pathlib import Path
+import threading
+
+import pytest
+
+from src import sanger
+from src.utils.background import PreflightError, TaskCancelled
+from src.utils.tools import ToolOrigin, ToolStatus
+
+
+def test_sample_id_strips_vendor_suffix_and_whitespace() -> None:
+    assert sanger.sanger_sample_id(Path("A01_Primer-Added.ab1")) == "A01"
+    # 檔名含空白時 read 名稱會在空白處被截斷, BLAST 結果對不回樣本: 一律換成底線
+    assert sanger.sanger_sample_id(Path("fish 12 A_Primer-Added.ab1")) == "fish_12_A"
+    # _Primer-Added 之後還有內容 (例如 F / R) 時要保留, 否則同一樣本的兩個方向會撞名
+    assert sanger.sanger_sample_id(Path("A01_Primer-Added_F.ab1")) == "A01_F"
+
+
+def test_list_ab1_files_rejects_duplicate_ids_and_empty_folder(tmp_path: Path) -> None:
+    with pytest.raises(sanger.SangerInputError, match=r"沒有 \.ab1 檔"):
+        sanger.list_ab1_files(tmp_path)
+    (tmp_path / "A 1.ab1").write_bytes(b"")
+    (tmp_path / "A_1.ab1").write_bytes(b"")
+    with pytest.raises(sanger.SangerInputError, match="A_1"):
+        sanger.list_ab1_files(tmp_path)
+
+
+def test_output_prefix_does_not_overwrite_a_previous_run(tmp_path: Path) -> None:
+    """同一天、同樣本數跑第二次: 原本會直接蓋掉前一次的結果"""
+    now = datetime(2026, 12, 12, 9, 5, 7)
+    first = sanger.choose_output_prefix(tmp_path, 8, now)
+    assert first.name == "12.12_N=8"
+    Path(f"{first}.xlsx").write_text("第一次的結果")
+    second = sanger.choose_output_prefix(tmp_path, 8, now)
+    assert second.name == "12.12_N=8_090507"
+    # 樣本數不同就不會衝突, 不需要加時間
+    assert sanger.choose_output_prefix(tmp_path, 9, now).name == "12.12_N=9"
+
+
+def test_result_lists_samples_without_hits(tmp_path: Path) -> None:
+    blast = tmp_path / "blast.txt"
+    blast.write_text("S2\t99.5\t100\tAus bus\tAB1\t170\nS3\t98.0\t97\tN/A\tAB2\t168\n")
+    table, unmatched = sanger.build_sanger_result(blast, ["S1", "S2", "S3", "S4"])
+    assert unmatched == ["S1", "S4"]
+    assert list(table["No"]) == ["S1", "S4", "S2", "S3"]
+    assert list(table.columns) == list(sanger.SANGER_BLAST_COLUMNS)
+    # BLAST 查不到物種名的 "N/A" 原樣保留; 沒有結果的樣本其餘欄位是空的
+    assert table.loc[table["No"] == "S3", "Scientific_name"].item() == "N/A"
+    assert table.loc[table["No"] == "S1", "Scientific_name"].isna().item()
+
+
+def test_result_when_blast_found_nothing(tmp_path: Path) -> None:
+    """BLAST 完全沒有比對時原本會因讀不到空檔而整個失敗"""
+    blast = tmp_path / "blast.txt"
+    blast.write_text("")
+    table, unmatched = sanger.build_sanger_result(blast, ["S1", "S2"])
+    assert unmatched == ["S1", "S2"]
+    assert list(table["No"]) == ["S1", "S2"]
+
+
+def test_missing_database_is_reported_before_analysis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sanger, "get_workspace_root", lambda: tmp_path)
+    database = sanger.SANGER_DATABASES["Teleostei-12S"]
+    with pytest.raises(sanger.SangerInputError, match="db-12S"):
+        sanger.check_sanger_database(database)
+    db_dir = tmp_path / database.folder
+    db_dir.mkdir()
+    (db_dir / f"{database.name}.ndb").write_bytes(b"")
+    assert sanger.check_sanger_database(database) == db_dir
+
+
+def test_report_summary_distinguishes_clean_and_partial_runs(tmp_path: Path) -> None:
+    clean = sanger.SangerReport(3, 3, (), tmp_path / "r.xlsx", tmp_path / "r_zh.xlsx", ())
+    partial = sanger.SangerReport(
+        3, 2, ("S1",), tmp_path / "r.xlsx", None, ("沒有設定中文名對照表",)
+    )
+    assert clean.all_ok and not partial.all_ok
+    assert "沒有結果 1" in partial.summary() and "S1" in partial.summary()
+
+
+def test_every_database_option_has_an_existing_primer_file() -> None:
+    from src.utils.path_utils import get_primer_path
+
+    for label, database in sanger.SANGER_DATABASES.items():
+        assert get_primer_path(database.primer_file).is_file(), label
+
+
+def test_numeric_sample_ids_stay_text(tmp_path: Path) -> None:
+    """檔名是純數字 (001.ab1) 時編號不可被讀成整數
+
+    實測: 讀成整數後 "001" 對不上 1, 該樣本被誤列為沒有結果, 結果表同時出現 001 與 1 兩列;
+    之後依 No 排序時字串與整數混在一起還會直接出錯。
+    """
+    blast = tmp_path / "blast.txt"
+    blast.write_text("001\t99.5\t100\tAus bus\tAB1\t170\n310\t98.0\t97\tCus dus\tAB2\t168\n")
+    table, unmatched = sanger.build_sanger_result(blast, ["001", "310", "312"])
+    assert unmatched == ["312"]
+    assert list(table["No"]) == ["312", "001", "310"]
+    assert all(isinstance(value, str) for value in table["No"])
+    assert list(table.sort_values(by="No")["No"]) == ["001", "310", "312"]
+
+
+def test_output_prefix_ignores_other_sample_counts(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 12, 9, 5, 7)
+    (tmp_path / "12.12_N=10.xlsx").write_text("另一批 10 個樣本的結果")
+    assert sanger.choose_output_prefix(tmp_path, 1, now).name == "12.12_N=1"
+
+
+# ---------- 開始前的檢查與取消 ----------
+
+
+def _fake_tools(ok: bool = True):
+    def fake(names, explicit=None):
+        return [
+            ToolStatus(
+                name,
+                Path(f"C:/fake/{name}.exe") if ok else None,
+                ToolOrigin.PATH if ok else None,
+                "1.0" if ok else None,
+                None if ok else f"{name} 找不到",
+            )
+            for name in names
+        ]
+
+    return fake
+
+
+@pytest.fixture
+def ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> sanger.SangerRequest:
+    """資料庫、工具、ab1 都齊全的請求; 各測試再破壞其中一項"""
+    root = tmp_path / "root"
+    database = sanger.SANGER_DATABASES["Teleostei-12S"]
+    (root / database.folder).mkdir(parents=True)
+    (root / database.folder / f"{database.name}.ndb").write_bytes(b"")
+    monkeypatch.setattr(sanger, "get_workspace_root", lambda: root)
+    monkeypatch.setattr(sanger, "check_tools", _fake_tools(True))
+    samples, outputs = tmp_path / "samples", tmp_path / "outputs"
+    samples.mkdir()
+    outputs.mkdir()
+    (samples / "A01.ab1").write_bytes(b"")
+    return sanger.SangerRequest("Teleostei-12S", samples, outputs, ref_path="C:/ref/ref_x.xlsx")
+
+
+def _preflight_field(request: sanger.SangerRequest) -> str:
+    with pytest.raises(PreflightError) as excinfo:
+        sanger.prepare_sanger_run(request)
+    assert excinfo.value.title and excinfo.value.message
+    return excinfo.value.field
+
+
+def test_prepare_sanger_run_succeeds_and_records_the_ref_used(
+    ready: sanger.SangerRequest,
+) -> None:
+    run = sanger.prepare_sanger_run(ready)
+    assert run.sample_count == 1
+    versions = Path(f"{run.output_prefix}_versions.txt").read_text(encoding="utf-8")
+    assert "C:/ref/ref_x.xlsx" in versions
+
+
+def test_prepare_sanger_run_each_failure_names_its_field(
+    ready: sanger.SangerRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    assert _preflight_field(replace(ready, samples_dir=ready.samples_dir / "no")) == "samples"
+    assert _preflight_field(replace(ready, outputs_dir=ready.outputs_dir / "no")) == "outputs"
+    assert _preflight_field(replace(ready, database_key="不存在")) == "database"
+    (ready.samples_dir / "A01.ab1").unlink()
+    assert _preflight_field(ready) == "samples"  # 沒有 ab1
+    (ready.samples_dir / "A01.ab1").write_bytes(b"")
+    monkeypatch.setattr(sanger, "get_workspace_root", lambda: ready.outputs_dir / "elsewhere")
+    assert _preflight_field(ready) == "database"  # 資料庫檔不在
+
+
+def test_prepare_sanger_run_tool_problem_and_same_folder(
+    ready: sanger.SangerRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    same = replace(ready, outputs_dir=ready.samples_dir)
+    assert _preflight_field(same) == "outputs"
+    assert not list(ready.samples_dir.glob("*versions*"))  # 擋下前沒有寫任何檔
+    monkeypatch.setattr(sanger, "check_tools", _fake_tools(False))
+    assert _preflight_field(ready) == "tools"
+
+
+def test_sanger_cancel_stops_before_the_next_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cancel = threading.Event()
+    calls: list[str] = []
+
+    def read(_files, _fastq):
+        calls.append("read")
+        cancel.set()
+
+    monkeypatch.setattr(sanger, "merge_ab1_to_fastq", read)
+    monkeypatch.setattr(
+        sanger, "trim_with_cutadapt", lambda *_a: pytest.fail("取消後不應再執行下一步")
+    )
+    database = sanger.SANGER_DATABASES["Teleostei-12S"]
+    steps: list[str] = []
+
+    def report(text: str, fraction: float | None = None) -> None:
+        steps.append(text)
+
+    with pytest.raises(TaskCancelled):
+        sanger.run_sanger_analysis(
+            [Path("A.ab1")],
+            database,
+            tmp_path,
+            tmp_path / "out",
+            {"cutadapt": Path("c"), "blastn": Path("b")},
+            report=report,
+            cancel=cancel,
+        )
+    assert calls == ["read"] and len(steps) == 1
+    assert len(sanger.SANGER_STEPS) == 4
+
+
+def test_sanger_cancelled_before_the_first_step_does_nothing(tmp_path: Path) -> None:
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(TaskCancelled):
+        sanger.run_sanger_analysis(
+            [Path("A.ab1")],
+            sanger.SANGER_DATABASES["Teleostei-12S"],
+            tmp_path,
+            tmp_path / "out",
+            {},
+            cancel=cancel,
+        )
+    assert not list(tmp_path.glob("out*"))

@@ -3,7 +3,7 @@
 把定序資料整理成「物種清單」的桌面程式：選好資料夾，按一個按鈕，得到每個樣本的物種、讀數與比對品質（Excel）。
 支援 NGS（eDNA metabarcoding，配對端 FASTQ）與 Sanger（ab1）兩種資料。僅支援 Windows。
 
-各版本的變化見 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+各版本的變化見 [app/docs/CHANGELOG.md](app/docs/CHANGELOG.md)。
 
 ## 安裝與啟動
 
@@ -15,6 +15,8 @@
    - 開啟程式。
 
 第一次啟動要下載 BLAST+（約 140 MB），需要等幾分鐘；中途斷線會自動續傳。之後啟動只需要幾秒。
+
+資料夾裡一般只會用到 `execute(開啟請按我).bat`、`README.md`、`ref/`（中文名對照表）與自備的資料庫資料夾；`app/` 是程式本體，不需要打開。從 5.0 以前的版本更新時，第一次啟動會自動把已下載的工具、設定與 log 搬進 `app/`，不必重新下載；搬移的內容會印在黑色視窗裡。
 
 **可能遇到的狀況**
 
@@ -30,7 +32,7 @@
 - **分析頁**：「分析」與「結果」兩個分頁；「分析」填三個步驟（資料庫、樣本資料夾、輸出資料夾）。NGS 與 Sanger 各有自己的欄位與結果，切換類型不會清掉另一頁。
 - **動作列**（分析分頁底部）：沒填完時寫「還缺: …」，齊了寫「可以開始: N 個樣本」。執行中表單停用，顯示步驟色塊（NGS 是 A–I，Sanger 是 1–4，游標移上去看名稱）、進度條與已執行時間，視窗標題顯示百分比。
 - **結果**：結束後自動切到「結果」分頁，工作列閃爍。表格列出每個樣本的狀態與原因（NGS 另有 OTU、物種、讀數），可開啟該樣本的結果檔、結果資料夾、複製路徑。流程中斷（不是單一樣本失敗）時整頁改顯示錯誤，附「開啟 log」「回報問題」。
-- **狀態列**：外部工具是否齊全；「Log」展開即時 log（最近 5000 行，完整紀錄在 `logs/trim2sort.log`）。
+- **狀態列**：外部工具是否齊全；「Log」展開即時 log（最近 5000 行，完整紀錄在 `app/logs/trim2sort.log`）。
 - 錯誤與提醒顯示在欄位下方或視窗上方的橫幅，不跳對話框。例外：分析中關視窗會確認，系統錯誤（例如開不了檔案）會跳錯誤框。
 - **快捷鍵**：`Ctrl+Enter` 開始分析（欄位齊全時）、`Ctrl+O` 在「結果」分頁開啟結果資料夾、`Ctrl+1`／`Ctrl+2` 切到 NGS／Sanger、`Ctrl+,` NGS 設定、`Ctrl+L` 開關 Log、`F1` 使用說明。
 - **Tab 鍵的順序**：表單 → 開始／取消 → 設定 → 分頁列 → 左欄 → 狀態列。分析中沒有綁 `Esc` 取消，取消只能按按鈕。
@@ -105,7 +107,7 @@
 
 ## 中文名對照表
 
-`docs/` 裡檔名以 `ref_` 開頭的 xlsx，程式自動使用最新的一份。三張工作表：
+`ref/` 裡檔名以 `ref_` 開頭的 xlsx，程式自動使用最新的一份。三張工作表：
 
 | 工作表 | 內容 |
 | --- | --- |
@@ -132,7 +134,7 @@
 
 ### 補充表
 
-自己要改的中文名、要加的物種，寫在 `docs/custom_ref.xlsx`。左欄的「補充表」會開啟它，檔案不存在時先建立只有欄名的空表：
+自己要改的中文名、要加的物種，寫在 `ref/custom_ref.xlsx`。左欄的「補充表」會開啟它，檔案不存在時先建立只有欄名的空表：
 
 - 第一列是欄名，至少要有 `Scientific_name`，其餘欄名與 `ref` 工作表相同，只放需要的欄位即可。
 - 有填的格子優先採用，留空的格子沿用對照表；對照表沒有的學名會整列加入。
@@ -151,13 +153,13 @@
 
 ### 更新方式
 
-新版對照表會隨程式更新一起下載，平常不必處理。要自己更新時，在專案資料夾執行：
+新版對照表會隨程式更新一起下載，平常不必處理。要自己更新時，在 `app/` 資料夾執行：
 
 ```bash
 uv run python scripts/update_ref.py
 ```
 
-它以目前的對照表為基礎，另存 `docs/ref_<今天日期>.xlsx`，下次分析就會使用。結束時印出摘要，例如：
+它以目前的對照表為基礎，另存 `ref/ref_<今天日期>.xlsx`，下次分析就會使用。結束時印出摘要，例如：
 
 ```text
 舊表列數: 5641
@@ -166,11 +168,11 @@ uv run python scripts/update_ref.py
 有效名依 GBIF 判定的列: 56
 新增列 - NCBI 異名: 1062
 新表物種列數: 6703
-輸出: docs\ref_20261212.xlsx
+輸出: ref\ref_20261212.xlsx
 ```
 
-- 第一次執行要下載約 90 MB 的分類資料並查詢三個名錄，約 30 分鐘；資料留在 `logs/ref_update/`，30 天內重跑不必重新下載。
-- 每一筆改動記在 `logs/ref_update/changes.csv`，名錄查不到而沿用舊值的、科與 NCBI 不同的列在 `review.csv`（只列出，不自動改），沒有採用的來源紀錄與原因在 `skipped.csv`。
+- 第一次執行要下載約 90 MB 的分類資料並查詢三個名錄，約 30 分鐘；資料留在 `app/logs/ref_update/`，30 天內重跑不必重新下載。
+- 每一筆改動記在 `app/logs/ref_update/changes.csv`，名錄查不到而沿用舊值的、科與 NCBI 不同的列在 `review.csv`（只列出，不自動改），沒有採用的來源紀錄與原因在 `skipped.csv`。
 - 加 `--offline` 只用先前下載的資料。來源網站拒絕連線時腳本會停下，不會重試。
 
 ## 語言
@@ -184,7 +186,7 @@ uv run python scripts/update_ref.py
 uv run python scripts/make_blastndb_helper.py
 ```
 
-依提示輸入：序列 FASTA、NCBI 的 `nucl_gb.accession2taxid.gz`、`taxdb.tar.gz`、資料庫名稱、輸出資料夾（路徑都不可以有中文）。
+在 `app/` 資料夾執行，依提示輸入：序列 FASTA、NCBI 的 `nucl_gb.accession2taxid.gz`、`taxdb.tar.gz`、資料庫名稱、輸出資料夾（路徑都不可以有中文）。
 也可以用 `--fasta`、`--accession2taxid`、`--taxdb`、`--title`、`--output` 直接指定。不需要也不要修改腳本內容。
 
 - 標頭含多個 accession（以 `;` 連接，例如 MitoFish 把相同序列合併成一筆）時，會自動改以其中一個 accession 為 ID。
@@ -196,7 +198,7 @@ uv run python scripts/make_blastndb_helper.py
 - 視窗標題顯示版本號；左欄最底是完整標示，例如 `v5.0.0 (61fa259, 本機有修改)`。括號裡是程式碼的確切版本，
   「本機有修改」代表資料夾裡的程式被改過，「落後 N 個更新」代表自動更新沒有成功。
 - 回報問題時：按左欄的「回報問題」（複製版本、環境與工具狀態），把內容貼給維護者，並附上錯誤畫面的截圖與輸出資料夾的 `versions.txt`。
-  更詳細的紀錄在 `logs/trim2sort.log`，也可以在狀態列的「Log」看。
+  更詳細的紀錄在 `app/logs/trim2sort.log`，也可以在狀態列的「Log」看。
 
 ## 引用
 
@@ -246,37 +248,32 @@ uv run python scripts/make_blastndb_helper.py
 
 ## 給開發者
 
-**外部工具**：版本、下載網址、sha256 與查找方式都在 `dependencies/tools.toml`，執行檔不進 git。
-查找順序是 GUI 欄位 → 環境變數（`TRIM2SORT_CUTADAPT`、`TRIM2SORT_VSEARCH`、`TRIM2SORT_BLASTN`、`TRIM2SORT_MAKEBLASTDB`）→ `dependencies/`（cutadapt 為 `.venv`）→ `PATH`。
+**外部工具**：版本、下載網址、sha256 與查找方式都在 `app/dependencies/tools.toml`，執行檔不進 git。
+查找順序是 GUI 欄位 → 環境變數（`TRIM2SORT_CUTADAPT`、`TRIM2SORT_VSEARCH`、`TRIM2SORT_BLASTN`、`TRIM2SORT_MAKEBLASTDB`）→ `app/dependencies/`（cutadapt 為 `app/.venv`）→ `PATH`。
 `dependencies/` 內與清單雜湊不符的檔案會被備份成 `.bak` 後換回清單版本；要用自備的執行檔請用環境變數或 GUI 指定。
 升級工具時修改 `tools.toml` 的 `url`、`version` 與各個 `sha256`；cutadapt 則改 `pyproject.toml` 後執行 `uv lock`。
 
 ```bash
+# 以下指令都在 app/ 資料夾執行
 uv run python -m src.utils.tools           # 下載缺少的工具並列出狀態
 uv run python -m src.utils.tools --check   # 只檢查，不下載
 uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest
-uv run python scripts/draw_logo.py         # 重新產生標誌 (static/)
 ```
 
 **介面**用 PySide6（`src/ui/`），在背景執行緒呼叫分析流程並把進度轉回主執行緒。
 介面的測試是 `tests/test_ui_*.py`（offscreen 平台，不需要人操作，不會開始真的分析），隨 `uv run pytest` 一起跑，單獨跑：`uv run pytest tests/test_ui_shell.py tests/test_ui_pages.py tests/test_ui_results.py`。
 
-**截圖**：`scripts/ui_preview.py` 把主視窗擺到指定狀態（空白、可開始、執行中、各種錯誤、結果分頁、設定對話框、說明視窗等）並存成 PNG，不會開始分析，也不會動到 `logs/ui_state.json`。狀態寫在檔內的 `STATES`，新增畫面時加一列；英文模式的執行期稽核（`tests/test_i18n.py`）也逐一擺出這些狀態，新狀態會自動被掃描。
-
-```bash
-uv run python scripts/ui_preview.py --help   # 列出全部狀態
-uv run python scripts/ui_preview.py --state results-ngs-partial --lang en --out shots
-```
+**截圖**：`scripts/ui_preview.py` 把主視窗擺到指定狀態（空白、可開始、執行中、各種錯誤、結果分頁、設定對話框、說明視窗等）並存成 PNG，不會開始分析，也不會動到 `app/logs/ui_state.json`。狀態寫在檔內的 `STATES`，新增畫面時加一列；英文模式的執行期稽核（`tests/test_i18n.py`）也逐一擺出這些狀態，新狀態會自動被掃描。用法：`uv run python scripts/ui_preview.py --help` 列出全部狀態，`--state results-ngs-partial --lang en --out shots` 指定一個。
 
 **文字與翻譯**：原始碼裡給使用者看的文字一律寫中文並經過 `tr()`，英文翻譯在 `src/utils/translations/`（同一個中文鍵只放一處）。
 漏了 `tr()`、漏翻譯或留下沒人用的翻譯時 `tests/test_i18n.py` 會失敗。
 
-**啟動批次檔**必須是純 ASCII、CRLF 換行（原因寫在檔案開頭），`tests/test_launcher.py` 會檢查。
+**啟動批次檔**必須是純 ASCII、CRLF 換行（原因寫在檔案開頭）；從檔案開頭到 `git pull` 那一行的長度也不能變（舊版的批次檔更新後會從同一個位置繼續讀新檔），`tests/test_launcher.py` 會檢查。`app/scripts/migrate_layout.ps1` 把 5.0 以前的資料夾結構轉成新的（可重複執行、支援 `-WhatIf`）。
 
 **發布新版本**
 
-1. 修改 `pyproject.toml` 的 `version`，執行 `uv lock`。
-2. 在 `docs/CHANGELOG.md` 最上面加一段 `## vX.Y.Z - YYYY-MM-DD`。
+1. 修改 `app/pyproject.toml` 的 `version`，執行 `uv lock`。
+2. 在 `app/docs/CHANGELOG.md` 最上面加一段 `## vX.Y.Z - YYYY-MM-DD`。
 3. 跑上面那行檢查（會確認版本號、更新日誌與 `uv.lock` 一致）→ commit → `git tag vX.Y.Z` → `git push --tags`。
 
 版本號規則：結果可能改變、或使用者需要重新安裝東西時進位第一碼，新增功能進位第二碼，只修問題進位第三碼。
@@ -284,11 +281,13 @@ uv run python scripts/ui_preview.py --state results-ngs-partial --lang en --out 
 ```
 Trim2Sort/
 ├── execute(開啟請按我).bat   # 更新、安裝、下載工具、啟動
-├── src/ui/                  # 介面 (PySide6); src/ngs.py、sanger.py 是分析流程 (不依賴介面)
-├── src/utils/               # 工具管理、語言與翻譯、介面記錄、Excel 與對照表等
-├── scripts/                 # 建庫、對照表更新、截圖、Git 安裝引導、標誌產生
-├── tests/  dependencies/    # 測試; 外部工具清單 tools.toml
-└── static/  docs/  logs/    # 標誌與 Primer; 更新日誌、對照表、介面規格; 執行紀錄與上次的選擇
+├── ref/                     # 中文名對照表 ref_YYYYMMDD.xlsx; custom_ref.xlsx (補充表, 不進 git)
+├── db-12S/  db-CO1/         # Sanger 資料庫 (自備, 不進 git)
+└── app/                     # 程式本體; 以下都在 app/ 底下
+    ├── src/                 # ui/ 介面 (PySide6); ngs.py、sanger.py 分析流程 (不依賴介面); utils/ 工具管理、翻譯、Excel 等
+    ├── scripts/  tests/     # 建庫、對照表更新、截圖、Git 安裝引導、舊結構轉換; 測試
+    ├── dependencies/        # 外部工具清單 tools.toml 與下載的執行檔
+    └── static/  docs/  logs/  # 標誌與 Primer; 更新日誌與改善追蹤; 執行紀錄與上次的選擇 (不進 git)
 ```
 
 ## 未來規劃
