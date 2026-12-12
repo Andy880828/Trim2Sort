@@ -37,7 +37,7 @@ from src.ui.page_base import Shell
 from src.utils import ui_state
 from src.utils.i18n import N_, tr
 
-# 里程碑的標籤 (規格 §5): 步驟順序與 SANGER_STEPS 一一對應; 完整名稱取自 SANGER_STEPS
+# 里程碑的標籤: 步驟順序與 SANGER_STEPS 一一對應; 完整名稱取自 SANGER_STEPS
 SHORT_LABELS = (N_("讀取 ab1"), N_("修剪"), N_("BLAST"), N_("整理"))
 
 
@@ -70,7 +70,7 @@ class SangerPage(AnalysisPage):
     # --- 資料庫列 ---
 
     def build_database_row(self) -> StepRow:
-        row = StepRow(1, tr("資料庫"), kind="drop", placeholder=tr("請選擇資料庫"))
+        row = StepRow(1, tr("資料庫"), kind="drop", placeholder=tr("尚未選擇"))
         assert row.dropdown is not None
         self.db_combo = row.dropdown
         self.db_combo.set_items(list(SANGER_DATABASES))
@@ -90,6 +90,9 @@ class SangerPage(AnalysisPage):
         self.database_row.set_feedback(NO_FEEDBACK)
 
     # --- 樣本與輸出 ---
+
+    def samples_hint(self) -> str:
+        return tr("放 ab1 檔")
 
     def scan_samples(self, folder: Path) -> SampleScan:
         try:
@@ -112,7 +115,7 @@ class SangerPage(AnalysisPage):
                 text,
             )
         except OSError as error:
-            text = tr("無法讀取樣本資料夾: {error}", error=error)
+            text = tr("無法讀取樣本資料夾：{error}", error=error)
             return SampleScan(None, Feedback(FeedbackKind.ERROR, text), tr("無法讀取樣本資料夾"))
         rows = tuple((sanger_sample_id(f), f.name) for f in files)
         return SampleScan(
@@ -145,11 +148,9 @@ class SangerPage(AnalysisPage):
 
     def summary_text(self) -> str:
         database = SANGER_DATABASES.get(self.db_combo.currentText())
-        if database is None:
-            return tr("品質修剪 {cutoff}", cutoff=SANGER_QUALITY_CUTOFF)
         return tr(
-            "Primer: {file} · 品質修剪 {cutoff}",
-            file=database.primer_file,
+            "Primer：{file} · 品質修剪 Q{cutoff}",
+            file=database.primer_file if database is not None else tr("未設定"),
             cutoff=SANGER_QUALITY_CUTOFF,
         )
 

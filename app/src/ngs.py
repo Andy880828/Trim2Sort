@@ -5,6 +5,7 @@ NGS (Next Generation Sequencing) analysis module.
 
 from collections.abc import Callable, Mapping, Sequence
 import copy
+import ctypes
 from dataclasses import dataclass, field
 from enum import StrEnum
 import json
@@ -29,7 +30,7 @@ from src.utils.excel_utils import (
     highlight_row,
     load_reference,
 )
-from src.utils.i18n import N_, tr
+from src.utils.i18n import N_, join_items, tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import find_latest_ref_file, get_user_ref_path
 from src.utils.sequence_utils import IUPAC_BASES, reverse_complement
@@ -80,7 +81,7 @@ def validate_config_values(
         if invalid:
             raise ValueError(
                 tr(
-                    "{label} 含有非 IUPAC 鹼基代碼: {chars}",
+                    "{label} 含有非 IUPAC 鹼基代碼：{chars}",
                     label=tr(label),
                     chars=" ".join(invalid),
                 )
@@ -93,10 +94,10 @@ def validate_config_values(
             value = int(str(text).strip())
         except ValueError:
             raise ValueError(
-                tr("{label}須為整數 (目前: {entered})", label=tr(label), entered=text)
+                tr("{label}須為整數（目前：{entered}）", label=tr(label), entered=text)
             ) from None
         if value < 0:
-            raise ValueError(tr("{label} 不可為負數: {value}", label=tr(label), value=value))
+            raise ValueError(tr("{label} 不可為負數：{value}", label=tr(label), value=value))
         numbers.append(value)
     return primers[0], primers[1], numbers[0], numbers[1]
 
@@ -242,7 +243,8 @@ class SampleOutcome:
     """單一樣本的結果與原因
 
     後六個欄位只在 status 為 OK 時有值; None 代表「沒有算」, 不是 0。
-    otus: 結果表的列數 (含 *DUPE* / *FILTERED* / *NO HIT* 列)。
+    otus: 結果表 OTU 欄的不重複值個數, 也就是 ZOTU 數 (同一條 ZOTU 在結果表可能佔好幾列: BLAST 每條取
+        前 3 筆, 還有 *DUPE*; 這些只算一條。*NO HIT*、*FILTERED* 的 ZOTU 也是存在的序列, 都算)。
     species: 通過 Identity 門檻 (IDENTITY_THRESHOLD) 的不同學名數。結果表 Stat 欄為空白的列才是
         通過門檻的代表列 (*DUPE* 是同一條 ZOTU 的其他比對, *FILTERED* 未達門檻, *NO HIT* 沒有比對);
         只數代表列的 Scientific_name, 去重, 並排除 BLAST 查不到物種名時的 "N/A" 與空值。
@@ -283,9 +285,9 @@ class AnalysisReport:
         counts = dict.fromkeys(SampleStatus, 0)
         for outcome in self.outcomes:
             counts[outcome.status] += 1
-        breakdown = ", ".join(f"{tr(status.value)} {count}" for status, count in counts.items())
+        breakdown = join_items(f"{tr(status.value)} {count}" for status, count in counts.items())
         lines = [
-            tr("共 {total} 個樣本: {breakdown}", total=len(self.outcomes), breakdown=breakdown)
+            tr("共 {total} 個樣本：{breakdown}", total=len(self.outcomes), breakdown=breakdown)
         ]
         for status in (SampleStatus.FAILED, SampleStatus.EMPTY):
             for outcome in self.outcomes:
@@ -301,7 +303,7 @@ class AnalysisReport:
         lines.extend(f"※ {warning}" for warning in self.warnings)
         lines.extend(f"・ {note}" for note in self.notes)
         if counts[SampleStatus.OK]:
-            lines.append(tr("結果位於: {path}", path=self.result_dir))
+            lines.append(tr("結果位於：{path}", path=self.result_dir))
         if counts[SampleStatus.FAILED]:
             lines.append(tr("失敗的詳細原因請看 app/logs/trim2sort.log"))
         return "\n".join(lines)
@@ -353,8 +355,8 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
     if not files:
         raise SamplePairingError(
             tr(
-                "資料夾內沒有序列檔 (支援的副檔名: {suffixes})。",
-                suffixes=", ".join(SEQUENCE_SUFFIXES),
+                "資料夾內沒有序列檔（支援的副檔名：{suffixes}）。",
+                suffixes=join_items(SEQUENCE_SUFFIXES),
             )
         )
 
@@ -363,12 +365,12 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
     for file in files:
         parts = _split_mate(file)
         if parts is None:
-            problems.append(tr("{name}: 檔名中找不到 R1 / R2 (或結尾的 _1 / _2)", name=file.name))
+            problems.append(tr("{name}：檔名中找不到 R1 / R2（或結尾的 _1 / _2）", name=file.name))
             continue
         prefix, mate, rest = parts
         mates = groups.setdefault((prefix, rest), {})
         if mate in mates:
-            problems.append(tr("{name}: 與 {other} 重複", name=file.name, other=mates[mate].name))
+            problems.append(tr("{name}：與 {other} 重複", name=file.name, other=mates[mate].name))
         mates[mate] = file
 
     samples: list[Sample] = []
@@ -377,23 +379,23 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
             only = next(iter(mates.values()))
             missing = "R2" if "1" in mates else "R1"
             problems.append(
-                tr("{name}: 找不到對應的 {missing} 檔", name=only.name, missing=missing)
+                tr("{name}：找不到對應的 {missing} 檔", name=only.name, missing=missing)
             )
             continue
         name = prefix.rstrip("._- ")
         if not name:
-            problems.append(tr("{name}: R1 / R2 標記之前沒有樣本名稱", name=mates["1"].name))
+            problems.append(tr("{name}：R1 / R2 標記之前沒有樣本名稱", name=mates["1"].name))
             continue
         samples.append(Sample(name=name, r1=mates["1"], r2=mates["2"]))
 
     names = [sample.name for sample in samples]
     for name in sorted({n for n in names if names.count(n) > 1}):
-        problems.append(tr("有多組檔案的樣本名稱都是「{name}」, 輸出會互相覆蓋", name=name))
+        problems.append(tr("有多組檔案的樣本名稱都是「{name}」，輸出會互相覆蓋", name=name))
 
     if problems:
         raise SamplePairingError(
             tr(
-                "以下檔案無法配成 R1 / R2, 請修正檔名或移出樣本資料夾後再分析:\n\n{problems}",
+                "以下檔案無法配成 R1 / R2，請修正檔名或移出樣本資料夾後再分析：\n\n{problems}",
                 problems="\n".join(problems),
             ),
             problems,
@@ -423,7 +425,7 @@ def prepare_output_folders(outputs_dir: Path) -> dict[str, Path]:
         extra = tr("\n… 另有 {extra} 個", extra=len(failed) - 10) if len(failed) > 10 else ""
         raise OutputFolderError(
             tr(
-                "以下檔案無法刪除, 請先關閉使用中的程式 (如 Excel) 再試:\n\n{files}",
+                "以下檔案無法刪除，請先關閉使用中的程式（如 Excel）再試：\n\n{files}",
                 files="\n".join(failed[:10]) + extra,
             )
         )
@@ -511,6 +513,44 @@ def database_files(database_dir: Path, selector: str) -> list[Path]:
     return [found[name] for name in sorted(found)]
 
 
+# 資料庫檔案總大小超過實體記憶體的這個比例就不預讀: 檔案快取放不下的話, 預讀只會讓硬碟白忙,
+# 並把其他程式的快取擠掉; 前面讀的還會被後面的擠出去, 比對時一樣要重讀。
+WARM_MEMORY_RATIO = 0.5
+
+
+def total_physical_memory() -> int | None:
+    """實體記憶體總量 (位元組); 取不到 (非 Windows 或呼叫失敗) 時回傳 None, 不當成 0"""
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = (
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        )
+
+    try:
+        status = MemoryStatus()
+        status.dwLength = ctypes.sizeof(MemoryStatus)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
+            return None
+        return int(status.ullTotalPhys) or None
+    except (AttributeError, OSError):
+        return None
+
+
+def should_warm(database_bytes: int, memory_bytes: int | None) -> bool:
+    """要不要預讀: 資料庫大小超過 WARM_MEMORY_RATIO 倍的實體記憶體就不預讀; 取不到記憶體時照常預讀"""
+    if memory_bytes is None:
+        return True
+    return database_bytes <= memory_bytes * WARM_MEMORY_RATIO
+
+
 def warm_database(
     files: Sequence[Path],
     cancel: threading.Event | None = None,
@@ -527,7 +567,7 @@ def warm_database(
         try:
             sizes[path] = path.stat().st_size
         except OSError as e:
-            logger.warning(tr("預讀略過 {name}: {error}", name=path.name, error=describe_error(e)))
+            logger.warning(tr("預讀略過 {name}：{error}", name=path.name, error=describe_error(e)))
     total = sum(sizes.values())
     done = 0
     last_report = time.monotonic()
@@ -549,7 +589,7 @@ def warm_database(
                     done += len(chunk)
                     notify()
         except OSError as e:
-            logger.warning(tr("預讀失敗 {name}: {error}", name=path.name, error=describe_error(e)))
+            logger.warning(tr("預讀失敗 {name}：{error}", name=path.name, error=describe_error(e)))
         if cancel is not None and cancel.is_set():
             break
     notify(force=True)
@@ -706,6 +746,11 @@ def build_result_table(blast: pd.DataFrame, reads: pd.DataFrame) -> pd.DataFrame
 TOP_SPECIES_COUNT = 5
 
 
+def count_zotus(table: pd.DataFrame) -> int:
+    """結果表有幾條 ZOTU: OTU 欄的不重複值個數 (一條 ZOTU 可以有多列; 空值不算)"""
+    return int(table["OTU"].nunique())
+
+
 def summarize_result(
     table: pd.DataFrame, table_zh: pd.DataFrame | None = None
 ) -> tuple[int, tuple[SpeciesShare, ...]]:
@@ -825,7 +870,7 @@ class NGSProcessor:
         Raises:
             TaskCancelled: 使用者取消 / Cancelled by the user.
         """
-        logger.info(tr("開始 NGS 分析 (共 {count} 個樣本)", count=len(samples)))
+        logger.info(tr("開始 NGS 分析（共 {count} 個樣本）", count=len(samples)))
         methods: tuple[Callable[[SampleFiles], None], ...] = (
             self._trim_primers,
             self._merge_pairs,
@@ -851,7 +896,7 @@ class NGSProcessor:
             label = tr(marked_label)
             logger.info(
                 tr(
-                    "步驟 {number}/{total}: {label} (共 {count} 個樣本)",
+                    "步驟 {number}/{total}：{label}（共 {count} 個樣本）",
                     number=number,
                     total=len(steps),
                     label=label,
@@ -870,7 +915,7 @@ class NGSProcessor:
                     _report_progress(
                         report,
                         tr(
-                            "步驟 {number}/{total} {label}: {name}",
+                            "步驟 {number}/{total} {label}：{name}",
                             number=number,
                             total=len(steps),
                             label=label,
@@ -887,16 +932,16 @@ class NGSProcessor:
                     active.remove(files)
                 except Exception as e:
                     # 完整的錯誤與 stack 寫進 log; 總結裡只放一行原因
-                    logger.exception(tr("{name}: 步驟「{label}」失敗", name=name, label=label))
+                    logger.exception(tr("{name}：步驟「{label}」失敗", name=name, label=label))
                     stopped[name] = SampleOutcome(
                         name,
                         SampleStatus.FAILED,
-                        tr("步驟「{label}」: {error}", label=label, error=describe_error(e)),
+                        tr("步驟「{label}」：{error}", label=label, error=describe_error(e)),
                     )
                     active.remove(files)
             logger.info(
                 tr(
-                    "步驟 {number}/{total}: {label} 耗時 {elapsed:.1f} 秒",
+                    "步驟 {number}/{total}：{label} 耗時 {elapsed:.1f} 秒",
                     number=number,
                     total=len(steps),
                     label=label,
@@ -961,7 +1006,7 @@ class NGSProcessor:
         self._log_trimming_counts(files.sample.name, files.trim_report)
         self._require_output(
             files.trimmed_r1,
-            tr("修剪後沒有任何 read: 找不到 Primer, 請確認 Primer 設定與樣本是否相符"),
+            tr("修剪後沒有 read：找不到 Primer"),
         )
 
     def _log_trimming_counts(self, sample_name: str, json_report: Path) -> None:
@@ -985,7 +1030,7 @@ class NGSProcessor:
         except (OSError, ValueError, KeyError) as e:
             logger.warning(
                 tr(
-                    "無法讀取 cutadapt 報告, 未取得丟棄數量: {path} ({error})",
+                    "無法讀取 cutadapt 報告，未取得丟棄數量：{path} ({error})",
                     path=json_report,
                     error=e,
                 )
@@ -993,8 +1038,8 @@ class NGSProcessor:
             return
         logger.info(
             tr(
-                "{sample} cutadapt: 輸入 {total} 對, 保留 {kept} 對; "
-                "丟棄 {too_short} 對 (修剪後長度為 0), {untrimmed} 對 (找不到 primer)",
+                "{sample} cutadapt：輸入 {total} 對，保留 {kept} 對；"
+                "丟棄 {too_short} 對（修剪後長度為 0），{untrimmed} 對（找不到 primer）",
                 sample=sample_name,
                 total=total,
                 kept=kept,
@@ -1102,7 +1147,7 @@ class NGSProcessor:
             self._require_output(
                 denoised,
                 tr(
-                    "沒有任何 ZOTU: 沒有序列重複出現達 {minsize} 次 (讀數太少)",
+                    "沒有任何 ZOTU：沒有序列重複出現達 {minsize} 次（讀數太少）",
                     minsize=UNOISE_MINSIZE,
                 ),
             )
@@ -1197,13 +1242,13 @@ class NGSProcessor:
                 table_zh.style.apply(highlight_row, axis=1).to_excel(
                     writer, index=False, sheet_name="Sheet1"
                 )
-        logger.info(tr("已輸出結果: {name}", name=files.xlsx.name))
+        logger.info(tr("已輸出結果：{name}", name=files.xlsx.name))
         names = table.loc[table["Stat"].fillna("") == "", "Scientific_name"].astype(str)
         no_hit_reads, top_species = summarize_result(table, table_zh)
         self._results[files.sample.name] = SampleOutcome(
             files.sample.name,
             SampleStatus.OK,
-            otus=len(table),
+            otus=count_zotus(table),
             species=len(set(names) - {"", "N/A", "nan"}),
             reads=int(table["Reads"].sum()),
             result_file=files.xlsx_zh if self.reference is not None else files.xlsx,
@@ -1266,13 +1311,13 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
         raise fail(
             "samples",
             tr("資料夾不存在"),
-            tr("樣本資料夾不存在, 請重新選擇: {path}", path=samples_dir),
+            tr("樣本資料夾不存在，請重新選擇：{path}", path=samples_dir),
         )
     if not outputs_dir.is_dir():
         raise fail(
             "outputs",
             tr("資料夾不存在"),
-            tr("輸出資料夾不存在, 請重新選擇: {path}", path=outputs_dir),
+            tr("輸出資料夾不存在，請重新選擇：{path}", path=outputs_dir),
         )
     # 清空輸出時會刪掉各步驟子資料夾; 樣本放在輸出資料夾或其中一個子資料夾內就會被刪到
     if samples_dir.resolve() == outputs_dir.resolve() or any(
@@ -1282,8 +1327,9 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
             "outputs",
             tr("輸出資料夾不可用"),
             tr(
-                "輸出資料夾與樣本資料夾相同, 或樣本位於會被清除的子資料夾內。"
-                "分析開始時會清除輸出資料夾內的流程子資料夾, 請改選其他輸出資料夾: {path}",
+                "輸出資料夾不可用，請改選其他資料夾\n"
+                "輸出資料夾與樣本資料夾相同，或樣本位於會被清除的子資料夾內。"
+                "分析開始時會清除輸出資料夾內的流程子資料夾：{path}",
                 path=outputs_dir,
             ),
         )
@@ -1294,7 +1340,7 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
         raise fail("samples", tr("樣本檔案無法配對"), str(e)) from e
     except OSError as e:
         raise fail(
-            "samples", tr("無法讀取樣本資料夾"), tr("無法讀取樣本資料夾: {error}", error=e)
+            "samples", tr("無法讀取樣本資料夾"), tr("無法讀取樣本資料夾：{error}", error=e)
         ) from e
 
     explicit = {name: path for name, path in request.tool_overrides.items() if path}
@@ -1310,7 +1356,7 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
             "database",
             tr("找不到資料庫"),
             tr(
-                "在資料庫資料夾中找不到 {name}:\n{directory}\n請重新選擇資料庫。",
+                "在資料庫資料夾中找不到 {name}：\n{directory}\n請重新選擇資料庫。",
                 name=database_name,
                 directory=database_dir,
             ),

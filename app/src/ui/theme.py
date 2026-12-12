@@ -226,10 +226,9 @@ QFrame#Rail {{ background: {t.SIDEBAR}; border: none; border-right: {border}px s
 QFrame#Rail QLabel {{ background: transparent; }}
 
 /* log panel */
-#LogPanel {{ background: {t.BG}; border-top: {border}px solid {t.EDGE}; }}
+#LogPanel {{ background: {t.LOG_BG}; border-top: {border}px solid {t.EDGE}; }}
 #LogPanel QLabel[role="title"] {{ {_font("body")} font-weight: 700; }}
-#LogPanel QPlainTextEdit {{ background: {t.LOG_BG}; border: {border}px solid {t.EDGE}; border-radius: {RADIUS["panel"]}px;
-    padding: {t.SPACE["xs"]}px {t.SPACE["sm"]}px; }}
+#LogPanel QPlainTextEdit {{ background: {t.LOG_BG}; border: none; padding: 0; }}
 
 /* scroll bars */
 QScrollBar:vertical {{ background: transparent; width: {SIZE["scrollbar_w"]}px; margin: 0; }}

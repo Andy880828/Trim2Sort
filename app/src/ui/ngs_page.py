@@ -6,6 +6,7 @@ and the run request.
 """
 
 from collections.abc import Callable
+import contextlib
 from enum import StrEnum
 from pathlib import Path
 import threading
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import QWidget
 from src.ngs import (
     NGS_STEPS,
     NGS_TOOLS,
+    WARM_MEMORY_RATIO,
     AnalysisReport,
     NGSConfig,
     NGSRequest,
@@ -30,6 +32,8 @@ from src.ngs import (
     pair_samples,
     prepare_ngs_run,
     scan_databases,
+    should_warm,
+    total_physical_memory,
     warm_database,
 )
 from src.ui.analysis import (
@@ -44,6 +48,7 @@ from src.ui.analysis import (
 from src.ui.fish_lines import Mood, Say, line_text
 from src.ui.page_base import Shell
 from src.ui.paint import BadgeState
+from src.ui.results_view import common_suffix
 from src.ui.settings_dialog import (
     PRIMER_MIFISH,
     SettingsDialog,
@@ -59,7 +64,7 @@ from src.utils.tools import find_tool
 logger = get_logger(__name__)
 
 SUMMARY_FORMAT = "{primer} · Q{quality} · ≥{length} bp"  # 參數列與標頭的設定摘要 (純格式字串)
-# 里程碑的標籤 (規格 §5): 步驟字母 → 短名稱; 完整名稱取自 NGS_STEPS
+# 里程碑的標籤: 步驟字母 → 短名稱; 完整名稱取自 NGS_STEPS
 SHORT_LABELS = {
     "A": N_("Primer"),
     "B": N_("合併"),
@@ -74,12 +79,18 @@ SHORT_LABELS = {
 BLAST_LETTER = "H"  # 預讀要等的步驟 (BLAST 比對)
 
 
+def _after_name(filename: str, sample: str) -> str:
+    """檔名中樣本名稱之後的部分 (例如 _R1_001.fastq.gz); 檔名不是以樣本名稱開頭時用完整檔名"""
+    return filename[len(sample) :] if filename.startswith(sample) else filename
+
+
 class WarmState(StrEnum):
     """BLAST 資料庫預讀的狀態"""
 
     IDLE = "idle"  # 沒有可預讀的資料庫 (還沒選好)
     WARMING = "warming"
     DONE = "done"  # 讀完、被取消或失敗 (失敗只記 log, 不影響分析)
+    SKIPPED = "skipped"  # 資料庫比記憶體大, 預讀沒有意義而略過 (第一次比對仍會久一點)
 
 
 class _WarmSignals(QObject):
@@ -139,7 +150,7 @@ class NgsPage(AnalysisPage):
         row.path_field.setPlaceholderText(tr("尚未選擇"))
         self._preferred_selector = ""
         self.choice_row = StepRow(
-            None, tr("使用的資料庫"), kind="drop", placeholder=tr("先選擇資料庫資料夾")
+            None, tr("使用的資料庫"), kind="drop", placeholder=tr("先選資料庫資料夾")
         )
         assert self.choice_row.dropdown is not None
         self.db_combo = self.choice_row.dropdown
@@ -180,17 +191,21 @@ class NgsPage(AnalysisPage):
         wanted = self._preferred_selector or (combo.currentText() if combo.isEnabled() else "")
         self._preferred_selector = ""
         self._database_ready, self._database_reason = False, ""
-        feedback = NO_FEEDBACK
+        feedback = (
+            Feedback(FeedbackKind.MUTED, tr("資料夾裡要有 BLAST 資料庫（.nal 或 .ndb）"))
+            if not text
+            else NO_FEEDBACK
+        )
         mark_field = True
         names: list[str] = []
         if text and not Path(text).is_dir():
-            self._database_reason = tr("資料夾不存在, 請重新選擇")
+            self._database_reason = tr("資料夾不存在，請重新選擇")
             feedback = Feedback(FeedbackKind.ERROR, self._database_reason)
         elif text:
             try:
                 names = sorted(scan_databases(Path(text)))
             except OSError as error:
-                self._database_reason = tr("無法讀取資料夾: {error}", error=error)
+                self._database_reason = tr("無法讀取資料夾：{error}", error=error)
                 feedback = Feedback(FeedbackKind.ERROR, self._database_reason)
             else:
                 if not names:
@@ -199,7 +214,7 @@ class NgsPage(AnalysisPage):
                 elif not has_taxdb(Path(text)):
                     feedback = Feedback(
                         FeedbackKind.WARNING,
-                        tr("找不到 taxdb.btd / taxdb.bti, 結果的學名會是 N/A"),
+                        tr("找不到 taxdb.btd / taxdb.bti，結果的學名會是 N/A"),
                     )
                 else:
                     feedback = Feedback(
@@ -212,6 +227,9 @@ class NgsPage(AnalysisPage):
         self._database_ready = bool(names)
         self.database_row.set_feedback(feedback, mark_field=mark_field)
         self._maybe_warm()
+
+    def samples_hint(self) -> str:
+        return tr("放成對的 R1、R2 FASTQ")
 
     def missing_database(self) -> bool:
         return not self._database_ready
@@ -255,21 +273,49 @@ class NgsPage(AnalysisPage):
     ) -> None:
         if previous is not None:
             previous.join()
+        skipped = False
         try:
             files = database_files(Path(key[0]), key[1])
             if files and not cancel.is_set():
-                warm_database(files, cancel)
+                skipped = not self._worth_warming(files, key[1])
+                if not skipped:
+                    warm_database(files, cancel)
         except Exception:
-            logger.exception(tr("BLAST 資料庫預讀失敗 (不影響分析): {name}", name=key[1]))
+            logger.exception(tr("BLAST 資料庫預讀失敗（不影響分析）：{name}", name=key[1]))
         try:
-            self._warm_signals.done.emit(key)
+            self._warm_signals.done.emit((key, skipped))
         except RuntimeError:
             return  # 頁面已銷毀
 
+    @staticmethod
+    def _worth_warming(files: list[Path], name: str) -> bool:
+        """資料庫比實體記憶體的一定比例還大就不預讀 (判斷見 should_warm); 結果寫一行 log"""
+        size = 0
+        for path in files:
+            with contextlib.suppress(OSError):
+                size += path.stat().st_size
+        memory = total_physical_memory()
+        worth = should_warm(size, memory)
+        gib = 1024**3
+        if memory is None:
+            logger.info(tr("取不到實體記憶體大小，照常預讀資料庫：{name}", name=name))
+        elif not worth:
+            logger.info(
+                tr(
+                    "資料庫 {name} 共 {size:.1f} GB，超過實體記憶體 {memory:.1f} GB 的 {percent}%，略過預讀",
+                    name=name,
+                    size=size / gib,
+                    memory=memory / gib,
+                    percent=round(WARM_MEMORY_RATIO * 100),
+                )
+            )
+        return worth
+
     @Slot(object)
-    def _on_warm_done(self, key: object) -> None:
+    def _on_warm_done(self, payload: object) -> None:
+        key, skipped = cast("tuple[tuple[str, str], bool]", payload)
         if key == self._warm_key and self._warm_state is WarmState.WARMING:
-            self._warm_state = WarmState.DONE
+            self._warm_state = WarmState.SKIPPED if skipped else WarmState.DONE
             self._publish()
 
     def cancel_warm(self) -> None:
@@ -285,7 +331,7 @@ class NgsPage(AnalysisPage):
     def say_context(self) -> Say | None:
         """BLAST 步驟且預讀還沒完成: 蝦虎先講第一次比對要讀資料庫 (H-2)"""
         info = self._info
-        if info is None or self._warm_state is not WarmState.WARMING:
+        if info is None or self._warm_state not in (WarmState.WARMING, WarmState.SKIPPED):
             return None
         if self._steps[min(info.step, len(self._steps) - 1)].letter != BLAST_LETTER:
             return None
@@ -300,21 +346,30 @@ class NgsPage(AnalysisPage):
             problems = error.problems
             text = problems[0]
             if len(problems) > 1:
-                text += tr(", 另有 {extra} 個問題", extra=len(problems) - 1)
+                text += tr("，另有 {extra} 個問題", extra=len(problems) - 1)
             return SampleScan(
                 None,
                 Feedback(
                     FeedbackKind.ERROR,
                     text,
-                    tuple((problem,) for problem in problems),
+                    # 只有一筆時展開後是同一句話, 不放連結
+                    tuple((problem,) for problem in problems) if len(problems) > 1 else (),
                     toggle_text=tr("查看全部"),
                 ),
                 tr("樣本檔案無法配對"),
             )
         except OSError as error:
-            text = tr("無法讀取樣本資料夾: {error}", error=error)
+            text = tr("無法讀取樣本資料夾：{error}", error=error)
             return SampleScan(None, Feedback(FeedbackKind.ERROR, text), tr("無法讀取樣本資料夾"))
-        rows = tuple((s.name, s.r1.name, s.r2.name) for s in samples)
+        suffix = common_suffix([s.name for s in samples])  # 與結果頁同一套規則
+        rows = tuple(
+            (
+                s.name[: -len(suffix)] if suffix else s.name,
+                _after_name(s.r1.name, s.name),
+                _after_name(s.r2.name, s.name),
+            )
+            for s in samples
+        )
         return SampleScan(
             len(samples),
             Feedback(
@@ -322,17 +377,18 @@ class NgsPage(AnalysisPage):
                 tr("找到 {count} 個樣本", count=len(samples)),
                 rows,
                 (tr("樣本"), "R1", "R2"),
+                detail_note=tr("樣本名稱共同後綴 {suffix}", suffix=suffix) if suffix else "",
             ),
         )
 
     def outputs_note(self, folder: Path, sample_count: int | None) -> Feedback:
         try:
             if find_previous_outputs(folder):
-                return Feedback(FeedbackKind.WARNING, tr("已有上次的結果, 開始分析時會清除"))
+                return Feedback(FeedbackKind.WARNING, tr("已有上次的結果，開始分析時會清除"))
             if not any(folder.iterdir()):
                 return Feedback(FeedbackKind.MUTED, tr("資料夾是空的"))
         except OSError as error:
-            return Feedback(FeedbackKind.ERROR, tr("無法讀取資料夾: {error}", error=error))
+            return Feedback(FeedbackKind.ERROR, tr("無法讀取資料夾：{error}", error=error))
         return NO_FEEDBACK
 
     # --- 記住的欄位 ---

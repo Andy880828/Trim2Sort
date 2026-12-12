@@ -31,6 +31,6 @@ def reverse_complement(seq: str) -> str:
     invalid = sorted(set(upper) - IUPAC_BASES)
     if invalid:
         raise ValueError(
-            tr("序列含有無法辨識的字元 {chars!r}: {seq}", chars="".join(invalid), seq=seq)
+            tr("序列含有無法辨識的字元 {chars!r}：{seq}", chars="".join(invalid), seq=seq)
         )
     return upper.translate(_COMPLEMENT)[::-1]

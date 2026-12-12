@@ -49,6 +49,9 @@ CONTROL_EDGE = "#3A3D45"  # 按鈕框、未到步驟框、捲軸; 1.6 (按鈕靠
 INPUT_EDGE = "#6E7480"  # 欄位 hover 框; 對 PANEL 3.6 (非文字 3:1)
 CONTROL_HOVER = "#2C2F36"  # 次要按鈕與 ghost hover
 CONTROL_PRESS = "#33363D"  # 次要按鈕 pressed
+DISABLED_FILL_ON_RAISED = (
+    "#30343B"  # 停用的主要按鈕放在 RAISED 底 (設定對話框) 時的底色, 讓它看得出是按鈕
+)
 NAV_HOVER = "#1A1B1F"  # 側邊欄項目 hover
 ROW_HOVER = "#202227"  # 結果表列 hover
 MENU_EDGE = "#3A3E46"  # 選單外框
@@ -77,6 +80,9 @@ TYPE: dict[str, TypeStyle] = {
         13, 400, 18
     ),  # 回饋行、提示、狀態說明、表格內文 (需要被讀懂的句子一律 13)
     "meta": TypeStyle(12, 400, 16),  # 標籤型短字: 路徑、百分比、頁尾
+    "doc_h1": TypeStyle(18, 700, 26),  # 說明文件的標題
+    "doc_h2": TypeStyle(15, 700, 22),
+    "doc_h3": TypeStyle(14, 700, 20),
     "section": TypeStyle(12, 400, 16),  # 區段標題、側邊欄模式標題
     "table_head": TypeStyle(12, 400, 32),  # 結果表表頭
     "table_body": TypeStyle(13, 400, 32),  # 結果表內文
@@ -121,7 +127,7 @@ RADIUS = {
 SIZE = {
     "window_default_w": 1040,
     "window_default_h": 660,
-    "window_min_w": 900,  # 低於 860 就要做「側邊欄縮成 56 寬圖示條」(規格 §1), 目前不需要
+    "window_min_w": 900,  # 低於 860 就要做「側邊欄縮成 56 寬圖示條」, 目前不需要
     "window_min_h": 540,
     "screen_fraction_pct": 96,  # 螢幕可用區較小時, 視窗取可用區的百分比
     # 側邊欄
@@ -155,7 +161,7 @@ SIZE = {
     "bubble_tail": 6,
     "bubble_pad_x": 12,
     "bubble_pad_y": 8,
-    "bubble_max_lines": 5,
+    "bubble_max_lines": 6,  # 最長的彩蛋句 (英文保留中文團名) 需要 6 行
     "bubble_tail_min_pct": 15,  # 尾巴 x 限制在泡泡寬的 15%-85%
     "bubble_tail_max_pct": 85,
     "goby_head_pct": 80,  # 蝦虎頭部 x = 圖寬 80% 處
@@ -212,12 +218,12 @@ SIZE = {
     "menu_sep_h": 9,
     "menu_note_h": 24,
     "menu_gap": 4,  # 選單與觸發鈕的間距
-    # 里程碑與每樣本進度 (規格 §5)
+    # 里程碑與每樣本進度
     "badge_d": 20,
     "cell_h": 6,
     "cell_gap": 3,
     "cell_max": 24,  # 超過此樣本數改成連續進度條
-    # 分析頁列樣板 (規格 §3; 含 panel 的 1px 外框, 位置都以面板外緣起算)
+    # 分析頁列樣板 (含 panel 的 1px 外框, 位置都以面板外緣起算)
     "row_h": 60,  # 步驟列
     "row_h_compact": 52,
     "set_row_h": 48,  # 設定列 (參數、對照表)
@@ -231,14 +237,14 @@ SIZE = {
     "row_fb_icon": 12,  # 回饋行圖示
     "row_fb_icon_gap": 6,  # 圖示到回饋文字
     "row_link_gap": 10,  # 回饋文字到連結
-    "row_path_gap": 12,  # 路徑值右緣到「選擇」左緣
+    "row_path_gap": 6,  # 路徑欄右緣到「選擇」左緣 (欄內距 6, 所以路徑文字右緣到按鈕是 12)
     "row_drop_right": 40,  # 下拉值右緣距面板右緣
     "row_drop_arrow": 34,  # 下拉上下箭頭左緣距面板右緣
     "row_chev_right": 32,  # 參數列右箭頭左緣距面板右緣
     "row_val_gap": 22,  # 路徑值與回饋行之間最少的空隙
     "row_fb_share_pct": 55,  # 回饋行最多佔標題區右側空間的比例 (其餘給路徑值)
     "set_btn_gap": 8,  # 設定列按鈕之間
-    "set_status_gap": 4,  # 對照表狀態與按鈕之間
+    "set_status_gap": 12,  # 對照表狀態與按鈕之間
     "set_status_dot": 6,  # 對照表狀態點直徑
     "set_status_dot_gap": 6,  # 狀態點到文字
     "section_h": 16,  # 區段標題行高
@@ -261,7 +267,7 @@ SIZE = {
     "list_gap": 12,  # 清單距列下緣
     "toast_max_w": 360,
     "table_row_h": 32,
-    # 設定對話框 (規格 settings.png)
+    # 設定對話框
     "dialog_w": 560,
     "dialog_title_h": 52,
     "dialog_pad": 16,
@@ -274,10 +280,11 @@ SIZE = {
     "dialog_top_pad": 8,  # 標題列到第一個區段標題
     "dialog_group_gap": 16,  # 兩個區段之間
     "dialog_number_w": 64,
+    "dialog_window_gap": 24,  # 對話框上下緣至少離主視窗邊緣這麼遠
     "dialog_max_h": 545,  # 舊螢幕的可用高度: 對話框不可更高
 }
 
-# 結果分頁 (規格 §10 與 §10.1; results_view.py 專用, 其餘尺寸沿用 SIZE / SPACE / TYPE)
+# 結果分頁 (results_view.py 專用, 其餘尺寸沿用 SIZE / SPACE / TYPE)
 RESULTS = {
     "row_h_compact": 30,  # 緊湊模式的列高 (一般用 SIZE["table_row_h"])
     "narrow_below": 700,  # 表格寬低於此: OTU 與物種合欄, 列按鈕改圖示鈕
@@ -285,8 +292,9 @@ RESULTS = {
     "status_dot": 7,  # 狀態點直徑
     "status_text_x": 14,  # 狀態點左緣到文字
     "status_gap": 16,  # 狀態文字到樣本欄
-    "sample_min": 90,  # 樣本欄寬下限 / 上限 (規格 §10.1)
+    "sample_min": 90,  # 樣本欄寬下限 / 上限
     "sample_max": 200,
+    "top_min": 190,  # 物種欄最小寬: 容得下「A. wuyiensis 46% +2」, 不夠時先縮樣本欄
     "sample_pad": 16,  # 最長顯示名之外多留的寬
     "sample_elide_gap": 12,  # 樣本名省略時距欄右緣
     "num_gap": 24,  # 數字欄 (OTU、物種) 之間的最小空隙
@@ -332,7 +340,7 @@ RESULTS = {
     "bar_icon_gap": 8,  # 資料夾圖示到路徑
 }
 
-# 里程碑 (規格 §5)
+# 里程碑
 MILESTONE = {
     "done_r": 10,
     "now_r": 11,
@@ -367,10 +375,16 @@ MOTION_MS = {
     "toast_out": 200,
     "hover": 100,  # 主要按鈕 hover 換色
     "bubble": 200,  # 蝦虎換神情、泡泡換句 (交叉淡化)
+    "goby_bounce": 180,  # 點蝦虎: 整隻往上彈再回原位
     "menu_in": 120,
     "menu_out": 80,
     "track_fill": 240,  # 步驟前進: 軌道填滿、總進度線、樣本格換色
     "halo": 1600,  # 光暈呼吸一個來回
 }
+# 點蝦虎的小動作 (使用者明確要求的例外: 其餘地方角色不因點擊而反應)
+GOBY_REACT_HOLD_MS = (
+    500  # 換成「張嘴回望」的神情維持多久 (系統關閉動畫時仍會換神情, 只是不位移、不淡化)
+)
+GOBY_BOUNCE_PX = 4  # 往上彈的距離
 MENU_SCALE_FROM = 0.97  # 選單出現的起始縮放
 HALO_MIN_OPACITY = 0.4  # 光暈呼吸最低不透明度

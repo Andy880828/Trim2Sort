@@ -8,11 +8,12 @@ Sidebar: logo, mode title, navigation items, mode switch entry, goby companion z
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QColor,
     QEnterEvent,
     QImage,
+    QMouseEvent,
     QPainter,
     QPaintEvent,
     QPen,
@@ -168,16 +169,39 @@ class Placement:
 
 
 class CompanionZone(QWidget):
-    """側邊欄底部的蝦虎與泡泡 (規格 §6): 蝦虎水平置中、石頭底邊貼齊底線上 12px, 泡泡在牠上方置中
+    """側邊欄底部的蝦虎與泡泡: 蝦虎水平置中、石頭底邊貼齊底線上 12px, 泡泡在牠上方置中
 
     換神情與換句用 200ms 交叉淡化。版面公式集中在 placement(), 繪製與測試都從這裡取值。
+
+    點蝦虎 (使用者明確要求的例外, 其餘地方角色不因點擊而反應): 換成「張嘴回望」(cancelling 神情)
+    維持 GOBY_REACT_HOLD_MS 再回到原本的神情, 同時整隻 (連石頭) 往上彈 GOBY_BOUNCE_PX 再回原位;
+    泡泡不動。反應進行中再點不重複觸發 (不排隊)。換句由頁面決定, 這裡只發 clicked。
     """
+
+    clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._say: Say | None = None
         self._old: Say | None = None
         self._t = 1.0
+        self._reacting = False
+        self._react_t = 0.0  # 0 是原神情, 1 是張嘴回望
+        self._bounce = 0.0
+        self._react_hold = QTimer(self)
+        self._react_hold.setSingleShot(True)
+        self._react_hold.timeout.connect(self._end_react)
+        self._react_anim = QVariantAnimation(self)
+        self._react_anim.setStartValue(0.0)
+        self._react_anim.setEndValue(1.0)
+        self._react_anim.valueChanged.connect(self._on_react_step)
+        self._bounce_anim = QVariantAnimation(self)
+        self._bounce_anim.setEasingCurve(theme.OUT_CUBIC)
+        self._bounce_anim.setStartValue(0.0)
+        self._bounce_anim.setKeyValueAt(0.5, 1.0)
+        self._bounce_anim.setEndValue(0.0)
+        self._bounce_anim.valueChanged.connect(self._on_bounce_step)
+        self.setMouseTracking(True)
         self._fish_w = SIZE["goby_w"]
         self._anim = QVariantAnimation(self)
         self._anim.setEasingCurve(theme.OUT_CUBIC)
@@ -210,6 +234,12 @@ class CompanionZone(QWidget):
         """換神情與句子 (相同內容不動作)"""
         if self._say is not None and (say.mood, say.text) == (self._say.mood, self._say.text):
             return
+        # 淡化到一半被打斷: 舊句 (這次的 _old) 從目前看得到的不透明度接著淡出, 不跳回全不透明
+        resume = (
+            (1.0 - self._t)
+            if self._old is not None and self._anim.state() == QVariantAnimation.State.Running
+            else 0.0
+        )
         self._anim.stop()
         self._old = self._say
         self._say = say
@@ -217,8 +247,9 @@ class CompanionZone(QWidget):
         if ms == 0:
             self._on_done()
             return
-        self._t = 0.0
-        self._anim.setDuration(ms)
+        self._t = resume
+        self._anim.setStartValue(resume)
+        self._anim.setDuration(max(1, round(ms * (1.0 - resume))))
         self._anim.start()
 
     def _on_step(self, value: object) -> None:
@@ -247,18 +278,99 @@ class CompanionZone(QWidget):
         tail = min(high, max(low, (head_x - bx) / bw))
         return Placement(fish, QRectF(bx, by, bw, bh), tail)
 
-    def _paint_say(self, painter: QPainter, say: Say, opacity: float) -> None:
-        place = self.placement(say)
-        painter.setOpacity(opacity)
-        art = paint.fish_art()
-        width = float(self._fish_w)
-        origin_x = (self.width() - width) / 2
-        origin_y = self.height() - SIZE["goby_bottom"] - width * art.aspect
-        paint.fish(painter, origin_x, origin_y, width, say.mood)
-        max_w = float(self.width() - 2 * SIZE["sidebar_pad"])
-        paint.bubble(
-            painter, place.bubble.x(), place.bubble.y(), max_w, say.text, "down", place.tail
-        )
+    # --- 點擊 ---
+
+    def _fish_rect(self) -> QRectF:
+        return self.placement(self._say).fish if self._say is not None else QRectF()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        over = self._fish_rect().contains(event.position())
+        self.setCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._fish_rect().contains(
+            event.position()
+        ):
+            self.click()
+        super().mouseReleaseEvent(event)
+
+    def click(self) -> None:
+        """蝦虎被點 (滑鼠點到牠身上, 測試也直接呼叫): 做表情與小動作, 並通知外殼 (換句由頁面決定)"""
+        self.react()
+        self.clicked.emit()
+
+    def react(self) -> None:
+        """換成張嘴回望一小段時間並彈一下; 反應進行中不重複觸發"""
+        if self._reacting or self._say is None:
+            return
+        self._reacting = True
+        fade = theme.motion_ms("bubble")
+        self._react_anim.stop()
+        self._react_anim.setDuration(max(1, fade))
+        if fade == 0:
+            self._react_t = 1.0  # 系統關閉動畫: 只換表情, 不淡化、不位移
+        else:
+            self._react_anim.setDirection(QVariantAnimation.Direction.Forward)
+            self._react_anim.start()
+            self._bounce_anim.stop()
+            self._bounce_anim.setDuration(theme.motion_ms("goby_bounce"))
+            self._bounce_anim.start()
+        self._react_hold.start(tokens.GOBY_REACT_HOLD_MS)
+        self.update()
+
+    @property
+    def reacting(self) -> bool:
+        return self._reacting
+
+    def _end_react(self) -> None:
+        if theme.motion_ms("bubble") == 0:
+            self._finish_react()
+            return
+        self._react_anim.stop()
+        self._react_anim.setDirection(QVariantAnimation.Direction.Backward)
+        self._react_anim.setDuration(theme.motion_ms("bubble"))
+        self._react_anim.finished.connect(self._finish_react_once)
+        self._react_anim.start()
+
+    def _finish_react_once(self) -> None:
+        self._react_anim.finished.disconnect(self._finish_react_once)
+        self._finish_react()
+
+    def _finish_react(self) -> None:
+        self._reacting = False
+        self._react_t = 0.0
+        self.update()
+
+    def _on_react_step(self, value: object) -> None:
+        if isinstance(value, float):
+            self._react_t = value
+            self.update()
+
+    def _on_bounce_step(self, value: object) -> None:
+        if isinstance(value, float):
+            self._bounce = value
+            self.update()
+
+    # --- 繪製 ---
+
+    def _fish_layers(self) -> list[tuple[Mood, float]]:
+        """蝦虎各層 (神情, 不透明度): 換句的交叉淡化, 或點擊反應的神情淡入淡出; 同神情不疊兩層"""
+        assert self._say is not None
+        if self._reacting:
+            base = self._say.mood
+            if base is Mood.CANCELLING:
+                return [(base, 1.0)]
+            return [(base, 1 - self._react_t), (Mood.CANCELLING, self._react_t)]
+        if self._old is not None and self._old.mood is not self._say.mood:
+            return [(self._old.mood, 1 - self._t), (self._say.mood, self._t)]
+        return [(self._say.mood, 1.0)]
+
+    def _bubble_layers(self) -> list[tuple[Say, float]]:
+        assert self._say is not None
+        if self._old is not None and self._old.text != self._say.text:
+            return [(self._old, 1 - self._t), (self._say, self._t)]
+        return [(self._say, 1.0)]
 
     def paintEvent(self, event: QPaintEvent) -> None:
         if self._say is None:
@@ -266,11 +378,21 @@ class CompanionZone(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        if self._old is not None:
-            self._paint_say(painter, self._old, 1 - self._t)
-            self._paint_say(painter, self._say, self._t)
-        else:
-            self._paint_say(painter, self._say, 1.0)
+        art = paint.fish_art()
+        width = float(self._fish_w)
+        origin_x = (self.width() - width) / 2
+        origin_y = self.height() - SIZE["goby_bottom"] - width * art.aspect
+        lift = tokens.GOBY_BOUNCE_PX * self._bounce
+        for mood, opacity in self._fish_layers():
+            painter.setOpacity(opacity)
+            paint.fish(painter, origin_x, origin_y - lift, width, mood)
+        max_w = float(self.width() - 2 * SIZE["sidebar_pad"])
+        for say, opacity in self._bubble_layers():
+            place = self.placement(say)
+            painter.setOpacity(opacity)
+            paint.bubble(
+                painter, place.bubble.x(), place.bubble.y(), max_w, say.text, "down", place.tail
+            )
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)

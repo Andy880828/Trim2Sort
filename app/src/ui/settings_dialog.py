@@ -4,7 +4,7 @@ NGS settings dialog: primers, thresholds and tool paths.
 
 設定只在這次執行有效 (不記住)。對話框不直接改 NGSConfig, 確定後由頁面讀 values() 套用。
 驗證沿用 ngs.validate_config_values, 輸入時即時檢查, 錯誤顯示在對應欄位下方, 有錯時「確定」停用。
-外觀: 深色、無框、分組面板 (規格 settings.png); 高度不超過舊螢幕可用高度 (SIZE["dialog_max_h"])。
+外觀: 深色、無框、分組面板; 高度不超過舊螢幕可用高度 (SIZE["dialog_max_h"])。
 """
 
 from collections.abc import Mapping
@@ -88,7 +88,7 @@ def tool_state(text: str, auto_path: str) -> str:
 
 
 class _Scrim(QWidget):
-    """對話框開著時蓋在主視窗上的半透明遮罩 (規格 §4.1 SCRIM)"""
+    """對話框開著時蓋在主視窗上的半透明遮罩 (SCRIM)"""
 
     def __init__(self, window: QWidget) -> None:
         super().__init__(window)
@@ -198,7 +198,9 @@ class SettingsDialog(QDialog):
         self.title_label = QLabel(tr("NGS 設定"))
         set_role(self.title_label, "title")
         self.close_button = IconButton("x", tr("取消"))
-        self.close_button.setToolTip("")  # 不在 tooltip 允許清單 (規格 §8); 名稱只給無障礙
+        self.close_button.setToolTip(
+            ""
+        )  # 關閉鈕不放 tooltip (tooltip 只給被省略的文字與純圖示鈕); 名稱只給無障礙
         self.close_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # 鍵盤用 Esc 關閉, 不佔 Tab 順序
         self.close_button.clicked.connect(self.reject)
         title_row.addWidget(self.title_label, 1)
@@ -237,7 +239,7 @@ class SettingsDialog(QDialog):
             "quality": _FieldRow(
                 tr("品質門檻"), self.quality_edit, tr("自第一個低於此品質的鹼基截斷")
             ),
-            "length": _FieldRow(tr("長度門檻"), self.length_edit, tr("bp, 較短的序列捨棄")),
+            "length": _FieldRow(tr("長度門檻"), self.length_edit, tr("bp，較短的序列捨棄")),
         }
         root.addWidget(self._section(tr("Primer 與門檻")))
         root.addSpacing(SIZE["section_gap"])
@@ -256,6 +258,7 @@ class SettingsDialog(QDialog):
         for name in NGS_TOOLS:
             tools.add_row(self._tool_row(name, current))
         root.addWidget(tools)
+        root.addSpacing(SIZE["dialog_group_gap"])
 
         # 按鈕列
         footer = QWidget()
@@ -269,6 +272,7 @@ class SettingsDialog(QDialog):
         self.cancel_button = Button(tr("取消"), ButtonKind.SECONDARY)
         self.cancel_button.clicked.connect(self.reject)
         self.ok_button = Button(tr("確定"), ButtonKind.PRIMARY)
+        self.ok_button.on_raised = True
         self.ok_button.clicked.connect(self.accept)
         buttons.addWidget(self.restore_button)
         buttons.addStretch(1)
@@ -311,6 +315,8 @@ class SettingsDialog(QDialog):
         icon_label.setFixedSize(SIZE["icon"], SIZE["icon"])
         edit = PathField(tr("找不到"))
         edit.setAcceptDrops(False)  # 工具是檔案, 不接受拖資料夾
+        edit.elide_mode = Qt.TextElideMode.ElideLeft  # 路徑尾段 (檔名) 最重要
+        edit.mono = True
         edit.set_path(current.tool_overrides.get(name) or self._auto_tools.get(name, ""))
         edit.textChanged.connect(lambda _t, n=name: self._update_tool_status(n))
         button = Button(tr("選擇"), ButtonKind.SMALL)
@@ -484,6 +490,10 @@ class SettingsDialog(QDialog):
         screen = self.screen()
         if screen is not None:
             limit = min(limit, screen.availableGeometry().height())
+        parent = self.parentWidget()
+        if parent is not None:
+            # 不頂到主視窗的邊: 上下各留 dialog_window_gap (超過時內容區捲動)
+            limit = min(limit, parent.window().height() - 2 * SIZE["dialog_window_gap"])
         return limit
 
     def _fit_height(self) -> None:

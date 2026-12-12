@@ -13,6 +13,7 @@ Language switching for the interface and messages.
 tests/test_i18n.py 會掃描原始碼: 有中文字串沒經過 tr() / N_()、或缺英文翻譯, 測試就會失敗。
 """
 
+from collections.abc import Iterable
 import logging
 
 from src.utils.translations import EN
@@ -30,6 +31,11 @@ _reported_missing: set[str] = set()
 def N_(text: str) -> str:
     """標記一段之後才會交給 tr() 的文字; 本身不做任何事"""
     return text
+
+
+def join_items(items: Iterable[str]) -> str:
+    """把清單項目串成一句 (中文用「、」, 英文用逗號); 全專案組清單文字只走這一個決定點"""
+    return ("、" if _language == "zh" else ", ").join(items)
 
 
 def get_language() -> str:

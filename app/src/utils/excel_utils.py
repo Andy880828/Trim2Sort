@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.utils.i18n import tr
+from src.utils.i18n import join_items, tr
 from src.utils.logger_utils import get_logger
 
 logger = get_logger(__name__)
@@ -113,12 +113,12 @@ class Reference:
         Explain why the table may be out of date, or None when no reminder is needed.
         """
         if self.generated_at is None:
-            return tr("中文名對照表沒有產生日期 (舊格式), 無法判斷是否過期")
+            return tr("中文名對照表沒有產生日期（舊格式），無法判斷是否過期")
         age = ((today or datetime.now()) - self.generated_at).days
         if age <= REF_STALE_AFTER_DAYS:
             return None
         return tr(
-            "中文名對照表產生於 {date}, 已 {days} 天未更新; 更新方式見使用說明",
+            "中文名對照表產生於 {date}，已 {days} 天未更新；更新方式見使用說明",
             date=self.generated_at.strftime("%Y-%m-%d"),
             days=age,
         )
@@ -139,17 +139,17 @@ def apply_supplement(
     try:
         extra = pd.read_excel(supplement_path, engine="openpyxl", dtype=str)
     except Exception as e:
-        logger.exception(tr("讀取補充表失敗: {path}", path=supplement_path))
+        logger.exception(tr("讀取補充表失敗：{path}", path=supplement_path))
         return (
             species,
             0,
-            [tr("補充表讀取失敗, 這次沒有套用: {path} ({error})", path=supplement_path, error=e)],
+            [tr("補充表讀取失敗，這次沒有套用：{path} ({error})", path=supplement_path, error=e)],
         )
     if "Scientific_name" not in extra.columns:
         return (
             species,
             0,
-            [tr("補充表沒有 Scientific_name 欄位, 這次沒有套用: {path}", path=supplement_path)],
+            [tr("補充表沒有 Scientific_name 欄位，這次沒有套用：{path}", path=supplement_path)],
         )
 
     warnings_: list[str] = []
@@ -159,12 +159,12 @@ def apply_supplement(
     if duplicated:
         extra = extra.drop_duplicates(subset=["Scientific_name"], keep="first")
         warnings_.append(
-            tr("補充表有 {count} 筆重複的 Scientific_name, 只採用各自的第一筆", count=duplicated)
+            tr("補充表有 {count} 筆重複的 Scientific_name，只採用各自的第一筆", count=duplicated)
         )
     unknown = [column for column in extra.columns if column not in species.columns]
     if unknown:
         warnings_.append(
-            tr("補充表有對照表沒有的欄位, 已略過: {columns}", columns=", ".join(unknown))
+            tr("補充表有對照表沒有的欄位，已略過：{columns}", columns=join_items(unknown))
         )
         extra = extra.drop(columns=unknown)
     if extra.empty:
@@ -192,7 +192,7 @@ def _read_generated_at(sheets: dict[str, pd.DataFrame]) -> datetime | None:
     try:
         return datetime.fromisoformat(str(values.iloc[0])).replace(tzinfo=None)
     except ValueError:
-        logger.warning(tr("中文名對照表的產生日期無法辨識: {value}", value=values.iloc[0]))
+        logger.warning(tr("中文名對照表的產生日期無法辨識：{value}", value=values.iloc[0]))
         return None
 
 
@@ -214,15 +214,15 @@ def load_reference(
         tuple[Reference | None, list[str]]: (對照表或 None, 要告知使用者的說明)
     """
     if not ref_path:
-        return None, [tr("沒有設定中文名對照表 (ref), 這次不會產生含中文名的版本")]
+        return None, [tr("沒有設定中文名對照表 (ref)，這次不會產生含中文名的版本")]
     try:
         sheets = pd.read_excel(ref_path, engine="openpyxl", sheet_name=None)
         ref = next(iter(sheets.values()))
     except Exception as e:
-        logger.exception(tr("讀取中文名對照表失敗: {path}", path=ref_path))
+        logger.exception(tr("讀取中文名對照表失敗：{path}", path=ref_path))
         return None, [
             tr(
-                "中文名對照表讀取失敗, 這次不會產生含中文名的版本: {path} ({error})",
+                "中文名對照表讀取失敗，這次不會產生含中文名的版本：{path} ({error})",
                 path=ref_path,
                 error=e,
             )
@@ -230,7 +230,7 @@ def load_reference(
     if "Scientific_name" not in ref.columns:
         return None, [
             tr(
-                "中文名對照表沒有 Scientific_name 欄位, 這次不會產生含中文名的版本: {path}",
+                "中文名對照表沒有 Scientific_name 欄位，這次不會產生含中文名的版本：{path}",
                 path=ref_path,
             )
         ]
@@ -243,13 +243,13 @@ def load_reference(
         ref = ref.drop_duplicates(subset=["Scientific_name"], keep="first")
         notes.append(
             tr(
-                "中文名對照表有 {count} 筆重複的 Scientific_name, 只採用各自的第一筆",
+                "中文名對照表有 {count} 筆重複的 Scientific_name，只採用各自的第一筆",
                 count=duplicated,
             )
         )
     genera = sheets.get("genus")
     if genera is not None and not {"Genus", "Family", "Family_cn"} <= set(genera.columns):
-        notes.append(tr("中文名對照表的 genus 工作表欄位不完整, 這次不使用屬對科的對照"))
+        notes.append(tr("中文名對照表的 genus 工作表欄位不完整，這次不使用屬對科的對照"))
         genera = None
     supplement_rows = 0
     if supplement_path is not None and supplement_path.is_file():
@@ -270,7 +270,7 @@ def read_reference_date(ref_path: str | Path) -> datetime | None:
     try:
         about = pd.read_excel(ref_path, engine="openpyxl", sheet_name="about")
     except Exception as e:
-        logger.warning(tr("讀不到對照表的產生日期: {path} ({error})", path=ref_path, error=e))
+        logger.warning(tr("讀不到對照表的產生日期：{path} ({error})", path=ref_path, error=e))
         return None
     return _read_generated_at({"about": about})
 
@@ -289,5 +289,5 @@ def ensure_supplement_file(path: Path) -> bool:
     except OSError:
         raise
     except Exception as e:
-        raise OSError(tr("無法建立補充表 {path}: {error}", path=path, error=e)) from e
+        raise OSError(tr("無法建立補充表 {path}：{error}", path=path, error=e)) from e
     return True

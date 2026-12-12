@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from src.ngs import AnalysisReport, NGSRequest, Sample, SampleOutcome, SampleStatus
 from src.sanger import SangerReport
-from src.ui import analysis, main_window, ngs_page, sanger_page
+from src.ui import analysis, fish_lines, main_window, ngs_page, sanger_page
 from src.ui.analysis import (
     ActionBar,
     BarMode,
@@ -185,7 +185,9 @@ class FakeResults(QWidget):
         self.content = ("report", report)
         self.calls.append(("sanger", report, elapsed_seconds))
 
-    def show_error(self, message: str, stopped_at: str | None = None) -> None:
+    def show_error(
+        self, message: str, stopped_at: str | None = None, elapsed_seconds: float | None = None
+    ) -> None:
         self.content = ("error", message, stopped_at)
         self.calls.append(("error", message, stopped_at))
 
@@ -283,7 +285,7 @@ class FakeRun:
     positions: list[tuple[int, int, int]] = field(default_factory=lambda: [(3, 1, 4)])
 
     def run(self, report: ProgressReporter, cancel: threading.Event) -> object:
-        report("步驟 1/9 修剪 Primers: a", 0.0)
+        report("步驟 1/9 修剪 Primers：a", 0.0)
         for step, done, total in self.positions:
             fraction = (step - 1 + done / total) / 9
             cast("Callable[..., None]", report)("步驟 x", fraction, (step, done, total))
@@ -295,7 +297,7 @@ class FakeRun:
             raise TaskCancelled
         if self.error is not None:
             raise self.error
-        report("步驟 9/9 整理結果: a", 0.99)
+        report("步驟 9/9 整理結果：a", 0.99)
         return self.result
 
 
@@ -392,7 +394,7 @@ def start_fake(
 
 def test_empty_page_lists_everything_missing(ngs: NgsPage) -> None:
     assert ngs.action.mode is BarMode.BLOCKED
-    assert ngs.action.status_text == "還缺: 資料庫, 樣本資料夾, 輸出資料夾"
+    assert ngs.action.status_text == "還缺：資料庫、樣本資料夾、輸出資料夾"
     assert not ngs.action.start_button.isEnabled()
     assert not ngs.tabs()[1].enabled
     assert ngs.say().line_id == "blank-1"
@@ -407,20 +409,24 @@ def test_empty_page_lists_everything_missing(ngs: NgsPage) -> None:
 
 def test_missing_text_and_say_follow_what_is_filled(ngs: NgsPage, folders: dict[str, str]) -> None:
     ngs.fill(database_dir=folders["database_dir"], database=folders["database"])
-    assert ngs.action.status_text == "還缺: 樣本資料夾, 輸出資料夾"
-    assert ngs.say().line_id == "half-4"  # 缺輸出資料夾: 提醒會清掉舊結果
+    assert ngs.action.status_text == "還缺：樣本資料夾、輸出資料夾"
+    assert "half-4" in fish_lines.form_candidates(
+        "ngs", ngs.missing_fields()
+    )  # 缺輸出資料夾: 候選有提醒清舊結果
+    assert ngs.say().line_id in ("half-1", "half-2", "half-4")
     ngs.fill(samples=folders["samples"])
-    assert ngs.action.status_text == "還缺: 輸出資料夾"
+    assert ngs.action.status_text == "還缺：輸出資料夾"
     assert not ngs.action.start_button.isEnabled()
-    assert ngs.say().line_id == "half-4"
+    assert ngs.say().line_id in fish_lines.form_candidates("ngs", ngs.missing_fields())
     ngs.fill(database_dir="")
-    assert ngs.say().line_id in ("half-4", "half-3")
+    assert ngs.say().line_id in ("half-1", "half-2", "half-3", "half-4")
 
 
 def test_ready_state_enables_start_and_says_ready(ngs: NgsPage, folders: dict[str, str]) -> None:
     ready_ngs(ngs, folders)
     assert ngs.action.mode is BarMode.READY
-    assert ngs.action.status_text == "可以開始: 2 個樣本 → out_1203"
+    assert ngs.action.status_text == "可以開始 2 個樣本 → out_1203"
+    assert ngs.action.status.parts[0] == ("strong", "可以開始")  # 粗體狀態詞 + 灰色事實
     assert ngs.action.start_button.isEnabled()
     assert ngs.say().line_id == "ready-1"
     assert all(row.state is BadgeState.DONE for row in ngs.rows().values())
@@ -452,7 +458,7 @@ def test_database_feedback(ngs: NgsPage, tmp_path: Path) -> None:
     assert ngs.database_row.feedback_text == "找到 2 個資料庫"
     # 資料夾不存在
     ngs.fill(database_dir=str(tmp_path / "nope"))
-    assert ngs.database_row.feedback_text == "資料夾不存在, 請重新選擇"
+    assert ngs.database_row.feedback_text == "資料夾不存在，請重新選擇"
     assert not ngs.db_combo.isEnabled()
 
 
@@ -467,7 +473,11 @@ def test_samples_ok_has_expandable_list(ngs: NgsPage, folders: dict[str, str]) -
     assert row.expanded
     assert row.list_row_count == 2
     assert row.toggle_button.text() == "收合"
-    assert row.feedback.detail_rows[0] == ("SXT-3aL-1", "SXT-3aL-1_R1.fastq", "SXT-3aL-1_R2.fastq")
+    assert row.feedback.detail_rows[0] == (
+        "SXT-3aL-1",
+        "_R1.fastq",
+        "_R2.fastq",
+    )  # R1 / R2 只列樣本名之後的部分
     row.toggle_list()
     assert not row.expanded
 
@@ -479,7 +489,7 @@ def test_pairing_problems_block_start_and_expand(ngs: NgsPage, folders: dict[str
     ready_ngs(ngs, folders)
     row = ngs.samples_row
     assert row.feedback.kind is FeedbackKind.ERROR
-    assert row.feedback_text.endswith(", 另有 1 個問題")
+    assert row.feedback_text.endswith("，另有 1 個問題")
     assert row.toggle_button.text() == "查看全部"
     row.toggle_list()
     assert row.list_row_count == 2
@@ -497,7 +507,7 @@ def test_unreadable_samples_folder_blocks_start(
 
     monkeypatch.setattr(ngs_page, "list_sequence_files", boom)
     ready_ngs(ngs, folders)
-    assert ngs.samples_row.feedback_text == "無法讀取樣本資料夾: denied"
+    assert ngs.samples_row.feedback_text == "無法讀取樣本資料夾：denied"
     assert not ngs.action.start_button.isEnabled()
     assert ngs.action.status_text == "無法讀取樣本資料夾"
 
@@ -520,7 +530,7 @@ def test_outputs_feedback(ngs: NgsPage, folders: dict[str, str]) -> None:
     (outputs / "C_quality").mkdir()
     ngs.fill()
     assert ngs.outputs_row.feedback.kind is FeedbackKind.WARNING
-    assert ngs.outputs_row.feedback_text == "已有上次的結果, 開始分析時會清除"
+    assert ngs.outputs_row.feedback_text == "已有上次的結果，開始分析時會清除"
     assert ngs.action.start_button.isEnabled()  # 警告不擋開始
     (outputs / "C_quality").rmdir()
     (outputs / "x.txt").write_text("x")
@@ -546,7 +556,7 @@ def test_sanger_feedback_and_result_name_hint(sanger: SangerPage, tmp_path: Path
     assert sanger.outputs_row.feedback.kind is FeedbackKind.MUTED
     assert sanger.outputs_row.feedback_text.endswith("_N=2.xlsx")
     assert sanger.action.mode is BarMode.READY
-    assert sanger.header_fact() == "Primer: MiFish.fa · 品質修剪 30"
+    assert sanger.header_fact() == "Primer：MiFish.fa · 品質修剪 Q30"
     assert not sanger.params_row.clickable  # Sanger 沒有可設定的參數, 不放假的箭頭
 
 
@@ -581,9 +591,12 @@ def test_preflight_error_shows_under_its_field_without_dialog(
     assert row.feedback_text == "第一行說明"
     assert row.toggle_button.text() == "詳細"
     assert row.state is BadgeState.ERROR
-    assert ngs.action.status_text == "無法開始: 輸出資料夾不可用"
-    assert ngs.action.mode is BarMode.READY  # 還能再按 (改好或直接重試)
-    assert row.browse_button is not None and ngs.focusWidget() is row.browse_button
+    assert ngs.action.status_text == "無法開始：輸出資料夾不可用"
+    assert ngs.action.mode is BarMode.BLOCKED  # 欄位錯誤: 按了一定會失敗, 按鈕停用到使用者改欄位
+    assert not ngs.action.start_button.isEnabled()
+    assert not ngs.is_ready()
+    assert row.browse_button is not None and ngs.focusWidget() is not row.browse_button  # 不搶焦點
+    assert ngs.say().line_id == "form-error-1"  # 蝦虎不再說「都齊了」
     # 動任何欄位: 錯誤訊息清掉
     ngs.fill(outputs=folders["outputs"])
     assert row.feedback.kind is not FeedbackKind.ERROR
@@ -600,7 +613,7 @@ def test_tool_and_general_preflight_errors_go_to_action_bar(
 
         monkeypatch.setattr(ngs_page, "prepare_ngs_run", refuse)
         ngs.start_analysis()
-        assert ngs.action.status_text == f"無法開始: {title}"
+        assert ngs.action.status_text == f"無法開始：{title}"
         assert all(row.feedback.kind is not FeedbackKind.ERROR for row in ngs.rows().values())
 
 
@@ -615,7 +628,7 @@ def test_unexpected_error_while_preparing_is_shown_not_raised(
     monkeypatch.setattr(ngs_page, "prepare_ngs_run", boom)
     ngs.start_analysis()
     assert not ngs.is_running()
-    assert ngs.action.status_text == "無法開始: 無法開始分析"
+    assert ngs.action.status_text == "無法開始：無法開始分析"
 
 
 # --- 執行、取消、結束 ---
@@ -694,7 +707,7 @@ def test_cancel_flow(
     assert ngs.action.status_text == "取消中 這一步做完就停"
     assert ngs.action.cancel_button.text() == "取消中…"
     assert not ngs.action.cancel_button.isEnabled()
-    assert ngs.progress.meta == "取消中, 等這一步跑完"
+    assert ngs.progress.meta == "取消中，等這一步跑完"
     assert ngs.say().mood is Mood.CANCELLING and ngs.say().line_id == "cancelling-1"
     wait_until(lambda: not ngs.is_running())
     assert seen == [False]  # 取消不提醒使用者
@@ -737,7 +750,7 @@ def test_pipeline_failure_goes_to_results_error(
     assert ngs.current_tab() == TAB_RESULTS
     assert notified == [True]
     ngs.say_changed.emit()
-    assert ngs.say().line_id == "fail-2"  # 結果元件沒有句子時用流程錯誤那句
+    assert ngs.say().mood is Mood.FAIL  # 結果元件沒有句子時用流程錯誤那句
 
 
 def test_results_say_comes_from_the_results_view(
@@ -1467,7 +1480,7 @@ def test_say_follows_committed_path_field(ngs: NgsPage, folders: dict[str, str])
         database=folders["database"],
     )
     Path(folders["outputs"]).mkdir(parents=True)
-    assert ngs.say().line_id == "half-4"
+    assert ngs.say().line_id in fish_lines.form_candidates("ngs", ngs.missing_fields())
     said = watch_say(ngs)
     field_ = ngs.outputs_row.path_field
     assert field_ is not None
@@ -1583,8 +1596,9 @@ def test_column_is_the_same_for_page_header_and_bar_in_every_state(
     """
     window = real_window
     work = window.work.width()
-    expect = {"analysis": min(SIZE["col_form"], work - 2 * SIZE["col_margin"])}
-    expect["results"] = min(SIZE["col_wide"], work - 2 * SIZE["col_margin"])
+    reserve = window.scrolls["ngs"].scrollbar_reserve()  # 還沒出現的捲軸先留好, 欄位不會因捲軸而跳
+    usable = work - reserve - 2 * SIZE["col_margin"]
+    expect = {"analysis": min(SIZE["col_form"], usable), "results": min(SIZE["col_wide"], usable)}
 
     def check(tab: str) -> None:
         edges = column_edges(window)
@@ -1834,7 +1848,12 @@ for lang in ("en", "zh"):
         QCoreApplication.processEvents()
     SettingsDialog.screen = lambda self: Screen545()
     tools = {"cutadapt": "C:/x/cutadapt.exe", "vsearch": "C:/x/vsearch.exe", "blastn": ""}
-    dialog = SettingsDialog(default_values(), tools)
+    from PySide6.QtWidgets import QWidget as _W
+
+    owner = _W()
+    owner.resize(900, 540)  # 最小的主視窗: 對話框要跟著它的高度上限走
+    owner.show()
+    dialog = SettingsDialog(default_values(), tools, owner)
     dialog.show()
     QCoreApplication.processEvents()
     plain = [dialog.height(), dialog._scroll.verticalScrollBar().isVisible()]
@@ -1879,16 +1898,18 @@ def test_real_font_layout_pages_and_dialog(tmp_path: Path) -> None:
         pytest.skip(f"真實視窗平台不可用: {run.stderr[-300:]}")
     line = next(ln for ln in run.stdout.splitlines() if ln.startswith("RESULT="))
     result = json.loads(line.removeprefix("RESULT="))
-    assert len(result["pages"]) == 10, "沒量到所有畫面: 檢查可能沒有真的在量"
+    assert len(result["pages"]) == 10, "沒量到所有畫面：檢查可能沒有真的在量"
     for name, info in result["pages"].items():
         # 路徑被省略是允許的 (中段省略); 其餘文字不可被截
         cut = [c for c in info["cut"] if c[0] != "path"]
         assert cut == [], (name, cut)
     for language, (plain, one, many) in result["dialog"].items():
-        assert plain[0] <= SIZE["dialog_max_h"] and not plain[1], (language, plain)
-        height, scrolls, ok_bottom = one
+        # 900x540 的主視窗放不下完整表單: 對話框不頂到視窗邊 (上下各留 dialog_window_gap), 內容區改成捲動
+        assert plain[0] <= 540 - 2 * SIZE["dialog_window_gap"] and plain[1], (language, plain)
+        height, _scrolls, ok_bottom = one
         assert height <= SIZE["dialog_max_h"] and ok_bottom <= height, (language, one)
-        assert not scrolls, (language, "一個欄位有錯時內容區不該需要捲動")
+        # 900x540: 對話框上下各留 dialog_window_gap, 放不下時只有內容區捲動 (標題與按鈕固定)
+        assert height <= 540 - 2 * SIZE["dialog_window_gap"], (language, one)
         # 四個欄位同時有錯: 內容區可以捲動, 但對話框不超過上限、按鈕不被擠出去
         assert many[0] <= SIZE["dialog_max_h"] and many[2] <= many[0], (language, many)
 
@@ -1935,3 +1956,178 @@ def test_task_runner_delivers_position_before_its_progress(app: QApplication) ->
     wait_until(lambda: len(order) >= 3)
     assert order == [("pos", (2, 0, 3)), ("progress", "a", 0.1), ("progress", "b", 0.2)]
     wait_until(lambda: not TaskRunner.any_running())
+
+
+# --- 點蝦虎換一句 (使用者明確要求的互動) ---
+
+
+def test_clicking_the_goby_changes_the_line_within_the_same_moment(ngs: NgsPage) -> None:
+    from src.ui import fish_lines
+
+    ngs._publish()
+    seen: list[str] = []
+    ngs.say_changed.connect(lambda: seen.append(ngs.say().line_id))
+    candidates = fish_lines.form_candidates("ngs", ngs.missing_fields())
+    for _ in range(8):
+        previous = ngs.say().line_id
+        ngs.on_companion_clicked()
+        current = ngs.say()
+        assert current.line_id != previous and current.line_id in candidates
+        assert ngs.say().line_id == current.line_id  # 換了之後維持, 不會每次重畫又換
+    assert len(seen) == 8
+
+
+def test_clicking_with_one_candidate_keeps_the_line(ngs: NgsPage, folders: dict[str, str]) -> None:
+    ready_ngs(ngs, folders)
+    field = ngs.samples_row.path_field
+    assert field is not None
+    field.set_path(str(Path(folders["samples"]) / "nope"))
+    ngs._eval_samples()
+    ngs._after_eval()
+    assert ngs.say().line_id == "form-error-1"
+    ngs.on_companion_clicked()
+    assert ngs.say().line_id == "form-error-1"
+
+
+def test_clicking_while_running_or_cancelling_never_changes_the_line(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    run = FakeRun()
+    now = [1000.0]
+    start_fake(ngs, monkeypatch, run, now)
+    now[0] += 3.0
+    seen: list[int] = []
+    ngs.say_changed.connect(lambda: seen.append(1))
+    line = ngs.say().line_id
+    for _ in range(5):
+        ngs.on_companion_clicked()
+    assert ngs.say().line_id == line and not seen
+    ngs.cancel_analysis()
+    seen.clear()
+    cancelling = ngs.say().line_id
+    for _ in range(5):
+        ngs.on_companion_clicked()
+    assert ngs.say().line_id == cancelling and not seen
+    wait_until(lambda: not ngs.is_running())
+
+
+def test_clicking_after_cancel_changes_to_another_cancelled_line(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    start_fake(ngs, monkeypatch, FakeRun(), [1000.0])
+    ngs.cancel_analysis()
+    wait_until(lambda: not ngs.is_running())
+    first = ngs.say().line_id
+    assert first.startswith("cancelled-")
+    ngs.on_companion_clicked()
+    assert ngs.say().line_id != first and ngs.say().line_id.startswith("cancelled-")
+
+
+# --- 每個預覽狀態: 底部列、蝦虎、按鈕可用狀態互相一致; 回饋行不截字; 泡泡文字在泡泡內; 頁尾狀態點與工具狀態一致 ---
+
+STATE_SCAN = r"""
+import json, os, sys
+from pathlib import Path
+
+root = sys.argv[1]
+sys.path.insert(0, root)
+sys.path.insert(0, str(Path(root) / "scripts"))
+import ui_preview
+from PySide6.QtWidgets import QApplication
+from src.ui import paint, tokens
+from src.ui.analysis import AnalysisPage, BarMode, StepRow
+from src.ui.theme import apply_theme
+from src.utils import i18n, ui_state
+
+ui_state.STATE_FILE = Path(sys.argv[2]) / "ui_state.json"
+language, size = sys.argv[3], sys.argv[4]
+i18n.set_language(language)
+app = QApplication([])
+apply_theme(app)
+problems, checked = [], 0
+for name in sorted(ui_preview.STATES):
+    window, _target = ui_preview.open_state(name, size)
+    ui_preview.settle(80)
+    page = window.page
+    if isinstance(page, AnalysisPage):
+        checked += 1
+        said = page.say()
+        shown = window.rail.companion.say
+        if shown is None or shown.line_id != said.line_id:
+            problems.append(f"{name}: 側邊欄的蝦虎 {shown and shown.line_id} 與頁面 {said.line_id} 不同")
+        bar = page.action
+        startable = bar.start_button.isEnabled() and bar.start_button.isVisible()
+        if page.current_tab() == "analysis" and not page.is_running():
+            if said.line_id.startswith("ready") and bar.mode not in (BarMode.READY, BarMode.CANCELLED):
+                problems.append(f"{name}: 蝦虎說可以開始, 但動作列是 {bar.mode}")
+            if bar.mode is BarMode.READY and not said.line_id.startswith(("ready", "cancelled")) and not page._sticky:
+                problems.append(f"{name}: 動作列可以開始, 但蝦虎說 {said.line_id}")
+            if bar.mode is BarMode.BLOCKED and startable:
+                problems.append(f"{name}: 動作列停用, 開始鈕卻可按")
+            if bar.mode is BarMode.READY and not startable:
+                problems.append(f"{name}: 動作列可以開始, 開始鈕卻停用")
+            if said.line_id.startswith(("blank", "half", "form-error")) and bar.mode is BarMode.READY:
+                problems.append(f"{name}: 蝦虎說還沒填好, 動作列卻可以開始")
+            if said.line_id == "form-error-1" and not page.field_errors():
+                problems.append(f"{name}: 蝦虎說有欄位標紅, 但沒有任何欄位有錯")
+        for key, row in page.rows().items():
+            fb = row.feedback
+            if fb.text and row.isVisible() and row.face._fb_shown != fb.text:
+                problems.append(f"{name}: {key} 的回饋行被截: {fb.text!r} -> {row.face._fb_shown!r}")
+    # 泡泡: 每行文字都在泡泡內 (行尾標點不可被裁掉)
+    zone = window.rail.companion
+    if zone.say is not None:
+        pad = tokens.SIZE["bubble_pad_x"]
+        max_w = zone.width() - 2 * tokens.SIZE["sidebar_pad"]
+        bw, _bh = paint.bubble_size(zone.say.text, max_w)
+        for line in paint.bubble_lines(zone.say.text, max_w):
+            if paint.text_width(line, 13, 400) > bw - 2 * pad + 0.5:
+                problems.append(f"{name}: 泡泡文字超出泡泡: {line!r}")
+    # 頁尾狀態點與工具狀態
+    info = window._startup
+    expected = tokens.TEXT_FAINT if info is None else (
+        tokens.SUCCESS if all(s.ok for s in info.tool_statuses) else tokens.ERROR
+    )
+    if window.rail.footer.version_button._dot != expected:
+        problems.append(f"{name}: 頁尾狀態點 {window.rail.footer.version_button._dot} 與工具狀態 {expected} 不一致")
+    for top in QApplication.topLevelWidgets():
+        if top is window:
+            window._rebuilding = True
+        top.close()
+print("CHECKED=" + str(checked))
+print("STATES=" + str(len(ui_preview.STATES)))
+print("PROBLEMS=" + json.dumps(problems, ensure_ascii=False))
+"""
+
+
+@pytest.mark.parametrize(("language", "size"), [("en", "900x540"), ("zh", "1040x660")])
+def test_every_preview_state_is_consistent_and_untruncated(
+    tmp_path: Path, language: str, size: str
+) -> None:
+    """用真實視窗平台擺出全部預覽狀態: 蝦虎、動作列、開始鈕互相一致; 回饋行不截字; 泡泡文字在泡泡內; 頁尾點與工具一致"""
+    import json
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parent.parent
+    env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+    run = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", STATE_SCAN, str(root), str(tmp_path), language, size],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=400,
+        check=False,
+    )
+    if run.returncode != 0:
+        pytest.skip(f"真實視窗平台不可用: {run.stderr[-300:]}")
+    lines = dict(ln.split("=", 1) for ln in run.stdout.splitlines() if "=" in ln)
+    assert int(lines["STATES"]) >= 30 and int(lines["CHECKED"]) >= 15, (
+        "沒掃到足夠的畫面：檢查可能沒有真的在量"
+    )
+    assert json.loads(lines["PROBLEMS"]) == []

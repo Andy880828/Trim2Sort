@@ -5,6 +5,8 @@
 """
 
 import ast
+from collections.abc import Iterable
+import json
 from pathlib import Path
 import re
 from string import Formatter
@@ -22,9 +24,10 @@ MARKERS = {"tr", "N_"}
 
 # 不需要翻譯的中文字串: (檔案, 字串) → 理由。每一筆都必須真的存在於原始碼 (見 test_allowlist_has_no_dead_entries)。
 ALLOWLIST: dict[tuple[str, str], str] = {
-    ("src/utils/i18n.py", "中文"): "語言切換按鈕上的語言名稱, 兩種語言下都顯示原文",
+    ("src/utils/i18n.py", "中文"): "語言切換按鈕上的語言名稱，兩種語言下都顯示原文",
+    ("src/utils/i18n.py", "、"): "清單項目之間的分隔符號 (標點, 不是句子; 英文模式用逗號)",
     **{
-        ("scripts/ui_preview.py", name): "截圖用的示意資料: 魚種中文名 (資料, 不是介面文字)"
+        ("scripts/ui_preview.py", name): "截圖用的示意資料：魚種中文名（資料，不是介面文字）"
         for name in (
             "長鰭鰤", "大鱗鮻", "眼眶魚", "褐臭肚魚", "渡瀨眶燈魚", "杜氏鰤", "壯體美銀漢魚",
             "大斑裸胸鯙", "厚唇光唇魚", "何氏棘䰾", "高身白甲魚",
@@ -33,13 +36,26 @@ ALLOWLIST: dict[tuple[str, str], str] = {
 }  # fmt: skip
 
 
+# 英文句子裡可以保留的中文: 確切字串 → 理由 (只豁免這個字串, 不是整句、不是整個檔)
+ENGLISH_KEEPS_CHINESE: dict[str, str] = {
+    "高屏溪男子偶像團體 (Gaoping River Boy Band)": "使用者指定保留的團體名稱",
+}
+
+
+def strip_allowed_chinese(text: str) -> str:
+    """英文翻譯拿掉豁免的專有名稱後, 剩下的才檢查有沒有中文"""
+    for name in ENGLISH_KEEPS_CHINESE:
+        text = text.replace(name, "")
+    return text
+
+
 def _source_files() -> list[Path]:
     files = [
         path
         for path in [*(ROOT / "src").rglob("*.py"), *(ROOT / "scripts").rglob("*.py")]
         if "translations" not in path.parts
     ]
-    assert len(files) >= 12, "掃不到原始碼: 稽核會變成永遠通過"
+    assert len(files) >= 12, "掃不到原始碼：稽核會變成永遠通過"
     return sorted(files)
 
 
@@ -124,7 +140,7 @@ def test_every_marked_string_has_a_matching_translation(path: Path) -> None:
             problems.append(f"第 {line} 行缺翻譯: {text[:50]}")
         elif _fields(translated) != _fields(text):
             problems.append(f"第 {line} 行佔位不一致: {text[:40]} → {translated[:40]}")
-        elif CJK.search(translated):
+        elif CJK.search(strip_allowed_chinese(translated)):
             problems.append(f"第 {line} 行的英文翻譯含中文: {translated[:50]}")
     assert not problems, f"{path.name}:\n" + "\n".join(problems)
 
@@ -139,7 +155,7 @@ def test_tools_toml_hints_are_translated() -> None:
 def test_translation_table_has_no_unused_or_conflicting_entries() -> None:
     """對照表不可留下原始碼已經沒有的句子; 同一個中文鍵只能在一個模組出現一次"""
     used = {text for path in SOURCE_FILES for _line, text in _scan(path)[0]} | set(_toml_hints())
-    assert len(used) > 200, "掃到的字串太少: 稽核可能沒有真的在掃"
+    assert len(used) > 200, "掃到的字串太少：稽核可能沒有真的在掃"
     unused = sorted(set(EN) - used)
     assert not unused, f"{len(unused)} 個翻譯沒有被用到: {unused[:5]}"
     owner: dict[str, str] = {}
@@ -148,6 +164,73 @@ def test_translation_table_has_no_unused_or_conflicting_entries() -> None:
             assert owner.setdefault(text, name) == name, (
                 f"{text[:40]!r} 同時在 {owner[text]} 與 {name}: 只留一處"
             )
+
+
+def test_english_exemption_covers_only_the_group_name() -> None:
+    """豁免只對那個確切字串有效: 英文句子裡出現其他中文仍然要被抓到, 而且每筆豁免都真的被用到"""
+    name = "高屏溪男子偶像團體 (Gaoping River Boy Band)"
+    assert not CJK.search(strip_allowed_chinese(f"Produced by {name}. Quality guaranteed."))
+    assert CJK.search(strip_allowed_chinese(f"Produced by {name} 你好"))
+    assert CJK.search(
+        strip_allowed_chinese("Produced by 高屏溪男子偶像團體")
+    )  # 少了英文名: 不是那個字串
+    assert CJK.search(strip_allowed_chinese("Produced by 高屏溪男子偶像團體 (Kaoping)"))
+    for exempt, reason in ENGLISH_KEEPS_CHINESE.items():
+        assert reason
+        assert any(exempt in text for text in EN.values()), f"豁免清單的死條目: {exempt}"
+
+
+# --- 標點: 全專案單一慣例 (中文字串用全形的「，：；（）？！」, 清單分隔用「、」) ---
+
+# 中文旁邊的半形標點: 中文字緊接著半形的逗號、冒號、分號、問號、驚嘆號, 或它們後面接著中文;
+# 以及包住中文的半形括號 (括號內外都是英數、路徑、格式佔位的半形括號不算)
+HALF_WIDTH_NEXT_TO_CJK = re.compile(
+    r"[\u3400-\u9fff]\s?[,;:?!]"
+    r"|[,;:?!]\s*[\u3400-\u9fff]"
+    r"|\([^()]*[\u3400-\u9fff][^()]*\)"
+)
+# 允許半形標點的中文字串: 字串 → 理由
+HALF_WIDTH_ALLOWED: dict[str, str] = {
+    "可下載的工具請重新執行「execute(開啟請按我).bat」，或在 app 資料夾執行：": "括號是實際檔名的一部分",
+    "{count} 條序列的標頭含多個 accession（以 ; 連接），建庫時會改以其中一個 accession 為 ID": "分號是被說明的字元本身",
+}
+
+
+def half_width_problems(texts: Iterable[str]) -> list[str]:
+    return [t for t in texts if HALF_WIDTH_NEXT_TO_CJK.search(t) and t not in HALF_WIDTH_ALLOWED]
+
+
+def test_punctuation_rule_detects_half_width_and_accepts_full_width() -> None:
+    """偵測規則自身的正反例 (規則寫壞時這裡會先紅)"""
+    bad = [
+        "找不到, 請重新選擇",
+        "還缺: 資料庫",
+        "已有結果 (3 筆)",
+        "是這個嗎?",
+        "Primer: 設定",
+        "取消中,等",
+    ]
+    good = [
+        "找不到，請重新選擇", "還缺：資料庫", "已有結果（3 筆）", "是這個嗎？", "{path} ({error})",
+        "Primer：{file} · 品質修剪 Q30", "12:48 已執行", "taxdb.btd / taxdb.bti",
+    ]  # fmt: skip
+    assert half_width_problems(bad) == bad
+    assert half_width_problems(good) == []
+
+
+def test_chinese_strings_use_full_width_punctuation() -> None:
+    """所有翻譯字典的中文鍵 (也就是介面上的字串) 不可在中文旁邊用半形標點; 要改全形或「、」"""
+    keys = [key for table in MODULES.values() for key in table]
+    assert len(keys) > 500, "掃到的鍵太少: 稽核可能沒有真的在掃"
+    problems = half_width_problems(keys)
+    assert not problems, f"{len(problems)} 個中文鍵用了半形標點: {problems[:5]}"
+
+
+def test_punctuation_allowlist_has_no_dead_entries() -> None:
+    keys = {key for table in MODULES.values() for key in table}
+    for text, reason in HALF_WIDTH_ALLOWED.items():
+        assert reason
+        assert text in keys, f"豁免清單的死條目: {text}"
 
 
 def test_allowlist_has_no_dead_entries() -> None:
@@ -189,11 +272,12 @@ def test_unknown_language_is_rejected() -> None:
 
 
 WIDGET_SCAN = r"""
-import os, re, sys
+import json, os, re, sys
 from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 root = Path(sys.argv[1])
+ALLOWED_CHINESE = json.loads(sys.argv[3])
 sys.path.insert(0, str(root / "scripts"))
 import ui_preview  # 擺畫面的函式與 STATES 與截圖工具共用
 
@@ -299,6 +383,8 @@ for name in sorted(ui_preview.STATES):
         if not isinstance(text, str) or not text:
             continue
         seen += 1
+        for allowed in ALLOWED_CHINESE:
+            text = text.replace(allowed, "")
         if CJK.search(text) and text != "中文":  # 語言切換鈕上的「中文」是兩種語言下都顯示的原文
             offending.append(f"{name}: {text[:60]!r}")
     for top in QApplication.topLevelWidgets():
@@ -319,7 +405,19 @@ def _run_widget_scan(tmp_path: Path) -> dict[str, str]:
     import sys
 
     result = subprocess.run(
-        [sys.executable, "-X", "utf8", "-c", WIDGET_SCAN, str(ROOT), str(tmp_path)],
+        [
+            sys.executable,
+            "-X",
+            "utf8",
+            "-c",
+            WIDGET_SCAN,
+            str(ROOT),
+            str(tmp_path),
+            json.dumps(
+                [*ENGLISH_KEEPS_CHINESE, *(k.split(" (")[0] for k in ENGLISH_KEEPS_CHINESE)],
+                ensure_ascii=False,
+            ),  # 自繪的泡泡文字會被換行拆開, 所以團名的中文部分單獨也要認得
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -345,9 +443,9 @@ def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
     在子行程裡執行, 避免和其他測試共用 Qt 與語言設定。
     """
     lines = _run_widget_scan(tmp_path)
-    assert int(lines["STATES"]) >= 25, "掃到的畫面狀態太少: 稽核可能沒有真的在掃"
-    assert int(lines["WIDGET_TEXTS"]) > 1000, "掃到的元件文字太少: 稽核可能沒有真的在掃"
-    assert int(lines["PAINTED_TEXTS"]) > 1000, "掃到的自繪文字太少: draw_text 的攔截可能沒有生效"
+    assert int(lines["STATES"]) >= 25, "掃到的畫面狀態太少：稽核可能沒有真的在掃"
+    assert int(lines["WIDGET_TEXTS"]) > 1000, "掃到的元件文字太少：稽核可能沒有真的在掃"
+    assert int(lines["PAINTED_TEXTS"]) > 1000, "掃到的自繪文字太少：draw_text 的攔截可能沒有生效"
     assert lines["OFFENDING"] == "[]", lines["OFFENDING"]
     # 擺過所有畫面後 log 裡不可有「missing English translation」警告 (純格式字串不可經過 tr())
     assert lines["MISSING"] == "[]", lines["MISSING"]

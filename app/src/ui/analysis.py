@@ -2,7 +2,7 @@
 
 Shared pieces of the analysis pages: step rows, setting rows, progress panel, action bar and the page skeleton.
 
-版面照規格 §3 的列樣板 (Linear 式): 面板 + 1px 分隔線, 列內全部以面板外緣起算的數值定位 (tokens.SIZE["row_*"])。
+版面是一套列樣板 (Linear 式): 面板 + 1px 分隔線, 列內全部以面板外緣起算的數值定位 (tokens.SIZE["row_*"])。
 NGS 與 Sanger 的差異 (資料庫列、樣本掃描、輸出提示、開始前檢查、結果呈現) 由子類別實作
 AnalysisPage 的 hook; 欄位驗證、動作列狀態、開始 / 取消 / 結束的流程只有這一份。
 """
@@ -73,19 +73,22 @@ from src.ui.paint import BadgeState, MilestoneState, text_width
 from src.ui.results_view import ResultsView
 from src.ui.tokens import RADIUS, SIZE, SPACE
 from src.ui.widgets import (
+    PART_GAP,
     Button,
     ButtonKind,
     GroupCard,
     PathField,
     PopupMenu,
+    StatusLine,
     Toast,
     dropped_folder,
+    label,
     set_role,
 )
 from src.ui.worker import TaskRunner
 from src.utils import ui_state
 from src.utils.background import PreflightError
-from src.utils.i18n import tr
+from src.utils.i18n import join_items, tr
 from src.utils.logger_utils import get_logger
 from src.utils.subprocess_utils import describe_error
 
@@ -93,8 +96,6 @@ logger = get_logger(__name__)
 
 SECONDS_PER_HOUR = 3600
 SECONDS_PER_MINUTE = 60
-# 一般分隔 (還缺清單用)
-ITEM_SEPARATOR = ", "
 # 開始前檢查訊息第一行結尾的冒號 (半形與全形), 顯示時去掉
 TRAILING_COLONS = ":" + chr(0xFF1A)
 # 計時器的間隔 (毫秒): 已執行時間與蝦虎的句子每秒檢查一次
@@ -158,6 +159,7 @@ class Feedback:
     detail_rows: tuple[tuple[str, ...], ...] = ()
     detail_headers: tuple[str, ...] = ()
     toggle_text: str = ""
+    detail_note: str = ""  # 展開後清單上方的一行說明 (例如樣本名稱的共同後綴)
 
 
 NO_FEEDBACK = Feedback()
@@ -260,6 +262,8 @@ class Dropdown(QAbstractButton):
         enabled = self.isEnabled()
         has_value = bool(self.currentText())
         fg = tokens.INK if (enabled and has_value) else tokens.TEXT_FAINT
+        if self._error and has_value:
+            fg = tokens.ERROR  # 錯誤不加外框 (與路徑欄一致)
         right = self.width() + self._origin_x() - SIZE["row_drop_right"]
         value = self._value_text()
         advance = paint.draw_text(p, right, 0, value, 13, fg, 400, h=height, align="r")
@@ -274,11 +278,7 @@ class Dropdown(QAbstractButton):
             advance + SIZE["row_drop_right"] - SIZE["row_drop_arrow"] + SIZE["icon"] + SPACE["lg"],
             SIZE["path_h"],
         )
-        if self._error:
-            p.setPen(QPen(QColor(tokens.ERROR), B))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS["path"], RADIUS["path"])
-        elif self.hasFocus():
+        if self.hasFocus():
             half = SIZE["focus_border"] / 2
             p.setPen(QPen(QColor(tokens.INK), SIZE["focus_border"]))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -306,6 +306,7 @@ class _DetailTable(QTableWidget):
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(SIZE["list_row_h"])
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.setTextElideMode(Qt.TextElideMode.ElideMiddle)  # 長檔名保留頭尾, 中間最不具區分力
         self.horizontalHeader().setFixedHeight(SIZE["list_row_h"])
         self.horizontalHeader().setDefaultAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -488,8 +489,12 @@ class StepRow(QWidget):
         self.toggle_button.hide()
 
         self._list_holder = QWidget()
-        holder = QHBoxLayout(self._list_holder)
+        holder = QVBoxLayout(self._list_holder)
         holder.setContentsMargins(SIZE["row_title_x"] - B, 0, SIZE["row_pad"] - B, SIZE["list_gap"])
+        holder.setSpacing(SPACE["xs"])
+        self._detail_note = label("", "meta")
+        self._detail_note.hide()
+        holder.addWidget(self._detail_note)
         self._table = _DetailTable()
         holder.addWidget(self._table)
         self._list_holder.hide()
@@ -533,6 +538,8 @@ class StepRow(QWidget):
         self.toggle_button.setVisible(has_detail)
         self.toggle_button.setText(feedback.toggle_text or tr("查看清單"))
         self._list_holder.hide()
+        self._detail_note.setText(feedback.detail_note)
+        self._detail_note.setVisible(bool(feedback.detail_note))
         if has_detail:
             self._table.fill(feedback.detail_rows, feedback.detail_headers)
         self.face.place()
@@ -567,12 +574,6 @@ class StepRow(QWidget):
             chain.append(self.dropdown)
         chain.append(self.toggle_button)
         return chain
-
-    def focus_target(self) -> QWidget:
-        """開始前檢查失敗時, 焦點要去的元件 (選擇鈕; 沒有路徑欄時是下拉)"""
-        if self.browse_button is not None:
-            return self.browse_button
-        return self.dropdown if self.dropdown is not None else self
 
     def browse_folder(self, title: str) -> str | None:
         """開資料夾選擇對話框 (起點為目前路徑); 取消回傳 None"""
@@ -750,7 +751,7 @@ class RefRow(QWidget):
         advance = metrics.horizontalAdvance(self._shown_text)
         self._text_x = status_right - advance
         self._dot_x = self._text_x - SIZE["set_status_dot_gap"] - SIZE["set_status_dot"]
-        # 被省略時才有 tooltip (規格 §8 第 1 項)
+        # tooltip 只在文字被省略時才有
         self.setToolTip(self._status_text if self._shown_text != self._status_text else "")
         self.update()
 
@@ -776,7 +777,7 @@ class RefRow(QWidget):
 
 
 class ProgressPanel(GroupCard):
-    """執行中的進度面板: 步驟名稱與「第 k/n 步」、里程碑、每樣本進度 (規格 §5)
+    """執行中的進度面板: 步驟名稱與「第 k/n 步」、里程碑、每樣本進度
 
     目前里程碑的光暈呼吸 (1600ms 一個來回, 只在顯示且分析中時), 系統關閉動畫時不呼吸。
     """
@@ -983,53 +984,6 @@ class BarMode(StrEnum):
 
 _STARTABLE = (BarMode.READY, BarMode.CANCELLED)
 
-# 動作列文字片段的樣式 → (顏色, 字重) (唯一決定點)
-PART_STYLES: dict[str, tuple[str, int]] = {
-    "strong": (tokens.INK, 700),
-    "muted": (tokens.TEXT_MUTED, 400),
-    "error": (tokens.ERROR, 400),
-    "warning": (tokens.WARNING, 400),
-}
-PART_GAP = SPACE["sm"]
-ICON_GAP = SPACE["sm"]
-
-
-class StatusLine(QWidget):
-    """動作列左側: 可選的圖示加幾段文字 (放不下時最後一段尾端省略)"""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.icon_name: str | None = None
-        self.icon_color = tokens.SUCCESS
-        self.parts: list[tuple[str, str]] = []
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.setMinimumWidth(0)
-
-    @property
-    def text(self) -> str:
-        return " ".join(text for _style, text in self.parts)
-
-    def set_content(
-        self, parts: list[tuple[str, str]], icon_name: str | None = None, icon_color: str = ""
-    ) -> None:
-        self.parts = parts
-        self.icon_name = icon_name
-        self.icon_color = icon_color or tokens.SUCCESS
-        self.update()
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        p = QPainter(self)
-        h, x = self.height(), 0.0
-        if self.icon_name:
-            icons.paint(p, self.icon_name, 0, (h - SIZE["icon"]) / 2, SIZE["icon"], self.icon_color)
-            x += SIZE["icon"] + ICON_GAP
-        for style, text in self.parts:
-            room = self.width() - x
-            if room < SIZE["path_min_w"] // 3:
-                break
-            color, weight = PART_STYLES[style]
-            x += paint.draw_text(p, x, 0, text, 13, color, weight, h=h, elide=room) + PART_GAP
-
 
 class ActionBar(QWidget):
     """底部列 (分析分頁): 狀態文字在左, 「Log」與主要按鈕在右
@@ -1211,7 +1165,8 @@ class AnalysisPage(AnalysisPageBase):
         self._database_reason = ""
         self._database_ready = False
         self._compact = False
-        self._last_say: Say | None = None
+        self._last_say: Say | None = None  # 最後一次通知外殼的句子
+        self._held_say: Say | None = None  # 最近一次算出的句子: 選句時沿用它, 同一時刻不重抽
         self._last_fact = ""
         self._steps = self.step_definitions()
         self._gaps: list[QSpacerItem] = []
@@ -1385,7 +1340,7 @@ class AnalysisPage(AnalysisPageBase):
     # --- 欄位 ---
 
     def _folder_error_text(self) -> str:
-        return tr("資料夾不存在, 請重新選擇")
+        return tr("資料夾不存在，請重新選擇")
 
     def rows(self) -> dict[str, StepRow]:
         return {
@@ -1416,13 +1371,17 @@ class AnalysisPage(AnalysisPageBase):
     def fill_database(self, database_dir: str, database: str) -> None:
         raise NotImplementedError
 
+    def samples_hint(self) -> str:
+        """樣本資料夾還沒填時, 回饋行提示這格要放什麼"""
+        raise NotImplementedError
+
     def _eval_samples(self) -> None:
         field_ = self.samples_row.path_field
         assert field_ is not None
         text = field_.path()
         if not text:
             self._samples_count, self._samples_reason = None, ""
-            self.samples_row.set_feedback(NO_FEEDBACK)
+            self.samples_row.set_feedback(Feedback(FeedbackKind.MUTED, self.samples_hint()))
         elif not Path(text).is_dir():
             reason = self._folder_error_text()
             self._samples_count, self._samples_reason = None, reason
@@ -1438,7 +1397,7 @@ class AnalysisPage(AnalysisPageBase):
         text = field_.path()
         self._outputs_reason = ""
         if not text:
-            feedback = NO_FEEDBACK
+            feedback = Feedback(FeedbackKind.MUTED, tr("建議用新的空資料夾"))
         elif not Path(text).is_dir():
             self._outputs_reason = self._folder_error_text()
             feedback = Feedback(FeedbackKind.ERROR, self._outputs_reason)
@@ -1555,6 +1514,7 @@ class AnalysisPage(AnalysisPageBase):
             and not TaskRunner.any_running()
             and not self.missing_items()
             and not self.block_reasons()
+            and not self._preflight_fields
             and self._samples_count is not None
         )
 
@@ -1578,23 +1538,54 @@ class AnalysisPage(AnalysisPageBase):
             bar.set_state(BarMode.BLOCKED, [("muted", text)])
         elif finalizing:
             bar.set_state(BarMode.BLOCKED, [("muted", tr("上一個分析停止中"))])
-        elif missing := self.missing_items():
-            text = tr("還缺: {items}", items=ITEM_SEPARATOR.join(missing))
-            bar.set_state(BarMode.BLOCKED, [("muted", text)])
-        elif reasons := self.block_reasons():
-            bar.set_state(BarMode.BLOCKED, [("error", reasons[0])])
+        elif (missing := self.missing_items()) or self.block_reasons():
+            bar.set_state(BarMode.BLOCKED, self._blocked_parts(missing))
         elif self._samples_count is None:
-            text = tr("還缺: {items}", items=tr("樣本資料夾"))
+            text = tr("還缺：{items}", items=tr("樣本資料夾"))
             bar.set_state(BarMode.BLOCKED, [("muted", text)])
         elif self._sticky is not None:
             s = self._sticky
             bar.set_state(s.mode, s.parts, s.icon_name, s.icon_color)
         else:
             parts = [
-                ("strong", tr("可以開始: {count} 個樣本", count=self._samples_count)),
-                ("muted", f"{ARROW} {self._output_name()}"),
+                ("strong", tr("可以開始")),
+                (
+                    "muted",
+                    tr(
+                        "{count} 個樣本 {arrow} {name}",
+                        count=self._samples_count,
+                        arrow=ARROW,
+                        name=self._output_name(),
+                    ),
+                ),
             ]
             bar.set_state(BarMode.READY, parts, "check", tokens.SUCCESS)
+
+    def field_errors(self) -> dict[str, str]:
+        """有錯的欄位 → 錯誤原因 (欄位本身的檢查, 加上開始前檢查指到的欄位)"""
+        reasons = {
+            "database": self._database_reason,
+            "samples": self._samples_reason,
+            "outputs": self._outputs_reason,
+        }
+        found = {key: reason for key, reason in reasons.items() if reason}
+        for key in self._preflight_fields:
+            found.setdefault(key, self.rows()[key].feedback.text)
+        return found
+
+    def _blocked_parts(self, missing: list[str]) -> list[tuple[str, str]]:
+        """還不能開始時的動作列文字: 缺什麼與哪格有問題寫在同一句 (只有錯誤時直接寫原因)"""
+        errors = self.field_errors()
+        if not missing:
+            return [("error", next(iter(errors.values())))]
+        names = {"database": tr("資料庫"), "samples": tr("樣本資料夾"), "outputs": tr("輸出資料夾")}
+        text = tr("還缺：{items}", items=join_items(missing))
+        if not errors:
+            return [("muted", text)]
+        problem = tr(
+            "{items}有問題", items=join_items(names[key] for key in names if key in errors)
+        )
+        return [("muted", f"{text} ·"), ("error", problem)]
 
     def _clear_notices(self) -> None:
         """使用者動了任何欄位: 清掉保留的訊息與開始前檢查留下的欄位錯誤"""
@@ -1680,16 +1671,33 @@ class AnalysisPage(AnalysisPageBase):
 
     # --- 蝦虎 ---
 
-    def say(self) -> Say:
+    def say(self, avoid: str | None = None) -> Say:
+        said = self._pick_page_say(avoid)
+        self._held_say = said
+        return said
+
+    def _pick_page_say(self, avoid: str | None) -> Say:
         if self._tab == TAB_RESULTS:
             said = self.results.say()
             if said is not None:
                 return said
             if self._flow_failed:
-                return fish_lines.pick_flow_error()
-        return self._compute_say()
+                return fish_lines.pick_flow_error(held=self._held_say)
+        return self._compute_say(avoid)
 
-    def _compute_say(self) -> Say:
+    def on_companion_clicked(self) -> None:
+        """側邊欄的蝦虎被點: 沒有分析在跑時換成同一時刻的另一句 (執行中泡泡在說明目前的步驟, 不換)"""
+        if self._running or self._last_say is None:
+            return
+        if self._tab == TAB_RESULTS and self.results.say() is not None:
+            self.results.reroll_say()
+            return
+        said = self.say(avoid=self._last_say.line_id)
+        if said != self._last_say:
+            self._last_say = said
+            self.say_changed.emit()
+
+    def _compute_say(self, avoid: str | None = None) -> Say:
         info = self._info
         if self._running and info is not None:
             now = self._now()
@@ -1708,10 +1716,19 @@ class AnalysisPage(AnalysisPageBase):
                 now - info.step_started,
                 now - info.last_progress,
                 cancelling_for,
+                samples=info.count,
+                held=self._held_say,
             )
         if self._sticky is not None and self._sticky.cancelled_at is not None:
-            return fish_lines.pick_cancelled()
-        return fish_lines.pick_form(self.mode_key, self.missing_fields())
+            return fish_lines.pick_cancelled(held=self._held_say, avoid=avoid)
+        return fish_lines.pick_form(
+            self.mode_key,
+            self.missing_fields(),
+            errors=set(self.field_errors()),
+            samples=self._samples_count,
+            held=self._held_say,
+            avoid=avoid,
+        )
 
     def _publish(self) -> None:
         """蝦虎的句子或標頭的事實變了就發訊號 (每秒計時器與每次欄位變動都會呼叫)"""
@@ -1785,9 +1802,10 @@ class AnalysisPage(AnalysisPageBase):
             rest = tuple((line,) for line in lines[1:])
             row.set_feedback(Feedback(FeedbackKind.ERROR, first, rest, toggle_text=tr("詳細")))
             self._preflight_fields.add(error.field)
-            row.focus_target().setFocus()
-        reason = tr("無法開始: {reason}", reason=error.title)
-        self._sticky = _Sticky(BarMode.READY, [("error", reason)])
+        reason = tr("無法開始：{reason}", reason=error.title)
+        # 欄位錯誤要使用者改了欄位才會消失, 這時按鈕必須停用; 工具與其他錯誤可能是暫時的, 讓使用者重試
+        mode = BarMode.BLOCKED if row is not None else BarMode.READY
+        self._sticky = _Sticky(mode, [("error", reason)])
         self._after_eval()
 
     def _begin(self, run: object) -> None:
@@ -1844,7 +1862,7 @@ class AnalysisPage(AnalysisPageBase):
             return
         cancelling = info.cancel_requested_at is not None
         meta = (
-            tr("取消中, 等這一步跑完")
+            tr("取消中，等這一步跑完")
             if cancelling
             else tr("第 {step}/{total} 步", step=info.step + 1, total=info.steps_total)
         )
@@ -1925,7 +1943,7 @@ class AnalysisPage(AnalysisPageBase):
             # 結果頁出錯不能讓動作列卡在執行中
             logger.exception(tr("顯示分析結果時發生錯誤"))
             self._flow_failed = True
-            self.results.show_error(describe_error(error), self._stopped_at())
+            self.results.show_error(describe_error(error), self._stopped_at(), elapsed)
         self._tab = TAB_RESULTS
         self._finish(True)
 
@@ -1934,10 +1952,10 @@ class AnalysisPage(AnalysisPageBase):
 
     def _on_failed(self, error: object) -> None:
         stopped_at = self._stopped_at()
-        self._end_run()
+        elapsed = self._end_run()
         message = describe_error(error) if isinstance(error, BaseException) else str(error)
         self._flow_failed = True
-        self.results.show_error(message, stopped_at)
+        self.results.show_error(message, stopped_at, elapsed)
         self._tab = TAB_RESULTS
         self._finish(True)
 

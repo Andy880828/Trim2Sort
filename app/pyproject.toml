@@ -33,6 +33,8 @@ exclude = [
 ]
 
 [tool.ruff.lint]
+# 介面文字的中文標點一律用全形（RUF001 會把它們當成易混淆字元）
+allowed-confusables = ["，", "：", "；", "（", "）", "！", "？", "／", "–"]
 # 啟用的規則集
 select = [
     "E",   # pycodestyle errors

@@ -218,103 +218,103 @@ FAMILY_NAME = re.compile(r"[A-Z][A-Za-z]+")  # 組進 URL 與快取檔名前的�
 
 
 # --- 報告用的文字 (N_ 標記, 寫檔時才 tr; 這些也是 changes / review 裡「原因」「差異類型」的唯一決定點) ---
-COL_WHOLE_ROW = N_("(整列)")
-REASON_NAME_NORMALIZED = N_("學名正規化 (去頭尾空白、特殊空白換成一般空白、多重空白壓成一個)")
-REASON_DUP_DROPPED = N_("正規化後與另一列的學名重複, 保留資訊較完整的一列, 這一列捨棄")
-REASON_DUP_KEPT = N_("正規化後與另一列的學名重複, 這一列資訊較完整而保留")
+COL_WHOLE_ROW = N_("（整列）")
+REASON_NAME_NORMALIZED = N_("學名正規化（去頭尾空白、特殊空白換成一般空白、多重空白壓成一個）")
+REASON_DUP_DROPPED = N_("正規化後與另一列的學名重複，保留資訊較完整的一列，這一列捨棄")
+REASON_DUP_KEPT = N_("正規化後與另一列的學名重複，這一列資訊較完整而保留")
 REASON_STRIP = N_("去除前後空白")
-REASON_CN_EMPTY = N_("舊表中文名空白, 採用 TaiCOL")
-REASON_CN_PUA = N_("舊表中文名含私用區壞字, 採用 TaiCOL")
+REASON_CN_EMPTY = N_("舊表中文名空白，採用 TaiCOL")
+REASON_CN_PUA = N_("舊表中文名含私用區壞字，採用 TaiCOL")
 REASON_CN_TAICOL = N_("中文名採用 TaiCOL")
-REASON_VALID_FILL = N_("TaiCOL 判定此學名是異名, 填入現行有效名")
-REASON_VALID_UPDATE = N_("舊表有效名與 TaiCOL 不同, 採用 TaiCOL")
-REASON_VALID_SELF = N_("有效名與學名相同, 依舊表慣例留空")
+REASON_VALID_FILL = N_("TaiCOL 判定此學名是異名，填入現行有效名")
+REASON_VALID_UPDATE = N_("舊表有效名與 TaiCOL 不同，採用 TaiCOL")
+REASON_VALID_SELF = N_("有效名與學名相同，依舊表慣例留空")
 REASON_VALID_INTL = N_("有效名依國際名錄")
-REASON_VALID_INTL_ACCEPTED = N_("國際名錄視為有效名, 有效名留空")
-REASON_FAMILY_UPDATE = N_("科與 TaiCOL 不同, 採用 TaiCOL")
-REASON_FAMILY_CN_UPDATE = N_("科中文名與 TaiCOL 不同, 採用 TaiCOL")
+REASON_VALID_INTL_ACCEPTED = N_("國際名錄視為有效名，有效名留空")
+REASON_FAMILY_UPDATE = N_("科與 TaiCOL 不同，採用 TaiCOL")
+REASON_FAMILY_CN_UPDATE = N_("科中文名與 TaiCOL 不同，採用 TaiCOL")
 REASON_FAMILY_CN_CLEARED = N_(
-    "科已改為 TaiCOL 的科, 但 TaiCOL 沒有該科的中文名; 舊中文名屬於舊的科, 故清空"
+    "科已改為 TaiCOL 的科，但 TaiCOL 沒有該科的中文名；舊中文名屬於舊的科，故清空"
 )
-REASON_ADDED_ACCEPTED = N_("新增: TaiCOL 的有效名, 舊表沒有")
-REASON_ADDED_SYNONYM = N_("新增: TaiCOL 的異名, 舊表沒有 (中文名取自其有效名)")
+REASON_ADDED_ACCEPTED = N_("新增：TaiCOL 的有效名，舊表沒有")
+REASON_ADDED_SYNONYM = N_("新增：TaiCOL 的異名，舊表沒有（中文名取自其有效名）")
 REASON_ADDED_NCBI = N_("新增列 - NCBI 異名")
-SKIP_HOMONYM = N_("同名異物: 此名稱同時是另一個有效名, 不新增異名列")
-SKIP_AMBIGUOUS = N_("此異名在 TaiCOL 對到多個不同的有效名, 無法判定, 不新增也不更新")
-SKIP_DUP_ACCEPTED = N_("TaiCOL 有多個內容不同的同名有效名, 無法判定, 不新增也不更新")
-SKIP_UNRESOLVED = N_("異名找不到對應的有效名列, 不新增")
-SKIP_UNTRUSTED = N_("TaiCOL 標為 invalid (可能是誤用名而不是真正的異名), 不採用")
-SKIP_GENUS_CONFLICT = N_("同一個屬名在 NCBI 對到多個科, 不收錄進 genus 表")
-SKIP_GENUS_NO_FAMILY = N_("NCBI 的這個屬沒有 family 階層的祖先, 不收錄進 genus 表")
-SKIP_NCBI_MISMATCH = N_("同一個 NCBI 物種對到的列, 中文名或科不一致, 不新增")
-SKIP_NCBI_NO_CN = N_("同一個 NCBI 物種對到的列沒有中文名或科, 不新增")
+SKIP_HOMONYM = N_("同名異物：此名稱同時是另一個有效名，不新增異名列")
+SKIP_AMBIGUOUS = N_("此異名在 TaiCOL 對到多個不同的有效名，無法判定，不新增也不更新")
+SKIP_DUP_ACCEPTED = N_("TaiCOL 有多個內容不同的同名有效名，無法判定，不新增也不更新")
+SKIP_UNRESOLVED = N_("異名找不到對應的有效名列，不新增")
+SKIP_UNTRUSTED = N_("TaiCOL 標為 invalid（可能是誤用名而不是真正的異名），不採用")
+SKIP_GENUS_CONFLICT = N_("同一個屬名在 NCBI 對到多個科，不收錄進 genus 表")
+SKIP_GENUS_NO_FAMILY = N_("NCBI 的這個屬沒有 family 階層的祖先，不收錄進 genus 表")
+SKIP_NCBI_MISMATCH = N_("同一個 NCBI 物種對到的列，中文名或科不一致，不新增")
+SKIP_NCBI_NO_CN = N_("同一個 NCBI 物種對到的列沒有中文名或科，不新增")
 SKIP_NCBI_NOT_IN_TAICOL = N_("對到的列來源查無")
-SKIP_NCBI_MULTI_NODE = N_("此名稱屬於多個 NCBI 物種, 對到的內容不同, 不新增")
+SKIP_NCBI_MULTI_NODE = N_("此名稱屬於多個 NCBI 物種，對到的內容不同，不新增")
 DIFF_INTL_MISSING = N_("國際名錄查無")
 DIFF_FAMILY_NCBI = N_("科與 NCBI 不同")
 SKIP_NCBI_FAMILY = DIFF_FAMILY_NCBI  # 補列時略過與 review 列出, 用同一個字串
 DETAIL_NOT_FOUND = N_("查無")
 DETAIL_NOT_EXACT = N_("沒有完全比對的紀錄")
 DETAIL_NOT_FISH = N_("只有非魚類的紀錄")
-DETAIL_INCONSISTENT = N_("同名多筆, 有效名不一致")
+DETAIL_INCONSISTENT = N_("同名多筆，有效名不一致")
 DETAIL_STATUS = N_("狀態為 {status}")
 DETAIL_NO_VALID = N_("是異名但沒有可用的有效名")
-DETAIL_SUBSPECIES = N_("非物種階層的異名, 無法取得有效名")
+DETAIL_SUBSPECIES = N_("非物種階層的異名，無法取得有效名")
 DETAIL_NOT_SENT = N_("名稱格式不送出查詢")
 NOTE_SOURCE_DETAIL = N_("{source}: {detail}")
-NOTE_TAICOL_ACCEPTED = N_("TaiCOL 視為有效名, 保留舊有效名")
+NOTE_TAICOL_ACCEPTED = N_("TaiCOL 視為有效名，保留舊有效名")
 KIND_TAICOL = N_("TaiCOL 名錄")
 KIND_NCBI = N_("NCBI 分類")
 
 # summary.txt 的各行: (統計鍵, 說明); 順序即輸出順序
 SUMMARY_LINES = (
-    ("old_rows", N_("舊表列數: {count}")),
-    ("kept_rows", N_("輸出的舊表列 (全部保留, 正規化後重複者除外): {count}")),
-    ("dup_dropped", N_("學名正規化後重複而捨棄的列: {count}")),
-    ("name_normalized", N_("學名經過正規化的列: {count}")),
-    ("cn_same", N_("中文名與 TaiCOL 相同 (不動): {count}")),
-    ("cn_adopted_empty", N_("中文名採用 TaiCOL (舊表空白): {count}")),
-    ("cn_adopted_pua", N_("中文名採用 TaiCOL (舊表含私用區壞字): {count}")),
-    ("cn_replaced", N_("中文名採用 TaiCOL (與舊值不同): {count}")),
-    ("cn_taicol_missing", N_("TaiCOL 查得到但沒有中文名 (中文名不動): {count}")),
-    ("valid_src_worms", N_("有效名依 WoRMS 判定的列: {count}")),
-    ("valid_src_gbif", N_("有效名依 GBIF 判定的列: {count}")),
-    ("valid_src_taicol", N_("有效名依 TaiCOL 判定的列: {count}")),
-    ("valid_src_kept", N_("有效名沿用舊值的列 (國際名錄與 TaiCOL 都沒有判定): {count}")),
-    ("valid_changed", N_("有效名有變動的列: {count}")),
-    ("valid_blanked", N_("有效名與學名相同而清空: {count}")),
-    ("old_valid_acc_total", N_("舊表有有效名而 TaiCOL 視為有效名: {count}")),
-    ("old_valid_acc_worms_cleared", N_("  其中 WoRMS 視為有效名, 有效名清空: {count}")),
-    ("old_valid_acc_worms_confirmed", N_("  其中 WoRMS 判定為異名, 有效名與舊值相同: {count}")),
-    ("old_valid_acc_worms_replaced", N_("  其中 WoRMS 判定為異名, 有效名與舊值不同: {count}")),
-    ("old_valid_acc_gbif_cleared", N_("  其中 GBIF 視為有效名, 有效名清空: {count}")),
-    ("old_valid_acc_gbif_confirmed", N_("  其中 GBIF 判定為異名, 有效名與舊值相同: {count}")),
-    ("old_valid_acc_gbif_replaced", N_("  其中 GBIF 判定為異名, 有效名與舊值不同: {count}")),
-    ("old_valid_acc_kept", N_("  其中國際名錄查無, 保留舊值: {count}")),
-    ("family_updated", N_("更新科 (Family): {count}")),
-    ("family_cn_updated", N_("更新科中文名 (Family_cn): {count}")),
-    ("family_cn_cleared", N_("科已更新但查無科中文名而清空: {count}")),
-    ("whitespace_fixed", N_("科 / 科中文名 / 有效名去除前後空白: {count}")),
-    ("added_accepted", N_("新增列 - TaiCOL 有效名: {count}")),
-    ("added_synonym", N_("新增列 - TaiCOL 異名: {count}")),
-    ("added_ncbi", N_("新增列 - NCBI 異名: {count}")),
-    ("ncbi_skipped", N_("NCBI 異名未新增 (見 skipped.csv): {count}")),
-    ("ncbi_skipped_family", N_("  其中科與 NCBI 不同: {count}")),
-    ("homonym_skipped", N_("同名異物而未新增 (見 skipped.csv): {count}")),
-    ("untrusted_skipped", N_("TaiCOL 標為 invalid 而不採用 (見 skipped.csv): {count}")),
-    ("ambiguous_skipped", N_("無法判定而未新增 (見 skipped.csv): {count}")),
-    ("not_in_source", N_("舊表有、來源查無的列 (原樣保留): {count}")),
-    ("ambiguous_old", N_("舊表的列對到無法判定的名稱 (原樣保留): {count}")),
-    ("species_rows", N_("新表物種列數: {count}")),
-    ("species_with_cn", N_("新表有物種中文名的列: {count}")),
-    ("family_ncbi_diff", N_("科與 NCBI 不同 (只列出, 不改; review.csv): {count}")),
-    ("family_ncbi_diff_taicol", N_("  其中 TaiCOL 查得到: {count}")),
-    ("family_ncbi_diff_source_missing", N_("  其中來源查無: {count}")),
-    ("review_rows", N_("待確認 (review.csv): {count}")),
-    ("genus_rows", N_("屬表列數: {count}")),
-    ("genus_with_family_cn", N_("屬表有科中文名的列: {count}")),
-    ("genus_conflict", N_("屬名對到多個科而不收錄: {count}")),
-    ("genus_no_family", N_("屬沒有 family 階層而不收錄: {count}")),
+    ("old_rows", N_("舊表列數：{count}")),
+    ("kept_rows", N_("輸出的舊表列（全部保留，正規化後重複者除外）：{count}")),
+    ("dup_dropped", N_("學名正規化後重複而捨棄的列：{count}")),
+    ("name_normalized", N_("學名經過正規化的列：{count}")),
+    ("cn_same", N_("中文名與 TaiCOL 相同（不動）：{count}")),
+    ("cn_adopted_empty", N_("中文名採用 TaiCOL（舊表空白）：{count}")),
+    ("cn_adopted_pua", N_("中文名採用 TaiCOL（舊表含私用區壞字）：{count}")),
+    ("cn_replaced", N_("中文名採用 TaiCOL（與舊值不同）：{count}")),
+    ("cn_taicol_missing", N_("TaiCOL 查得到但沒有中文名（中文名不動）：{count}")),
+    ("valid_src_worms", N_("有效名依 WoRMS 判定的列：{count}")),
+    ("valid_src_gbif", N_("有效名依 GBIF 判定的列：{count}")),
+    ("valid_src_taicol", N_("有效名依 TaiCOL 判定的列：{count}")),
+    ("valid_src_kept", N_("有效名沿用舊值的列（國際名錄與 TaiCOL 都沒有判定）：{count}")),
+    ("valid_changed", N_("有效名有變動的列：{count}")),
+    ("valid_blanked", N_("有效名與學名相同而清空：{count}")),
+    ("old_valid_acc_total", N_("舊表有有效名而 TaiCOL 視為有效名：{count}")),
+    ("old_valid_acc_worms_cleared", N_("  其中 WoRMS 視為有效名，有效名清空：{count}")),
+    ("old_valid_acc_worms_confirmed", N_("  其中 WoRMS 判定為異名，有效名與舊值相同：{count}")),
+    ("old_valid_acc_worms_replaced", N_("  其中 WoRMS 判定為異名，有效名與舊值不同：{count}")),
+    ("old_valid_acc_gbif_cleared", N_("  其中 GBIF 視為有效名，有效名清空：{count}")),
+    ("old_valid_acc_gbif_confirmed", N_("  其中 GBIF 判定為異名，有效名與舊值相同：{count}")),
+    ("old_valid_acc_gbif_replaced", N_("  其中 GBIF 判定為異名，有效名與舊值不同：{count}")),
+    ("old_valid_acc_kept", N_("  其中國際名錄查無，保留舊值：{count}")),
+    ("family_updated", N_("更新科 (Family)：{count}")),
+    ("family_cn_updated", N_("更新科中文名 (Family_cn)：{count}")),
+    ("family_cn_cleared", N_("科已更新但查無科中文名而清空：{count}")),
+    ("whitespace_fixed", N_("科 / 科中文名 / 有效名去除前後空白：{count}")),
+    ("added_accepted", N_("新增列 - TaiCOL 有效名：{count}")),
+    ("added_synonym", N_("新增列 - TaiCOL 異名：{count}")),
+    ("added_ncbi", N_("新增列 - NCBI 異名：{count}")),
+    ("ncbi_skipped", N_("NCBI 異名未新增（見 skipped.csv）：{count}")),
+    ("ncbi_skipped_family", N_("  其中科與 NCBI 不同：{count}")),
+    ("homonym_skipped", N_("同名異物而未新增（見 skipped.csv）：{count}")),
+    ("untrusted_skipped", N_("TaiCOL 標為 invalid 而不採用（見 skipped.csv）：{count}")),
+    ("ambiguous_skipped", N_("無法判定而未新增（見 skipped.csv）：{count}")),
+    ("not_in_source", N_("舊表有、來源查無的列（原樣保留）：{count}")),
+    ("ambiguous_old", N_("舊表的列對到無法判定的名稱（原樣保留）：{count}")),
+    ("species_rows", N_("新表物種列數：{count}")),
+    ("species_with_cn", N_("新表有物種中文名的列：{count}")),
+    ("family_ncbi_diff", N_("科與 NCBI 不同（只列出，不改；review.csv）：{count}")),
+    ("family_ncbi_diff_taicol", N_("  其中 TaiCOL 查得到：{count}")),
+    ("family_ncbi_diff_source_missing", N_("  其中來源查無：{count}")),
+    ("review_rows", N_("待確認 (review.csv)：{count}")),
+    ("genus_rows", N_("屬表列數：{count}")),
+    ("genus_with_family_cn", N_("屬表有科中文名的列：{count}")),
+    ("genus_conflict", N_("屬名對到多個科而不收錄：{count}")),
+    ("genus_no_family", N_("屬沒有 family 階層而不收錄：{count}")),
 )
 
 
@@ -890,7 +890,7 @@ def _decide_valid_names(
                 outcome = "confirmed" if new == old else "replaced"
             if old_conflicts:
                 stats[f"old_valid_acc_{source_key}_{outcome}"] += 1
-            source = tr("{source} ({date} 取得)", source=verdict.source, date=verdict.date)
+            source = tr("{source}（{date} 取得）", source=verdict.source, date=verdict.date)
             _set_cell(row, "Valid_name", new, reason, source, changes)
         else:
             if info is not None and info.status == "synonym":
@@ -936,7 +936,7 @@ def find_fish_roots(names_to_ids: Mapping[str, list[int]]) -> set[int]:
         if ids:
             roots.update(ids)
         else:
-            logger.warning(tr("NCBI taxdump 找不到魚類分類群: {name}", name=root_name))
+            logger.warning(tr("NCBI taxdump 找不到魚類分類群：{name}", name=root_name))
     return roots
 
 
@@ -1076,7 +1076,7 @@ def download_file(url: str, dest: Path, log: RequestLog) -> Downloaded:
     headers = {"User-Agent": USER_AGENT}
     if start:
         headers["Range"] = f"bytes={start}-"
-        logger.info(tr("續傳下載 {url} (已有 {size} 位元組)", url=url, size=start))
+        logger.info(tr("續傳下載 {url}（已有 {size} 位元組）", url=url, size=start))
     else:
         logger.info(tr("下載 {url}", url=url))
     try:
@@ -1087,13 +1087,13 @@ def download_file(url: str, dest: Path, log: RequestLog) -> Downloaded:
         log.record(url, e.code)
         if e.code in BLOCKED_CODES:
             raise BlockedError(
-                tr("{url} 回應 {code}, 已停止, 不重試也不繞過", url=url, code=e.code)
+                tr("{url} 回應 {code}，已停止，不重試也不繞過", url=url, code=e.code)
             ) from e
         if e.code == 416 and start:
             part.unlink()  # 續傳範圍不合 (檔案可能已更新): 丟掉殘檔, 重跑會重新下載
-        raise UpdateError(tr("下載失敗: {url} 回應 {code}", url=url, code=e.code)) from e
+        raise UpdateError(tr("下載失敗：{url} 回應 {code}", url=url, code=e.code)) from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise UpdateError(tr("下載失敗: {url} ({error})", url=url, error=e)) from e
+        raise UpdateError(tr("下載失敗：{url} ({error})", url=url, error=e)) from e
     with response:
         log.record(url, response.status)
         resumed = response.status == 206 and start > 0
@@ -1106,7 +1106,7 @@ def download_file(url: str, dest: Path, log: RequestLog) -> Downloaded:
         except (OSError, http.client.HTTPException) as e:
             raise UpdateError(
                 tr(
-                    "下載中斷: {url} (已保留 {size} 位元組, 重跑會接著下載; 原因: {error})",
+                    "下載中斷：{url}（已保留 {size} 位元組，重跑會接著下載；原因：{error}）",
                     url=url,
                     size=part.stat().st_size,
                     error=e,
@@ -1116,7 +1116,7 @@ def download_file(url: str, dest: Path, log: RequestLog) -> Downloaded:
     if total is not None and size != total:
         raise UpdateError(
             tr(
-                "下載不完整: {url} 預期 {total} 位元組, 實際 {size}; 重跑會接著下載",
+                "下載不完整：{url} 預期 {total} 位元組，實際 {size}；重跑會接著下載",
                 url=url,
                 total=total,
                 size=size,
@@ -1163,11 +1163,11 @@ def ensure_download(
     if cached is not None:
         age = cache_age_days(dest, now)
         if offline or age <= CACHE_MAX_AGE_DAYS:
-            logger.info(tr("使用快取 ({days} 天前取得): {path}", days=age, path=dest))
+            logger.info(tr("使用快取（{days} 天前取得）：{path}", days=age, path=dest))
             return cached
-        logger.info(tr("快取已 {days} 天, 重新下載: {path}", days=age, path=dest))
+        logger.info(tr("快取已 {days} 天，重新下載：{path}", days=age, path=dest))
     elif offline:
-        raise UpdateError(tr("離線模式但沒有快取: {path}", path=dest))
+        raise UpdateError(tr("離線模式但沒有快取：{path}", path=dest))
     return download_file(url, dest, log)
 
 
@@ -1200,7 +1200,7 @@ def fetch_family_cn(
     today = (now or datetime.now(UTC)).date()
     for family in sorted(set(families)):
         if not FAMILY_NAME.fullmatch(family):
-            raise UpdateError(tr("科名格式異常, 不送出請求: {name}", name=repr(family)))
+            raise UpdateError(tr("科名格式異常，不送出請求：{name}", name=repr(family)))
         cache = cache_dir / f"{family}.json"
         if cache.exists():
             data = json.loads(cache.read_text(encoding="utf-8"))
@@ -1212,14 +1212,14 @@ def fetch_family_cn(
             todo.append(family)
     logger.info(
         tr(
-            "科中文名: 快取 {cached} 個, 需查詢 {todo} 個",
+            "科中文名：快取 {cached} 個，需查詢 {todo} 個",
             cached=len(set(results) - set(todo)),
             todo=len(todo),
         )
     )
     if todo and offline:
         raise UpdateError(
-            tr("離線模式但科中文名快取缺 {count} 個 (例: {name})", count=len(todo), name=todo[0])
+            tr("離線模式但科中文名快取缺 {count} 個（例：{name}）", count=len(todo), name=todo[0])
         )
     cache_dir.mkdir(parents=True, exist_ok=True)
     failed: list[str] = []
@@ -1228,7 +1228,7 @@ def fetch_family_cn(
         if log.this_run[API_HOST] >= MAX_API_REQUESTS:
             raise UpdateError(
                 tr(
-                    "這次執行對 {host} 的請求已達上限 {limit}, 停止 (已查的結果有保留)",
+                    "這次執行對 {host} 的請求已達上限 {limit}，停止（已查的結果有保留）",
                     host=API_HOST,
                     limit=MAX_API_REQUESTS,
                 )
@@ -1262,11 +1262,11 @@ def fetch_family_cn(
             encoding="utf-8",
         )
         if index % 50 == 0:
-            logger.info(tr("科中文名進度: {done} / {total}", done=index, total=len(todo)))
+            logger.info(tr("科中文名進度：{done} / {total}", done=index, total=len(todo)))
     if failed:
         raise UpdateError(
             tr(
-                "{count} 個科查詢失敗 (例: {name}); 已查的結果有保留, 重跑會接著查",
+                "{count} 個科查詢失敗（例：{name}）；已查的結果有保留，重跑會接著查",
                 count=len(failed),
                 name=failed[0],
             )
@@ -1298,14 +1298,14 @@ def _get_json(
             log.record(url, e.code)
             if e.code in BLOCKED_CODES:
                 raise BlockedError(
-                    tr("{url} 回應 {code}, 已停止, 不重試也不繞過", url=url, code=e.code)
+                    tr("{url} 回應 {code}，已停止，不重試也不繞過", url=url, code=e.code)
                 ) from e
             last_error = e
             if e.code < 500:
                 break  # 4xx 重試沒有意義
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
             last_error = e
-    raise UpdateError(tr("請求失敗: {url} ({error})", url=url, error=last_error))
+    raise UpdateError(tr("請求失敗：{url} ({error})", url=url, error=last_error))
 
 
 # ---------------------------------------------------------------------------
@@ -1406,7 +1406,7 @@ class NameCache:
             except (ValueError, KeyError, TypeError):
                 bad += 1
         if bad:
-            logger.warning(tr("快取有 {count} 行讀不了, 略過: {path}", count=bad, path=path))
+            logger.warning(tr("快取有 {count} 行讀不了，略過：{path}", count=bad, path=path))
 
     def put(self, name: str, fetched: str, data: Any) -> None:
         self.entries[name] = (fetched, data)
@@ -1438,7 +1438,7 @@ def _split_worms(payload: Any, names: list[str]) -> list[Any]:
     if not isinstance(payload, list) or len(payload) != len(names):
         raise UpdateError(
             tr(
-                "{source} 回應的格式不符預期 (請求 {count} 個名稱)",
+                "{source} 回應的格式不符預期（請求 {count} 個名稱）",
                 source=SOURCE_WORMS,
                 count=len(names),
             )
@@ -1453,7 +1453,7 @@ def _split_gbif(payload: Any, names: list[str]) -> list[Any]:
     if not isinstance(payload, dict):
         raise UpdateError(
             tr(
-                "{source} 回應的格式不符預期 (請求 {count} 個名稱)",
+                "{source} 回應的格式不符預期（請求 {count} 個名稱）",
                 source=SOURCE_GBIF,
                 count=len(names),
             )
@@ -1518,7 +1518,7 @@ def fetch_named(
             todo.append(name)
     logger.info(
         tr(
-            "{source}: 快取 {cached} 個, 需查詢 {todo} 個",
+            "{source}：快取 {cached} 個，需查詢 {todo} 個",
             source=spec.label,
             cached=len(unique) - len(todo),
             todo=len(todo),
@@ -1527,7 +1527,7 @@ def fetch_named(
     if todo and offline:
         raise UpdateError(
             tr(
-                "離線模式但 {source} 的快取缺 {count} 個名稱 (例: {name})",
+                "離線模式但 {source} 的快取缺 {count} 個名稱（例：{name}）",
                 source=spec.label,
                 count=len(todo),
                 name=todo[0],
@@ -1540,7 +1540,7 @@ def fetch_named(
         if log.this_run[spec.host] >= spec.max_requests:
             raise UpdateError(
                 tr(
-                    "這次執行對 {host} 的請求已達上限 {limit}, 停止 (已查的結果有保留)",
+                    "這次執行對 {host} 的請求已達上限 {limit}，停止（已查的結果有保留）",
                     host=spec.host,
                     limit=spec.max_requests,
                 )
@@ -1563,12 +1563,12 @@ def fetch_named(
         done = start + len(batch)
         if (start // spec.batch_size + 1) % 20 == 0:
             logger.info(
-                tr("{source} 進度: {done} / {total}", source=spec.label, done=done, total=len(todo))
+                tr("{source} 進度：{done} / {total}", source=spec.label, done=done, total=len(todo))
             )
     if failed:
         raise UpdateError(
             tr(
-                "{source}: {count} 個名稱查詢失敗 (例: {name}); 已查的結果有保留, 重跑會接著查",
+                "{source}：{count} 個名稱查詢失敗（例：{name}）；已查的結果有保留，重跑會接著查",
                 source=spec.label,
                 count=len(failed),
                 name=failed[0],
@@ -1641,7 +1641,9 @@ def read_taicol_archive(path: Path) -> TaicolArchive:
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         if "taxon.txt" not in names or "eml.xml" not in names:
-            raise UpdateError(tr("DwC-A 內容不符預期 (缺 taxon.txt 或 eml.xml): {path}", path=path))
+            raise UpdateError(
+                tr("DwC-A 內容不符預期（缺 taxon.txt 或 eml.xml）：{path}", path=path)
+            )
         eml = archive.read("eml.xml").decode("utf-8")
         with archive.open("taxon.txt") as raw:
             text = io.TextIOWrapper(raw, encoding="utf-8", newline="")
@@ -1650,7 +1652,7 @@ def read_taicol_archive(path: Path) -> TaicolArchive:
     version = re.search(r'packageId="[^"]*/v([\d.]+)"', eml)
     released = re.search(r"<pubDate>\s*(\S+)\s*</pubDate>", eml)
     if not version or not released:
-        raise UpdateError(tr("DwC-A 的 eml.xml 讀不到版本或發布日期: {path}", path=path))
+        raise UpdateError(tr("DwC-A 的 eml.xml 讀不到版本或發布日期：{path}", path=path))
     return TaicolArchive(rows, version.group(1), released.group(1))
 
 
@@ -1672,7 +1674,7 @@ def read_taxdump(
     with tarfile.open(path, "r:gz") as tar:
         member = tar.extractfile("nodes.dmp")
         if member is None:
-            raise UpdateError(tr("taxdump 缺少 nodes.dmp: {path}", path=path))
+            raise UpdateError(tr("taxdump 缺少 nodes.dmp：{path}", path=path))
         for raw in member:
             fields = _dmp_fields(raw)
             taxid = int(fields[0])
@@ -1684,7 +1686,7 @@ def read_taxdump(
     with tarfile.open(path, "r:gz") as tar:
         member = tar.extractfile("names.dmp")
         if member is None:
-            raise UpdateError(tr("taxdump 缺少 names.dmp: {path}", path=path))
+            raise UpdateError(tr("taxdump 缺少 names.dmp：{path}", path=path))
         for raw in member:
             fields = _dmp_fields(raw)
             if fields[3] != SCIENTIFIC_NAME_CLASS:
@@ -1758,7 +1760,7 @@ def read_ncbi_names(path: Path, taxids: set[int], families: Mapping[int, str]) -
     with tarfile.open(path, "r:gz") as tar:
         member = tar.extractfile("names.dmp")
         if member is None:
-            raise UpdateError(tr("taxdump 缺少 names.dmp: {path}", path=path))
+            raise UpdateError(tr("taxdump 缺少 names.dmp：{path}", path=path))
         for raw in member:
             fields = _dmp_fields(raw)
             taxid = int(fields[0])
@@ -1824,7 +1826,7 @@ def format_summary(stats: Mapping[str, int], extra: list[str]) -> str:
     with_cn = stats.get("genus_with_family_cn", 0)
     genus = stats.get("genus_rows", 0)
     ratio = f"{with_cn / genus:.1%}" if genus else tr("無資料")
-    lines.append(tr("屬表有科中文名的比例: {ratio}", ratio=ratio))
+    lines.append(tr("屬表有科中文名的比例：{ratio}", ratio=ratio))
     return "\n".join([*lines, *extra]) + "\n"
 
 
@@ -1858,7 +1860,7 @@ def read_old_table(path: Path) -> list[dict[str, str]]:
     missing = [c for c in REF_COLUMNS if c not in frame.columns]
     if missing:
         raise UpdateError(
-            tr("舊表缺少欄位 {columns}: {path}", columns=", ".join(missing), path=path)
+            tr("舊表缺少欄位 {columns}：{path}", columns=", ".join(missing), path=path)
         )
     return [
         {column: str(value) for column, value in record.items()}
@@ -1873,16 +1875,16 @@ def read_old_table(path: Path) -> list[dict[str, str]]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description=tr("由 TaiCOL 與 NCBI 更新中文名對照表 (不覆蓋舊檔, 另存新版)")
+        description=tr("由 TaiCOL 與 NCBI 更新中文名對照表（不覆蓋舊檔，另存新版）")
     )
-    parser.add_argument("--old", help=tr("舊對照表路徑 (預設: ref/ 中最新的 ref_*.xlsx)"))
-    parser.add_argument("--output", help=tr("新對照表路徑 (預設: ref/ref_<今天日期>.xlsx)"))
+    parser.add_argument("--old", help=tr("舊對照表路徑（預設：ref/ 中最新的 ref_*.xlsx）"))
+    parser.add_argument("--output", help=tr("新對照表路徑（預設：ref/ref_<今天日期>.xlsx）"))
     parser.add_argument(
         "--work-dir",
         default=str(get_app_root() / "logs" / "ref_update"),
-        help=tr("下載快取與報告的位置 (預設: app/logs/ref_update/)"),
+        help=tr("下載快取與報告的位置（預設：app/logs/ref_update/）"),
     )
-    parser.add_argument("--offline", action="store_true", help=tr("只用快取, 不連網"))
+    parser.add_argument("--offline", action="store_true", help=tr("只用快取，不連網"))
     return parser.parse_args(argv)
 
 
@@ -1906,7 +1908,7 @@ def _source_notes(
         (
             "source_Scientific_name_cn",
             tr(
-                "{taicol}。與舊表不同時採用 TaiCOL, TaiCOL 沒有時沿用舊表。",
+                "{taicol}。與舊表不同時採用 TaiCOL，TaiCOL 沒有時沿用舊表。",
                 taicol=taicol,
             ),
         ),
@@ -1921,8 +1923,8 @@ def _source_notes(
         (
             "source_Valid_name",
             tr(
-                "依 WoRMS ({worms} 取得); 查不到再依 GBIF ({gbif} 取得); "
-                "都沒有判定依 TaiCOL, 再沒有則沿用舊表。",
+                "依 WoRMS（{worms} 取得）；查不到再依 GBIF（{gbif} 取得）；"
+                "都沒有判定依 TaiCOL，再沒有則沿用舊表。",
                 worms=_fetched_range(verdicts.values(), SOURCE_WORMS),
                 gbif=_fetched_range(verdicts.values(), SOURCE_GBIF),
             ),
@@ -1933,7 +1935,7 @@ def _source_notes(
         ),
         (
             "source_Habitat_Distribution",
-            tr("沿用 2024 年的舊表, 不會更新。新增列留空。"),
+            tr("沿用 2024 年的舊表，不會更新。新增列留空。"),
         ),
     ]
 
@@ -1948,13 +1950,13 @@ def build_reference(args: argparse.Namespace) -> str:
     work_dir.mkdir(parents=True, exist_ok=True)
     old_path = Path(args.old) if args.old else Path(find_latest_ref_file())
     if not old_path.is_file():
-        raise UpdateError(tr("找不到舊對照表: {path}", path=old_path))
+        raise UpdateError(tr("找不到舊對照表：{path}", path=old_path))
     today = datetime.now()
     output = Path(args.output) if args.output else get_ref_dir() / f"ref_{today:%Y%m%d}.xlsx"
     if output.resolve() == old_path.resolve():
         raise UpdateError(
             tr(
-                "輸出與來源是同一個檔案 ({path}): 這份對照表就是今天產生的, 不需要再更新; "
+                "輸出與來源是同一個檔案 ({path})：這份對照表就是今天產生的，不需要再更新；"
                 "真的要重做請用 --output 指定另一個檔名",
                 path=output,
             )
@@ -1969,7 +1971,7 @@ def build_reference(args: argparse.Namespace) -> str:
     lookup = build_taicol_lookup(archive.rows)
     logger.info(
         tr(
-            "TaiCOL 名錄 v{version} (發布 {released}): 魚類 {rows} 列, 可查學名 {names} 個",
+            "TaiCOL 名錄 v{version}（發布 {released}）：魚類 {rows} 列，可查學名 {names} 個",
             version=archive.version,
             released=archive.released,
             rows=len(archive.rows),
@@ -1985,7 +1987,7 @@ def build_reference(args: argparse.Namespace) -> str:
 
     # 3. NCBI 屬 -> 科
     taxdump = ensure_download(NCBI_TAXDUMP_URL, downloads / "taxdump.tar.gz", log, args.offline)
-    logger.info(tr("讀取 NCBI taxdump (約需一分鐘)"))
+    logger.info(tr("讀取 NCBI taxdump（約需一分鐘）"))
     parent, rank, name_of, roots = read_taxdump(taxdump.path)
     genus_rows, genus_skipped, genus_stats = build_genus_rows(
         parent, rank, name_of, roots, family_cn
@@ -1994,14 +1996,14 @@ def build_reference(args: argparse.Namespace) -> str:
     ncbi_nodes = read_ncbi_names(
         taxdump.path, fish_ids, fish_species_families(parent, rank, name_of, fish_ids)
     )
-    logger.info(tr("NCBI 魚類物種與亞種節點: {count} 個", count=len(ncbi_nodes)))
+    logger.info(tr("NCBI 魚類物種與亞種節點：{count} 個", count=len(ncbi_nodes)))
 
     # 4. 合併
     taicol_source = tr(
         "TaiCOL 名錄 v{version} ({released})", version=archive.version, released=archive.released
     )
     family_source = tr(
-        "TaiCOL API ({dates} 取得)",
+        "TaiCOL API（{dates} 取得）",
         dates="~".join(dict.fromkeys([fetched_dates[0], fetched_dates[-1]]))
         if fetched_dates
         else "",
@@ -2044,21 +2046,21 @@ def build_reference(args: argparse.Namespace) -> str:
     write_reports(work_dir, result, genus_skipped)
     extra = [
         tr(
-            "TaiCOL 名錄: v{version}, 發布 {released}",
+            "TaiCOL 名錄：v{version}，發布 {released}",
             version=archive.version,
             released=archive.released,
         ),
-        tr("NCBI taxdump 日期: {date}", date=taxdump.last_modified),
+        tr("NCBI taxdump 日期：{date}", date=taxdump.last_modified),
         *[
             tr(
-                "對 {host} 的請求: 本次 {run} 個 (累計 {total} 個)",
+                "對 {host} 的請求：本次 {run} 個（累計 {total} 個）",
                 host=host,
                 run=log.this_run[host],
                 total=log.total(host),
             )
             for host in sorted(set(log.before) | set(log.this_run))
         ],
-        tr("輸出: {path}", path=output),
+        tr("輸出：{path}", path=output),
     ]
     summary = format_summary(result.stats, extra)
     (work_dir / "summary.txt").write_text(summary, encoding="utf-8-sig")
@@ -2077,7 +2079,7 @@ def main() -> int:
     try:
         summary = build_reference(args)
     except BlockedError as e:
-        logger.error(tr("對方拒絕請求, 已停止: {error}", error=e))
+        logger.error(tr("對方拒絕請求，已停止：{error}", error=e))
         return 1
     except UpdateError as e:
         logger.error(str(e))

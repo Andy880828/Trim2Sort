@@ -50,6 +50,10 @@ _BREAK_AFTER = (
 _NO_LINE_START = _BREAK_AFTER + "".join(chr(code) for code in (0xFF09, 0x300D))
 
 
+# 標點被推到下一行時, 上一行至少要留幾個字
+MIN_LINE_CHARS = 2
+
+
 def wrap(text: str, max_w: float, px: int, weight: int = 400) -> list[str]:
     """貪婪換行: 英文按單字; 中文先按短語 (全形標點與空白之後可斷), 放不下的短語才按字; 行首不放標點"""
     metrics = QFontMetricsF(theme.font_px(px, weight))
@@ -73,7 +77,13 @@ def wrap(text: str, max_w: float, px: int, weight: int = 400) -> list[str]:
     line = ""
     for part in parts:
         candidate = (line + sep + part) if line else part
-        if metrics.horizontalAdvance(candidate) <= max_w or not line or part in _NO_LINE_START:
+        if metrics.horizontalAdvance(candidate) <= max_w or not line:
+            line = candidate
+        elif part in _NO_LINE_START and len(line) > MIN_LINE_CHARS:
+            # 行首不放標點, 也不讓標點超出行寬被裁掉: 把上一行最後一個字連同標點推到下一行
+            lines.append(line[:-1])
+            line = line[-1] + part
+        elif part in _NO_LINE_START:
             line = candidate
         else:
             lines.append(line)
@@ -148,7 +158,7 @@ def soft_shadow(p: QPainter, x: float, y: float, w: float, h: float, r: float, s
 def ink_text(
     p: QPainter, cx: float, cy: float, text: str, px: int, fg: str, weight: int = 700
 ) -> None:
-    """以字形實際墨跡的包圍框中心對齊 (cx, cy); 不用 AlignCenter, 不做逐字光學修正 (規格 §9)"""
+    """以字形實際墨跡的包圍框中心對齊 (cx, cy); 不用 AlignCenter, 不做逐字光學修正"""
     path = QPainterPath()
     path.addText(0, 0, theme.font_px(px, weight), text)
     box = path.boundingRect()
@@ -299,7 +309,7 @@ def measure_goby(image: QImage) -> _Measure:
 
 
 class BitmapFishArt:
-    """蝦虎的點陣圖美術 (規格 §6): 七張透明 PNG, 同一縮放比、以石頭對齊
+    """蝦虎的點陣圖美術: 七張透明 PNG, 同一縮放比、以石頭對齊
 
     s = 顯示寬 / idle 的不透明外框寬 (七張共用, 神情切換時大小不變); 每張圖的石頭底邊貼齊框底,
     石頭水平中心落在 idle 的石頭位置, 所以 idle 整隻置中、其他神情的石頭完全不動。

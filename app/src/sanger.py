@@ -15,7 +15,7 @@ import pandas as pd
 
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
 from src.utils.excel_utils import load_reference
-from src.utils.i18n import N_, tr
+from src.utils.i18n import N_, join_items, tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
     find_latest_ref_file,
@@ -86,7 +86,7 @@ def trim_with_cutadapt(
     primers = read_primers(primer_path)
     if not primers:
         # 沒有 primer 時 cutadapt 仍會執行 (只做品質修剪) 而不報錯, 結果會悄悄帶著 primer 去 BLAST
-        raise ValueError(tr("primer 檔沒有任何序列: {path}", path=primer_path))
+        raise ValueError(tr("primer 檔沒有任何序列：{path}", path=primer_path))
     trimming_cmd = [str(cutadapt_exe), "--cores", str(WORKER_THREADS)]
     # dict.fromkeys 去重且保留順序 (primer 檔內若有重複序列, cutadapt 會拒絕重複的 adapter)
     for primer in dict.fromkeys(primers):
@@ -217,14 +217,14 @@ class SangerReport:
         """給使用者看的中文總結"""
         lines = [
             tr(
-                "共 {total} 個樣本: 有比對結果 {matched}, 沒有結果 {unmatched}",
+                "共 {total} 個樣本：有比對結果 {matched}，沒有結果 {unmatched}",
                 total=self.total,
                 matched=self.matched,
                 unmatched=len(self.unmatched),
             )
         ]
         if self.unmatched:
-            shown = ", ".join(self.unmatched[:10])
+            shown = join_items(self.unmatched[:10])
             more = (
                 tr(" … 等 {count} 個", count=len(self.unmatched))
                 if len(self.unmatched) > 10
@@ -232,14 +232,14 @@ class SangerReport:
             )
             lines.append(
                 tr(
-                    "● 沒有結果 (修剪後沒有剩下序列, 或 BLAST 沒有比對): {shown}{more}",
+                    "● 沒有結果（修剪後沒有剩下序列，或 BLAST 沒有比對）：{shown}{more}",
                     shown=shown,
                     more=more,
                 )
             )
         lines.extend(tr("※ {warning}", warning=warning) for warning in self.warnings)
         lines.extend(f"・ {note}" for note in self.notes)
-        lines.append(tr("結果檔: {path}", path=self.result_file))
+        lines.append(tr("結果檔：{path}", path=self.result_file))
         return "\n".join(lines)
 
 
@@ -260,12 +260,12 @@ def list_ab1_files(input_folder: Path) -> list[Path]:
     """
     files = sorted(input_folder.glob("*.ab1"), key=sanger_sample_id)
     if not files:
-        raise SangerInputError(tr("資料夾內沒有 .ab1 檔:\n{folder}", folder=input_folder))
+        raise SangerInputError(tr("資料夾內沒有 .ab1 檔：\n{folder}", folder=input_folder))
     ids = [sanger_sample_id(f) for f in files]
     duplicated = sorted({i for i in ids if ids.count(i) > 1})
     if duplicated:
         raise SangerInputError(
-            tr("以下樣本編號對應到多個 ab1 檔, 結果會分不出是哪一個, 請修改檔名:\n")
+            tr("以下樣本編號對應到多個 ab1 檔，結果會分不出是哪一個，請修改檔名：\n")
             + "\n".join(duplicated)
         )
     return files
@@ -482,13 +482,13 @@ def prepare_sanger_run(request: SangerRequest) -> SangerRun:
         raise fail(
             "samples",
             tr("資料夾不存在"),
-            tr("樣本資料夾不存在, 請重新選擇: {path}", path=samples_dir),
+            tr("樣本資料夾不存在，請重新選擇：{path}", path=samples_dir),
         )
     if not outputs_dir.is_dir():
         raise fail(
             "outputs",
             tr("資料夾不存在"),
-            tr("輸出資料夾不存在, 請重新選擇: {path}", path=outputs_dir),
+            tr("輸出資料夾不存在，請重新選擇：{path}", path=outputs_dir),
         )
 
     database = SANGER_DATABASES.get(request.database_key)
@@ -501,7 +501,7 @@ def prepare_sanger_run(request: SangerRequest) -> SangerRun:
         raise fail("samples", tr("無法開始分析"), str(e)) from e
     except OSError as e:
         raise fail(
-            "samples", tr("無法讀取樣本資料夾"), tr("無法讀取樣本資料夾: {error}", error=e)
+            "samples", tr("無法讀取樣本資料夾"), tr("無法讀取樣本資料夾：{error}", error=e)
         ) from e
     try:
         db_dir = check_sanger_database(database)
@@ -518,7 +518,7 @@ def prepare_sanger_run(request: SangerRequest) -> SangerRun:
         raise fail(
             "outputs",
             tr("輸出資料夾不可用"),
-            tr("輸出資料夾不可與樣本資料夾相同, 請改選其他資料夾: {path}", path=outputs_dir),
+            tr("輸出資料夾不可與樣本資料夾相同，請改選其他資料夾：{path}", path=outputs_dir),
         )
 
     output_prefix = choose_output_prefix(outputs_dir, len(ab1_files), datetime.now())

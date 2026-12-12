@@ -101,7 +101,7 @@ def classify_ref(
             RefState.STALE,
             tr("已 {days} 天未更新", days=age),
             date_text,
-            tr("超過一年沒有重新產生, 對不上的物種會變多。更新方式見使用說明。"),
+            tr("超過一年沒有重新產生，對不上的物種會變多。更新方式見使用說明。"),
             name,
             manual,
         )
@@ -219,6 +219,9 @@ class AnalysisPageBase(QWidget):
     def say(self) -> Say:
         """蝦虎此刻的神情與句子 (fish_lines.Say); 改變時發 say_changed"""
         raise NotImplementedError
+
+    def on_companion_clicked(self) -> None:
+        """側邊欄的蝦虎被點: 沒有分析在執行時換成同一時刻的另一句 (執行中不換, 泡泡在說明目前的步驟)"""
 
     def set_compact(self, compact: bool) -> None:
         """緊湊模式切換 (外殼在內容可視高跨過 SIZE["compact_below"] 時呼叫, 每頁都會收到)"""

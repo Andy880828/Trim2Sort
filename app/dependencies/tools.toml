@@ -23,7 +23,7 @@ env = "TRIM2SORT_CUTADAPT"
 names = ["cutadapt"]
 version_args = ["--version"]
 version_regex = '(\d[\w.]*)'
-install_hint = "cutadapt 由 uv 安裝, 請在 app 資料夾執行 uv sync (或重新執行 .bat)。"
+install_hint = "cutadapt 由 uv 安裝，請在 app 資料夾執行 uv sync（或重新執行 .bat）。"
 
 [tools.vsearch]
 source = "download"
@@ -33,7 +33,7 @@ env = "TRIM2SORT_VSEARCH"
 names = ["vsearch"]
 version_args = ["--version"]
 version_regex = 'vsearch (v[\d.]+)'
-install_hint = "vsearch 會自動下載到 dependencies/; 也可用環境變數 TRIM2SORT_VSEARCH 指定自備的執行檔。"
+install_hint = "vsearch 會自動下載到 dependencies/；也可用環境變數 TRIM2SORT_VSEARCH 指定自備的執行檔。"
 
 [tools.blastn]
 source = "download"
@@ -43,7 +43,7 @@ env = "TRIM2SORT_BLASTN"
 names = ["blastn"]
 version_args = ["-version"]
 version_regex = 'blastn:\s*(\S+)'
-install_hint = "BLAST+ 會自動下載到 dependencies/; 也可用環境變數 TRIM2SORT_BLASTN 指定自備的執行檔。"
+install_hint = "BLAST+ 會自動下載到 dependencies/；也可用環境變數 TRIM2SORT_BLASTN 指定自備的執行檔。"
 
 [tools.makeblastdb]
 source = "download"
@@ -53,7 +53,7 @@ env = "TRIM2SORT_MAKEBLASTDB"
 names = ["makeblastdb"]
 version_args = ["-version"]
 version_regex = 'makeblastdb:\s*(\S+)'
-install_hint = "BLAST+ 會自動下載到 dependencies/; 也可用環境變數 TRIM2SORT_MAKEBLASTDB 指定自備的執行檔。"
+install_hint = "BLAST+ 會自動下載到 dependencies/；也可用環境變數 TRIM2SORT_MAKEBLASTDB 指定自備的執行檔。"
 
 # 只安裝實際用到的 blastn.exe、makeblastdb.exe 與 blastn 執行時需要的 nghttp2.dll
 # (實測: 少了 nghttp2.dll blastn 無法啟動; makeblastdb 不需要額外 dll)

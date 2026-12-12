@@ -74,8 +74,8 @@ def test_unpaired_and_unrecognized_files_are_rejected() -> None:
             _paths("A_R1.fastq", "A_R2.fastq", "B_R1.fastq", "Undetermined.fastq", "C_R2.fastq")
         )
     message = str(error.value)
-    assert "B_R1.fastq: 找不到對應的 R2 檔" in message
-    assert "C_R2.fastq: 找不到對應的 R1 檔" in message
+    assert "B_R1.fastq：找不到對應的 R2 檔" in message
+    assert "C_R2.fastq：找不到對應的 R1 檔" in message
     assert "Undetermined.fastq" in message
 
 
@@ -331,7 +331,7 @@ def test_describe_error_shows_the_tool_message_not_the_command_line() -> None:
         stderr="vsearch v2.32.0\n\nFatal error: Unable to open file for reading\n",
     )
     text = describe_error(error)
-    assert text == "vsearch.exe 執行失敗 (結束碼 1): Fatal error: Unable to open file for reading"
+    assert text == "vsearch.exe 執行失敗（結束碼 1）：Fatal error: Unable to open file for reading"
     assert describe_error(ValueError("第一行\n第二行")) == "第一行"
     assert describe_error(RuntimeError()) == "RuntimeError"
 
@@ -885,7 +885,8 @@ def test_write_result_fills_outcome_for_completed_sample(
     """結果摘要要和寫出的 xlsx 一致: 代表列才算物種, N/A 與 FILTERED / DUPE / NO HIT 不算"""
     _, files, outcome = _run_with_blast_rows(tmp_path, monkeypatch, with_ref=False)
     table = pd.read_excel(files.xlsx)
-    assert outcome.otus == len(table) == 6
+    assert len(table) == 6  # Zotu1 佔兩列 (代表列 + *DUPE*)
+    assert outcome.otus == 5 == table["OTU"].nunique()  # OTU 數 = ZOTU 數, 不是列數
     assert outcome.species == 1  # 只有 Aus bus
     assert outcome.reads == 21 == int(table["Reads"].sum())
     assert outcome.result_file == files.xlsx  # 沒有 ref: 指向不含中文名的版本
@@ -941,6 +942,24 @@ def _run_with_blast_rows(
 
 
 # ---------- 重點摘要 (NO HIT 讀數與前幾名物種) ----------
+
+
+def test_count_zotus_counts_each_zotu_once_whatever_its_rows() -> None:
+    """同一條 ZOTU 的代表列、*DUPE* 只算一次; *NO HIT*、*FILTERED* 的 ZOTU 也是存在的序列, 都算"""
+    table = pd.DataFrame(
+        {
+            "OTU": ["Zotu1", "Zotu1", "Zotu1", "Zotu2", "Zotu3", "Zotu4"],
+            "Stat": [None, "*DUPE*", "*DUPE*", "*FILTERED*", "*NO HIT*", None],
+            "Scientific_name": ["A b", "C d", "E f", "G h", "N/A", "A b"],
+            "Reads": [10, 10, 10, 3, 2, 5],
+        }
+    )
+    assert ngs.count_zotus(table) == 4 != len(table)
+    # 與 species、reads 的既有定義互不影響
+    no_hit, top = ngs.summarize_result(table)
+    assert no_hit == 2 and [s.scientific_name for s in top] == ["A b"]
+    assert int(table["Reads"].sum()) == 40
+    assert ngs.count_zotus(table.iloc[:0]) == 0  # 空表是 0 (量出來的 0)
 
 
 def _summary_table(rows: list[tuple[str, str, float]]) -> pd.DataFrame:
@@ -1061,3 +1080,37 @@ def test_ensure_supplement_file_raises_oserror_when_it_cannot_create(tmp_path: P
     blocker.write_text("x")
     with pytest.raises(OSError):
         ensure_supplement_file(blocker / "supplement.xlsx")
+
+
+# ---------- 預讀前先看記憶體夠不夠 ----------
+
+GIB = 1024**3
+
+
+def test_should_warm_only_when_the_database_fits_in_memory() -> None:
+    assert ngs.WARM_MEMORY_RATIO == 0.5
+    assert ngs.should_warm(7 * GIB, 16 * GIB)  # 小於門檻 (8 GB): 預讀
+    assert ngs.should_warm(8 * GIB, 16 * GIB)  # 剛好等於門檻: 預讀
+    assert not ngs.should_warm(9 * GIB, 16 * GIB)  # 大於門檻: 快取放不下, 不預讀
+    assert not ngs.should_warm(40 * GIB, 8 * GIB)
+    assert ngs.should_warm(40 * GIB, None)  # 取不到記憶體資訊: 照常預讀 (不當成 0)
+
+
+def test_total_physical_memory_is_a_positive_number_or_none() -> None:
+    memory = ngs.total_physical_memory()
+    assert memory is None or memory > GIB
+
+
+def test_warm_worker_skips_reading_when_the_database_is_bigger_than_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from src.ui import ngs_page
+
+    files = [tmp_path / "db.nsq"]
+    files[0].write_bytes(b"x" * 1000)
+    monkeypatch.setattr(ngs_page, "total_physical_memory", lambda: 1500)  # 1000 > 1500 * 0.5
+    assert not ngs_page.NgsPage._worth_warming(files, "db")
+    monkeypatch.setattr(ngs_page, "total_physical_memory", lambda: 2000)  # 1000 <= 2000 * 0.5
+    assert ngs_page.NgsPage._worth_warming(files, "db")
+    monkeypatch.setattr(ngs_page, "total_physical_memory", lambda: None)
+    assert ngs_page.NgsPage._worth_warming(files, "db")

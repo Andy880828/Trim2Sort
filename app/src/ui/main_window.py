@@ -7,7 +7,7 @@ Main window: sidebar and the work area (header, banners, scrolling content, log 
 工作區沒有獨立的狀態列: 提示顯示在頁面的底部列左側 (page.show_toast)。
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -65,7 +65,7 @@ from src.ui.widgets import Banner, PopupMenu
 from src.ui.worker import TaskRunner
 from src.utils import ui_state
 from src.utils.excel_utils import ensure_supplement_file, read_reference_date
-from src.utils.i18n import LANGUAGES, get_language, set_language, tr
+from src.utils.i18n import LANGUAGES, get_language, join_items, set_language, tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
     find_latest_ref_file,
@@ -126,7 +126,7 @@ def collect_startup_info(download_errors: Sequence[str] = ()) -> StartupInfo:
     app_version = get_app_version()
     logger.info(
         tr(
-            "Trim2Sort 版本: {label} branch={branch} behind={behind} 本機修改={modified}",
+            "Trim2Sort 版本：{label} branch={branch} behind={behind} 本機修改={modified}",
             label=app_version.label,
             branch=app_version.branch,
             behind=app_version.behind,
@@ -164,15 +164,15 @@ def build_banner_specs(info: StartupInfo) -> list[BannerSpec]:
     problems = format_problems(info.tool_statuses)
     download_text = "\n".join(info.download_errors)
     if problems:
-        names = ", ".join(s.name for s in info.tool_statuses if not s.ok)
+        names = join_items(s.name for s in info.tool_statuses if not s.ok)
         detail = problems
         if download_text:
-            detail += tr("\n\n自動下載失敗的原因:\n") + download_text
+            detail += tr("\n\n自動下載失敗的原因：\n") + download_text
         specs.append(
             BannerSpec(
                 "tools",
                 "error",
-                tr("工具檢查失敗: {names}", names=names),
+                tr("工具檢查失敗：{names}", names=names),
                 append_version(detail),
                 notice_text("tools"),
             )
@@ -180,14 +180,14 @@ def build_banner_specs(info: StartupInfo) -> list[BannerSpec]:
     elif download_text:
         # 工具能執行但下載 / 更新失敗: 目前用的可能不是清單指定的版本, 不能因為「還跑得動」就不說
         detail = (
-            tr("工具目前可以執行, 但自動下載 / 更新沒有成功, 使用中的版本可能與清單不同:\n\n")
+            tr("工具目前可以執行，但自動下載 / 更新沒有成功，使用中的版本可能與清單不同：\n\n")
             + download_text
         )
         specs.append(
             BannerSpec(
                 "download",
                 "warning",
-                tr("工具自動下載失敗, 使用中的版本可能與清單不同"),
+                tr("工具自動下載失敗，使用中的版本可能與清單不同"),
                 append_version(detail),
             )
         )
@@ -230,7 +230,7 @@ def count_supplement_rows(path: Path) -> int | None:
     try:
         table = pd.read_excel(path, engine="openpyxl", dtype=str)
     except Exception as e:
-        logger.warning(tr("讀取補充表失敗: {path}", path=path) + f" ({e})")
+        logger.warning(tr("讀取補充表失敗：{path}", path=path) + f" ({e})")
         return None
     if "Scientific_name" not in table.columns:
         return None
@@ -404,9 +404,10 @@ class _ColumnLayout(QLayout):
         super().setGeometry(rect)
         if self._item is None:
             return
-        width = self._host.column_width(rect.width())
+        available = rect.width() - self._host.reserve()
+        width = self._host.column_width(available)
         self._item.setGeometry(
-            QRect(rect.x() + (rect.width() - width) // 2, rect.y(), width, rect.height())
+            QRect(rect.x() + (available - width) // 2, rect.y(), width, rect.height())
         )
 
 
@@ -416,6 +417,8 @@ class ColumnHost(QWidget):
     def __init__(self, page: AnalysisPageBase) -> None:
         super().__init__()
         self.page = page
+        # 捲軸還沒出現時要先扣掉的寬度 (由 PageScroll 設定): 內容欄的左右緣不隨捲軸有無而移動
+        self.reserve: Callable[[], int] = lambda: 0
         self._layout = _ColumnLayout(self)
         self._layout.addWidget(page)
 
@@ -435,10 +438,16 @@ class PageScroll(QScrollArea):
     def __init__(self, page: AnalysisPageBase) -> None:
         super().__init__()
         self.host = ColumnHost(page)
+        self.host.reserve = self.scrollbar_reserve
         self.setWidget(self.host)
         self.setWidgetResizable(True)
         self.setFrameShape(QScrollArea.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def scrollbar_reserve(self) -> int:
+        """還沒顯示的捲軸要預先留的寬度: 捲軸出現與否內容欄都在同一個位置, 展開清單或開 Log 時整頁不會跳"""
+        shown = max(0, self.width() - self.viewport().width())
+        return max(0, SIZE["scrollbar_w"] - shown)
 
 
 # --- 主視窗 ---
@@ -538,6 +547,7 @@ class MainWindow(QMainWindow):
         self.rail.guide_requested.connect(self.open_guide)
         self.rail.version_clicked.connect(self._show_version_menu)
         self.rail.language_clicked.connect(self._show_language_menu)
+        self.rail.companion.clicked.connect(self._on_companion_clicked)
         self.log_panel.open_changed.connect(lambda _open: self._relayout_chrome())
 
         self._current = DEFAULT_MODE
@@ -599,7 +609,7 @@ class MainWindow(QMainWindow):
         try:
             text = format_diagnostics(self.tool_statuses())
         except Exception as e:
-            logger.exception(tr("組合診斷資訊失敗: {error}", error=e))
+            logger.exception(tr("組合診斷資訊失敗：{error}", error=e))
             self._error_box(tr("無法取得診斷資訊"), str(e))
             return
         QGuiApplication.clipboard().setText(text)
@@ -662,6 +672,10 @@ class MainWindow(QMainWindow):
         page = self.page
         if key != page.current_tab():
             page.set_current_tab(key)
+
+    def _on_companion_clicked(self) -> None:
+        """蝦虎被點: 表情與小動作在側邊欄做完了, 換句交給目前的頁面決定"""
+        self.page.on_companion_clicked()
 
     def _on_page_changed(self, page: AnalysisPageBase) -> None:
         if page is self.page:
@@ -736,7 +750,7 @@ class MainWindow(QMainWindow):
     def content_column(self) -> tuple[int, int]:
         """目前內容欄在工作區座標的 (左緣, 寬): 以目前頁面捲動區的可視寬置中, 寬 = min(頁面要的寬, 可視寬 - 48)"""
         scroll = self.scrolls[self._current]
-        available = scroll.viewport().width() or self.work.width()
+        available = (scroll.viewport().width() or self.work.width()) - scroll.scrollbar_reserve()
         width = scroll.host.column_width(available)
         return (available - width) // 2, width
 
@@ -753,16 +767,15 @@ class MainWindow(QMainWindow):
             self.header.set_column(x0, width)
             self.banner_layout.setContentsMargins(x0, SIZE["banner_top"], right, 0)
             self.bottom.set_column(x0, right)
-            wide = min(SIZE["col_wide"], self.work.width() - 2 * SIZE["col_margin"])
-            log_margin = max(SIZE["col_margin"], (self.work.width() - wide) // 2)
-            self.log_panel.set_column_margin(log_margin)
+            # Log 是貼齊工作區的 dock (不與內容欄對齊: log 需要寬度), 左右內距固定
+            self.log_panel.set_column_margin(SIZE["col_margin"])
             self.log_panel.set_target_height(self._log_height())
             self._update_compact()
         finally:
             self._in_relayout = False
 
     def _log_height(self) -> int:
-        """Log 面板高: 200; 剩餘內容可視高會 < 300 時 160 (規格 §1)"""
+        """Log 面板高: 200; 剩餘內容可視高會 < 300 時 160"""
         banner_h = self.banner_area.height() if not self.banner_area.isHidden() else 0
         free = self.work.height() - SIZE["header_h"] - banner_h - SIZE["bar_h"]
         short = free - SIZE["log_h"] < SIZE["log_short_below"]
@@ -821,14 +834,19 @@ class MainWindow(QMainWindow):
 
     # --- 頁尾與選單 ---
 
-    def _tools_ok(self) -> bool:
-        return self._startup is None or all(s.ok for s in self._startup.tool_statuses)
+    def _tools_ok(self) -> bool | None:
+        """工具是否都可用: None 是啟動檢查還沒完成 (不知道, 不可當成正常)"""
+        if self._startup is None:
+            return None
+        return all(s.ok for s in self._startup.tool_statuses)
 
     def _refresh_footer(self) -> None:
         # 版本號直接讀 pyproject.toml: 啟動檢查還沒跑完 (_startup 是 None) 時也要顯示版本
         version = get_version_number()
         text = f"v{version}" if version else tr("版本號查不到")
-        self.rail.set_version(text, tokens.SUCCESS if self._tools_ok() else tokens.ERROR)
+        ok = self._tools_ok()
+        dot = tokens.TEXT_FAINT if ok is None else (tokens.SUCCESS if ok else tokens.ERROR)
+        self.rail.set_version(text, dot)
 
     def _show_menu(self, menu: PopupMenu, anchor: QWidget, align: str) -> None:
         self._menus = [menu]  # 只留最近一個, 舊的交給 Qt 回收
@@ -844,10 +862,13 @@ class MainWindow(QMainWindow):
             menu.add_note(tr("Trim2Sort {label}", label=info.app_version.label))
             failed = [s.name for s in info.tool_statuses if not s.ok]
             if failed:
-                menu.add_note(tr("工具檢查失敗: {names}", names=", ".join(failed)), tokens.ERROR)
+                menu.add_note(tr("工具檢查失敗：{names}", names=join_items(failed)), tokens.ERROR)
             else:
-                names = ", ".join(s.name for s in info.tool_statuses)
-                menu.add_note(tr("工具正常: {names}", names=names), tokens.SUCCESS)
+                names = join_items(s.name for s in info.tool_statuses)
+                menu.add_note(tr("工具正常：{names}", names=names), tokens.SUCCESS)
+            menu.add_separator()
+        else:
+            menu.add_note(tr("工具：檢查中"), tokens.TEXT_FAINT)
             menu.add_separator()
         menu.add_item(MENU_CHANGELOG, tr("更新日誌"))
         menu.add_item(MENU_REPORT, tr("回報問題"))
@@ -898,7 +919,7 @@ class MainWindow(QMainWindow):
         if not path:
             return
         self._ref_override = path
-        logger.info(tr("改用手動選擇的對照表: {path}", path=path))
+        logger.info(tr("改用手動選擇的對照表：{path}", path=path))
         self._refresh_ref()
         for page in self.pages.values():
             page.on_ref_changed()
@@ -910,9 +931,9 @@ class MainWindow(QMainWindow):
             created = ensure_supplement_file(path)
             os.startfile(path)  # type: ignore[attr-defined]
         except Exception as e:
-            logger.exception(tr("無法建立補充表: {path}", path=path))
+            logger.exception(tr("無法建立補充表：{path}", path=path))
             self._error_box(
-                tr("無法建立補充表"), tr("無法建立:\n{path}\n\n{error}", path=path, error=e)
+                tr("無法建立補充表"), tr("無法建立：\n{path}\n\n{error}", path=path, error=e)
             )
             return
         if created:
@@ -983,7 +1004,7 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle(tr("分析進行中"))
-        box.setText(tr("關閉視窗會在目前這一步結束後停止分析, 輸出資料夾會留下未完成的檔案。"))
+        box.setText(tr("關閉視窗會在目前這一步結束後停止分析，輸出資料夾會留下未完成的檔案。"))
         keep = box.addButton(tr("繼續分析"), QMessageBox.ButtonRole.RejectRole)
         stop = box.addButton(tr("停止並關閉"), QMessageBox.ButtonRole.DestructiveRole)
         box.setDefaultButton(keep)
@@ -1017,7 +1038,7 @@ def _wait_for_tasks_then_quit() -> None:
         return
     assert isinstance(app, QApplication)
     app.setQuitOnLastWindowClosed(False)
-    logger.warning(tr("視窗已關閉, 等待背景工作結束後才會結束程式"))
+    logger.warning(tr("視窗已關閉，等待背景工作結束後才會結束程式"))
     timer = QTimer(app)
 
     def poll() -> None:

@@ -371,7 +371,7 @@ def test_ensure_tools_collects_errors_instead_of_raising(
     deps: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def failing_download(url: str, target: Path, expected_sha256: str) -> None:
-        raise tools.ToolDownloadError("下載失敗: 模擬離線")
+        raise tools.ToolDownloadError("下載失敗：模擬離線")
 
     monkeypatch.setattr(tools, "_download", failing_download)
     errors = tools.ensure_tools()
@@ -387,7 +387,7 @@ def test_ensure_tools_skips_package_provided_by_env(
     monkeypatch.setenv("TRIM2SORT_TEST_DEMO", str(own))
 
     def must_not_download(url: str, target: Path, expected_sha256: str) -> None:
-        raise AssertionError("已由環境變數指定, 不應下載")
+        raise AssertionError("已由環境變數指定，不應下載")
 
     monkeypatch.setattr(tools, "_download", must_not_download)
     assert tools.ensure_tools() == []
@@ -416,7 +416,7 @@ def test_versions_file_records_missing_tool(deps: Path, tmp_path: Path) -> None:
     status = tools.inspect_tool("demo")
     output = tools.write_versions_file(tmp_path / "versions.txt", [status])
     text = output.read_text(encoding="utf-8")
-    assert "demo: 未取得版本" in text
+    assert "demo：未取得版本" in text
     assert "落後遠端的更新數" in text
 
 
@@ -641,10 +641,10 @@ def test_version_label_carries_everything_needed_to_identify_a_build() -> None:
     clean = tools.AppVersion("6ec4520", "main", 0, (), version="4.0.0")
     assert clean.label == "v4.0.0 (6ec4520)"
     messy = tools.AppVersion("6ec4520", "main", 2, ("src/ngs.py",), version="4.0.0")
-    assert messy.label == "v4.0.0 (6ec4520, 本機有修改, 落後 2 個更新)"
+    assert messy.label == "v4.0.0（6ec4520、本機有修改、落後 2 個更新）"
     # 查不到不可以顯示成空白或 0: 要看得出是查不到
     unknown = tools.AppVersion(None, None, None, ())
-    assert unknown.label == "版本號查不到 (commit 查不到)"
+    assert unknown.label == "版本號查不到（commit 查不到）"
 
 
 def test_project_version_comes_from_pyproject(
@@ -663,7 +663,7 @@ def test_versions_file_starts_with_the_version_label(
     app = tools.AppVersion("abc1234", "main", 0, (), version="4.0.0")
     monkeypatch.setattr(tools, "get_app_version", lambda: app)
     text = tools.write_versions_file(tmp_path / "versions.txt", []).read_text(encoding="utf-8")
-    assert "版本: v4.0.0 (abc1234)" in text
+    assert "版本：v4.0.0 (abc1234)" in text
 
 
 # ---------- 診斷資訊與版本標示 ----------
@@ -700,13 +700,13 @@ def test_diagnostics_contains_version_environment_tools_and_log(
 
     text = tools.format_diagnostics(_statuses())
 
-    assert f"版本: {app.label}" in text
-    assert "Python:" in text and "作業系統:" in text
-    assert "cutadapt: 5.1" in text
+    assert f"版本：{app.label}" in text
+    assert "Python:" in text and "作業系統：" in text
+    assert "cutadapt：5.1" in text
     assert "C:\\tools\\cutadapt.exe" in text or "C:/tools/cutadapt.exe" in text
-    assert "blastn: 未取得版本" in text
-    assert "問題: 找不到 blastn" in text and "第二行" not in text
-    assert f"log 檔: {get_log_file()}" in text
+    assert "blastn：未取得版本" in text
+    assert "問題：找不到 blastn" in text and "第二行" not in text
+    assert f"log 檔：{get_log_file()}" in text
 
 
 def test_versions_file_and_diagnostics_share_the_same_lines(
@@ -732,7 +732,7 @@ def test_append_version_puts_the_version_label_last(monkeypatch: pytest.MonkeyPa
     result = tools.append_version("出錯了")
 
     assert result.startswith("出錯了")
-    assert result.splitlines()[-1] == f"版本: {app.label}"
+    assert result.splitlines()[-1] == f"版本：{app.label}"
 
 
 def test_window_title_has_version_number_without_commit() -> None:

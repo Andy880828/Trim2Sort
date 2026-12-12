@@ -81,7 +81,7 @@ class QtLogHandler(logging.Handler):
 class LogPanel(QWidget):
     """Log 面板: 標題列 (Log、截斷說明、複製、開啟 log 檔、收合) 加唯讀文字區
 
-    open_changed(bool): 展開或收合後發出。展開高度由主視窗用 set_target_height 給 (規格 §1:
+    open_changed(bool): 展開或收合後發出。展開高度由主視窗用 set_target_height 給 (預設
     200, 剩餘內容可視高不足時 160); set_open 預設做高度動畫。左右內距由主視窗依內容欄設定。
     """
 
@@ -164,7 +164,7 @@ class LogPanel(QWidget):
     def _update_note(self) -> None:
         if self._handler.total > MAX_LINES:
             self.note_label.setText(
-                tr("只顯示最近 {count} 行, 完整紀錄在 app/logs/trim2sort.log", count=MAX_LINES)
+                tr("只顯示最近 {count} 行，完整紀錄在 app/logs/trim2sort.log", count=MAX_LINES)
             )
         else:
             self.note_label.setText("")
@@ -182,7 +182,7 @@ class LogPanel(QWidget):
         try:
             os.startfile(path)  # type: ignore[attr-defined]
         except OSError as e:
-            logger.error(tr("無法開啟 log 檔 {path}: {error}", path=path, error=e))
+            logger.error(tr("無法開啟 log 檔 {path}：{error}", path=path, error=e))
 
     # --- 開合 ---
 

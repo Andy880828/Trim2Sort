@@ -36,7 +36,7 @@ from src.sanger import SangerReport
 from src.ui import fish_lines, main_window, ngs_page
 from src.ui.analysis import AnalysisPage, _RunInfo
 from src.ui.fish_lines import Say
-from src.ui.main_window import BannerSpec, MainWindow, StartupInfo
+from src.ui.main_window import MainWindow, StartupInfo
 from src.ui.ngs_page import NgsPage
 from src.ui.page_base import TAB_RESULTS
 from src.ui.sanger_page import SangerPage
@@ -216,8 +216,9 @@ def _ngs_preflight_error(window: MainWindow) -> None:
             "outputs",
             tr("輸出資料夾不可用"),
             tr(
-                "輸出資料夾與樣本資料夾相同, 或樣本位於會被清除的子資料夾內。"
-                "分析開始時會清除輸出資料夾內的流程子資料夾, 請改選其他輸出資料夾: {path}",
+                "輸出資料夾不可用，請改選其他資料夾\n"
+                "輸出資料夾與樣本資料夾相同，或樣本位於會被清除的子資料夾內。"
+                "分析開始時會清除輸出資料夾內的流程子資料夾：{path}",
                 path=SHOWN_PATHS["outputs"],
             ),
         )
@@ -383,7 +384,7 @@ def _ok(row: tuple, suffix: str = "", summary: bool = True, zh_names: bool = Tru
 
 
 def _failed(name: str, suffix: str = LONG_SUFFIX) -> SampleOutcome:
-    reason = tr("步驟「{label}」: {error}", label="H · BLAST", error="blastn exit code 2")
+    reason = tr("步驟「{label}」：{error}", label="H · BLAST", error="blastn exit code 2")
     return SampleOutcome(name + suffix, SampleStatus.FAILED, reason)
 
 
@@ -406,7 +407,7 @@ def _ngs_report_of(kind: str) -> AnalysisReport:
             SampleOutcome(
                 "SXT-3bL-1" + LONG_SUFFIX,
                 SampleStatus.EMPTY,
-                tr("修剪後沒有任何 read: 找不到 Primer, 請確認 Primer 設定與樣本是否相符"),
+                tr("修剪後沒有 read：找不到 Primer"),
             ),
         ]
         return _ngs_report(
@@ -418,7 +419,7 @@ def _ngs_report_of(kind: str) -> AnalysisReport:
         mixed = [_ok(r, LONG_SUFFIX, zh_names=False) for r in rows[:5]]
         mixed += [_ok(r, OTHER_BATCH, zh_names=False) for r in rows[5:]]  # 沒有對照表: 只有學名
         return _ngs_report(
-            mixed, warnings=(tr("沒有設定中文名對照表 (ref), 這次不會產生含中文名的版本"),)
+            mixed, warnings=(tr("沒有設定中文名對照表 (ref)，這次不會產生含中文名的版本"),)
         )
     assert kind == "all-failed", kind
     return _ngs_report([_failed(r[0]) for r in rows[:4]])
@@ -484,27 +485,18 @@ def _sanger(window: MainWindow) -> None:
 
 
 def _banners(window: MainWindow) -> None:
-    """三種橫幅 (不是最新、工具失敗、下載失敗) 同時出現"""
-    detail = "\n".join(f"line {i}: example detail text" for i in range(1, 6))
-    window.add_banner(
-        BannerSpec(
-            "outdated",
-            "warning",
-            tr("程式不是最新版本"),
-            detail,
-            fish_lines.notice_text("outdated"),
-        )
-    )
-    window.add_banner(
-        BannerSpec(
-            "tools",
-            "error",
-            tr("工具檢查失敗: {names}", names="vsearch"),
-            detail,
-            fish_lines.notice_text("tools"),
-        )
-    )
+    """橫幅 (不是最新、工具失敗) 由啟動檢查的結果產生, 頁尾的狀態點與它出自同一份資料"""
     window.banners[0].toggle_detail()
+
+
+def _fish_clicked(window: MainWindow) -> None:
+    """蝦虎被點的那一刻: 張嘴回望的神情, 整隻往上彈到最高 (固定在最高點, 方便審查)"""
+    zone = window.rail.companion
+    zone.react()
+    zone._react_hold.stop()
+    zone._bounce_anim.stop()
+    zone._bounce = 1.0
+    settle(300)  # 神情淡入結束
 
 
 def _log_open(window: MainWindow) -> None:
@@ -577,8 +569,9 @@ def _fish_moods(window: MainWindow) -> QPixmap:
 # 狀態名稱 → 畫面狀態 (新增狀態時在這裡加一列)
 STATES: dict[str, State] = {
     "default": State(),
-    "banners": State(apply=_banners),
+    "banners": State(apply=_banners, startup=lambda: fake_startup("vsearch: not found", behind=2)),
     "log-open": State(apply=_log_open),
+    "fish-clicked": State(apply=_fish_clicked),
     "menu-footer": State(render=lambda w: _menu_pixmap(w, w._show_version_menu)),
     "menu-language": State(render=lambda w: _menu_pixmap(w, w._show_language_menu)),
     "compact": State(size=COMPACT_SIZE, apply=_ngs_running),

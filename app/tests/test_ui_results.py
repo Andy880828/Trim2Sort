@@ -5,7 +5,6 @@
 
 不需要人操作: 用 offscreen 平台建立 QApplication; 開檔一律換成記錄器, 不會真的開任何東西。
 """
-# ruff: noqa: RUF001
 # (欄名與蝦虎的句子是全形標點, 要逐字比對)
 
 from collections.abc import Callable, Iterator
@@ -289,7 +288,7 @@ def texts(root: QWidget) -> list[str]:
     return [t for t in found if t]
 
 
-# --- common_suffix (規格 §10.1) ---
+# --- common_suffix ---
 
 
 @pytest.mark.parametrize(
@@ -324,7 +323,7 @@ def test_common_suffix_is_removed_when_every_sample_shares_it(
         pytest.param(["SXT-3aL-1_BXA66618-1231_L1"], id="只有一個樣本"),
         pytest.param(
             ["SXT-3aL-1_BXA66618-1231_L1", "ZB-3aU-1_BXB77001-0108_L1"],
-            id="兩批混在一起 (只剩 lane 相同)",
+            id="兩批混在一起（只剩 lane 相同）",
         ),
         pytest.param(["SXT-3aL-1_L1", "SXT-3aL-2_L1", "ZB-3aU-1_L1"], id="只有 lane 相同"),
         pytest.param(["SXT-3aL-1", "SXT-3aL-2", "ZB-3aU-1"], id="名稱沒有底線"),
@@ -394,7 +393,24 @@ def test_sample_column_width_follows_the_longest_name_within_limits(
     assert short.table.columnWidth(col) == RES["sample_min"]
     long_names = tuple(ok(f"{'X' * 60}{i}", tmp_path) for i in range(2))
     wide = make(ngs_report(tmp_path, outcomes=long_names, warnings=()))
+    wide.resize(WIDE + 400, 600)  # 夠寬: 物種欄分到 top_min 以上, 樣本欄才不必讓出空間
+    wide._fit()
     assert wide.table.columnWidth(col) == RES["sample_max"]
+
+
+def test_species_column_keeps_its_minimum_width_by_shrinking_the_sample_column(
+    make: Factory, tmp_path: Path
+) -> None:
+    """混批長名稱 + 窄表格: 物種欄不低於 top_min, 樣本欄讓出空間 (不低於 sample_min)"""
+    long_names = tuple(ok(f"{'X' * 60}{i}", tmp_path) for i in range(3))
+    view = make(ngs_report(tmp_path, outcomes=long_names, warnings=()))
+    for width in (NARROW + 40, WIDE):
+        view.resize(width, 600)
+        view._fit()
+        top = view.table.columnWidth(view.results_model.column_index(COL_TOP))
+        sample = view.table.columnWidth(view.results_model.column_index(COL_SAMPLE))
+        assert top >= RES["top_min"] or sample == RES["sample_min"], (width, top, sample)
+        assert sample >= RES["sample_min"]
 
 
 def test_elided_sample_name_gets_a_tooltip_with_the_full_name(
@@ -661,7 +677,7 @@ def test_spans_follow_the_rows_after_sorting(make: Factory, tmp_path: Path) -> N
 def test_long_reason_is_elided_with_a_tooltip_and_short_reason_is_not(
     make: Factory, tmp_path: Path
 ) -> None:
-    long_reason = "BLAST 步驟失敗: " + "blastn exit code 2 " * 12
+    long_reason = "BLAST 步驟失敗：" + "blastn exit code 2 " * 12
     outcomes = (failed("a", long_reason), empty("b", "short"), ok("c", tmp_path))
     view = make(ngs_report(tmp_path, outcomes=outcomes, warnings=()))
     assert view.table.tooltip_for(index_of(view, "a", COL_READS)) == long_reason
@@ -789,7 +805,10 @@ def test_say_for_all_done_partial_and_all_failed(make: Factory, tmp_path: Path) 
     assert (said(partial).mood.value, said(partial).line_id) == ("partial", "partial-1")
     assert said(partial).text.startswith("3 個完成了")
     failed_all = make(ngs_report(tmp_path, outcomes=(failed("a"), failed("b"))))
-    assert (said(failed_all).mood.value, said(failed_all).line_id) == ("fail", "fail-4")
+    assert said(failed_all).mood.value == "fail" and said(failed_all).line_id in (
+        "fail-1",
+        "fail-4",
+    )
 
 
 def test_say_for_a_flow_error(app: QApplication, _close_views: list[QWidget]) -> None:
@@ -798,7 +817,7 @@ def test_say_for_a_flow_error(app: QApplication, _close_views: list[QWidget]) ->
     emitted: list[bool] = []
     view.say_changed.connect(lambda: emitted.append(True))
     view.show_error("boom", "H · BLAST 比對")
-    assert (said(view).mood.value, said(view).line_id) == ("fail", "fail-2")
+    assert said(view).mood.value == "fail" and said(view).line_id in ("fail-1", "fail-2", "fail-3")
     assert emitted == [True]
 
 
@@ -838,7 +857,7 @@ def test_say_is_chosen_once_per_report_and_changes_only_on_the_next_show(
     assert first is not None and first.line_id == "egg-2"
     assert view.say() is first and view.say() == first  # 重複呼叫是同一句
     view.show_ngs_report(report)  # 下一次 show 才重選
-    assert said(view).line_id == "done-1"
+    assert said(view).line_id.startswith("done-")
     assert emitted == [True, True]
     view.clear()
     assert view.say() is None and emitted == [True, True, True]
@@ -1066,20 +1085,86 @@ def test_open_result_folder_opens_the_result_dir(
 def test_sanger_lists_only_the_unmatched_samples(make: Factory, tmp_path: Path) -> None:
     view = make(sanger_report(tmp_path))
     assert view.summary.total == "10 個樣本"
-    assert [t for _d, t in view.summary.parts] == ["有比對結果 8 · 沒有結果 2"]
+    assert [t for _d, t in view.summary.parts] == ["有比對結果 8", "沒有結果 2"]
     assert rows(view) == ["A03_F", "B12_R"]
     assert rows(view, COL_STATUS) == ["沒有結果", "沒有結果"]
-    assert rows(view, COL_REASON) == ["修剪後無序列, 或 BLAST 無比對結果"] * 2
+    assert rows(view, COL_REASON) == ["修剪後無序列，或 BLAST 無比對結果"] * 2
     assert view.body.currentWidget() is view.panel
     assert view.sample_count() == 10
     assert view.suffix_value.isHidden()  # Sanger 不省略名稱
 
 
+def test_clicking_the_goby_on_results_swaps_lines_and_never_draws_the_egg(
+    make: Factory, tmp_path: Path
+) -> None:
+    outcomes = (ok("a", tmp_path), ok("b", tmp_path))
+    view = make(ngs_report(tmp_path, outcomes=outcomes), rng=EGG)
+    assert said(view).line_id.startswith("egg-")
+    view.reroll_say()  # 顯示彩蛋時點擊: 換回一般完成句 (EGG 的亂數一定會抽到彩蛋, 所以這證明點擊不抽彩蛋)
+    assert said(view).line_id.startswith("done-") and said(view).mood.value == "done"
+    seen = {said(view).line_id}
+    for _ in range(30):
+        before = said(view).line_id
+        view.reroll_say()
+        assert said(view).line_id != before and said(view).line_id.startswith("done-")
+        seen.add(said(view).line_id)
+    assert len(seen) >= 2
+    partial = make(ngs_report(tmp_path), rng=FixedRng(0.5, 1))
+    before = said(partial).line_id
+    partial.reroll_say()
+    assert said(partial).mood.value == "partial" and said(partial).line_id != before
+    errored = ResultsView("ngs", rng=FixedRng(0.5, 0))
+    errored.show_error("boom", "H · BLAST 比對")
+    before = said(errored).line_id
+    errored.reroll_say()
+    assert said(errored).mood.value == "fail" and said(errored).line_id != before
+    errored.deleteLater()
+
+
+def test_flow_error_panel_has_a_plain_sentence_and_the_finished_steps(
+    app: QApplication, _close_views: list[QWidget]
+) -> None:
+    view = ResultsView("ngs")
+    _close_views.append(view)
+    view.show_error("BLAST Database error: No alias or index file found", "H · BLAST 比對", 60.0)
+    assert (
+        view.error_sentence.text() == "blastn 讀不到資料庫。完成的步驟（A–G）結果還在輸出資料夾。"
+    )
+    view.show_error("some strange failure", "C · 品質控制")
+    assert view.error_sentence.text() == "完成的步驟（A–B）結果還在輸出資料夾。"
+    view.show_error("some strange failure", "A · 修剪 Primers")  # 第一步就停: 沒有完成的步驟可說
+    assert view.error_sentence.text() == "原因在下方原文，完整過程在 Log。"
+    view.show_error("[Errno 28] No space left on device", None)
+    assert view.error_sentence.text().startswith("磁碟空間不足。")
+
+
+def test_report_without_a_path_has_no_copy_button(make: Factory, tmp_path: Path) -> None:
+    view = make(ngs_report(tmp_path, outcomes=(failed("a"), failed("b"))))
+    assert view.copy_button.isHidden()
+    ok_view = make(ngs_report(tmp_path))
+    assert not ok_view.copy_button.isHidden()
+
+
+def test_number_columns_keep_their_width_when_everything_failed(
+    make: Factory, tmp_path: Path
+) -> None:
+    """全部失敗時表頭不漂移: 數字欄寬取內容與範本文字中較寬的"""
+    all_failed = make(ngs_report(tmp_path, outcomes=(failed("a"), failed("b"))))
+    normal = make(ngs_report(tmp_path))
+    for view in (all_failed, normal):
+        view.resize(WIDE, 600)
+        view._fit()
+    for column in (COL_READS, COL_OTUS, COL_SPECIES, COL_NOHIT):
+        index = all_failed.results_model.column_index(column)
+        assert all_failed.table.columnWidth(index) >= normal.table.columnWidth(index) - 1, column
+
+
 def test_sanger_all_matched_replaces_the_table_with_one_line(make: Factory, tmp_path: Path) -> None:
     view = make(sanger_report(tmp_path, unmatched=()))
-    assert view.body.currentWidget() is view.all_matched
-    assert view.all_matched.text() == "每個樣本都有比對結果"
-    assert [t for _d, t in view.summary.parts] == ["有比對結果 10 · 沒有結果 0"]
+    assert view.body.isHidden()  # 全部有結果: 沒有表格, 也沒有另一句重複的說明
+    assert [t for _d, t in view.summary.parts] == [
+        "有比對結果 10"
+    ]  # 只列非 0, 與 NGS 同一個摘要元件
 
 
 def test_sanger_bar_has_both_open_buttons(
@@ -1123,10 +1208,15 @@ def test_error_panel_and_bar(app: QApplication, _close_views: list[QWidget]) -> 
     assert isinstance(view.error_text, QPlainTextEdit)
     assert view.error_text.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
     assert set(view.error_text.font().families()) & {"Cascadia Mono", "Consolas"}
-    assert view.error_status.full_text() == "已停止 · 停在 H · BLAST 比對"
+    assert view.error_status.parts == [
+        ("strong", "已停止"),
+        ("muted", "停在 H · BLAST 比對"),
+    ]
     assert view._stack.currentIndex() == PAGE_ERROR
-    view.show_error("x")
-    assert view.error_title.text() == "分析中斷" and view.error_status.full_text() == "已停止"
+    view.show_error("x", None, 768.0)
+    assert view.error_title.text() == "分析中斷"
+    assert view.error_status.parts == [("strong", "已停止"), ("muted", "已執行 12:48")]
+    assert view.header_fact() == "用時 12:48"  # 標頭右側也有用時
 
 
 def test_error_buttons_emit_the_three_signals_and_copy_the_message(
@@ -1167,7 +1257,7 @@ def test_error_box_height_stays_within_limits(
     )
 
 
-# --- tooltip 允許清單 (規格 §8) ---
+# --- tooltip 允許清單 (只有被省略的文字、被縮寫的內容與純圖示鈕) ---
 
 
 def test_every_tooltip_is_on_the_allowed_list(make: Factory, tmp_path: Path) -> None:

@@ -29,7 +29,7 @@ def test_version_is_semantic() -> None:
 def test_latest_changelog_entry_matches_project_version() -> None:
     entries = _changelog_entries()
     assert entries, "app/docs/CHANGELOG.md 找不到任何 `## vX.Y.Z - YYYY-MM-DD` 標題"
-    assert entries[0][0] == read_project_version(), "改了版本號要在更新日誌最上面加一段, 反之亦然"
+    assert entries[0][0] == read_project_version(), "改了版本號要在更新日誌最上面加一段，反之亦然"
 
 
 def test_changelog_versions_are_newest_first() -> None:
@@ -69,5 +69,5 @@ def test_exactly_one_reference_table_is_tracked_and_it_is_the_new_format() -> No
     sheets = pd.read_excel(root / listed[0], sheet_name=None)
     assert next(iter(sheets)) == "ref" and {"genus", "about"} <= set(sheets)
     about = dict(zip(sheets["about"]["key"], sheets["about"]["value"], strict=True))
-    assert about.get("generated_at"), "about 工作表要有 generated_at, 程式才能提醒對照表過期"
+    assert about.get("generated_at"), "about 工作表要有 generated_at，程式才能提醒對照表過期"
     assert not sheets["ref"]["Scientific_name"].duplicated().any()

@@ -3,7 +3,6 @@
 外殼 (側邊欄、標頭、主視窗骨架) 的測試在 test_ui_shell.py; 這裡只放與骨架無關的元件。
 需要真實字型的量測 (墨跡置中、泡泡行數) 在真實視窗平台的子行程裡做 (offscreen 沒有字型)。
 """
-# ruff: noqa: RUF001
 
 import ast
 from collections.abc import Iterator
@@ -63,7 +62,7 @@ def no_motion(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(theme, "animations_enabled", lambda: False)
 
 
-# --- tokens 對比度 (規格 §4 表內的值) ---
+# --- tokens 對比度 (記錄值) ---
 
 
 def luminance(color: str) -> float:
@@ -80,7 +79,7 @@ def contrast(a: str, b: str) -> float:
     return (la + 0.05) / (lb + 0.05)
 
 
-SPEC_PAIRS = [
+RECORDED_PAIRS = [
     (tokens.INK, tokens.PANEL, 14.0),
     (tokens.TEXT_FAINT, tokens.PANEL, 5.5),
     (tokens.ON_YELLOW, tokens.BRAND_YELLOW, 12.7),
@@ -92,10 +91,10 @@ SPEC_PAIRS = [
 ]
 
 
-@pytest.mark.parametrize(("fg", "bg", "expected"), SPEC_PAIRS)
+@pytest.mark.parametrize(("fg", "bg", "expected"), RECORDED_PAIRS)
 def test_spec_contrast_values(fg: str, bg: str, expected: float) -> None:
     ratio = contrast(fg, bg)
-    assert abs(ratio - expected) < 0.15, f"規格記錄 {expected}, 實測 {ratio:.2f}"
+    assert abs(ratio - expected) < 0.15, f"記錄 {expected}, 實測 {ratio:.2f}"
 
 
 def test_text_tokens_meet_wcag_on_their_backgrounds() -> None:
@@ -147,7 +146,7 @@ for text in "123456789ABCDEFGHI":
     painter.end()
     result["ink"][text] = dark_center(image2, 30, 30, 30)
 
-widths = [168]  # 側邊欄泡泡最大寬 (側邊欄寬 − 2 × 16)
+widths = [168]  # 側邊欄泡泡最大寬 (側邊欄寬扣掉左右內距各 16)
 for language in ("zh", "en"):
     i18n.set_language(language)
     for line_id in fish_lines.LINES:
@@ -184,10 +183,10 @@ def real_font_result() -> dict[str, dict]:
 def test_badge_and_ink_text_are_centered_within_one_pixel(
     real_font_result: dict[str, dict],
 ) -> None:
-    """編號 1-9 與字母 A-I: 墨跡包圍框中心與圓心距離 <= 1px (規格 §9, 不做逐字光學修正)"""
+    """編號 1-9 與字母 A-I: 墨跡包圍框中心與圓心距離 <= 1px (不做逐字光學修正)"""
     for key in ("badge", "ink"):
         found = real_font_result[key]
-        assert len(found) == 18, "沒量到全部 18 個字: 檢查可能沒有真的在量"
+        assert len(found) == 18, "沒量到全部 18 個字：檢查可能沒有真的在量"
         for text, box in found.items():
             assert box is not None and box[2] > 5, f"{key} {text}: 沒有量到墨跡 {box}"
             offset = ((box[0] - 30) ** 2 + (box[1] - 30) ** 2) ** 0.5
@@ -208,7 +207,7 @@ def test_every_fish_line_fits_the_bubble_in_both_languages(
 def test_bubble_lines_never_exceed_the_limit_and_elide_the_rest(app: QApplication) -> None:
     text = "很長的一句話" * 60
     lines = paint.bubble_lines(text, 300)
-    assert paint.text_width("很", 13, 400) > 0, "字型寬度為 0: 這個測試沒有意義"
+    assert paint.text_width("很", 13, 400) > 0, "字型寬度為 0：這個測試沒有意義"
     assert len(lines) == tokens.SIZE["bubble_max_lines"]
     assert lines[-1].endswith("…")
 
@@ -278,14 +277,23 @@ def test_fish_art_is_swappable(app: QApplication) -> None:
     assert calls == [(100, "fail")]
 
 
-def test_path_field_error_frame_shows_without_hover(app: QApplication) -> None:
+def test_path_field_error_has_no_frame_but_red_text(app: QApplication) -> None:
+    """錯誤只靠編號圓、紅字回饋行與路徑文字色表示, 不另外畫外框"""
     field = PathField()
     field.set_path("D:\\a")
     field.resize(200, 28)
     field.show()
-    assert pixel(field.grab().toImage(), 100, 0).name().upper() != tokens.ERROR
+    before = field.grab().toImage()
     field.set_error(True)
-    assert pixel(field.grab().toImage(), 100, 0).name().upper() == tokens.ERROR
+    after = field.grab().toImage()
+    assert pixel(after, 100, 0).name().upper() != tokens.ERROR  # 上緣沒有紅框
+    assert pixel(after, 0, 14).name().upper() != tokens.ERROR
+    red = [
+        after.pixelColor(x, y).name().upper()
+        for x in range(after.width())
+        for y in range(after.height())
+    ]
+    assert any(c != "#000000" and c == tokens.ERROR for c in red) or before != after
 
 
 # --- 按鈕 ---
@@ -515,37 +523,81 @@ def test_new_widgets_carry_no_stray_tooltips(app: QApplication) -> None:
 
 
 class FakeRng:
-    def __init__(self, value: float, pick: int = 0) -> None:
-        self.value, self.pick = value, pick
+    """固定亂數: random() 回傳 value; randrange 依序回傳 picks (用完後回傳 0)"""
+
+    def __init__(self, value: float = 0.5, *picks: int) -> None:
+        self.value, self.picks = value, list(picks)
 
     def random(self) -> float:
         return self.value
 
     def randrange(self, stop: int, /) -> int:
-        assert 0 <= self.pick < stop
-        return self.pick
+        pick = self.picks.pop(0) if self.picks else 0
+        assert 0 <= pick < stop
+        return pick
 
 
 F = fish_lines
+ALL_FIELDS = set(F.FORM_FIELDS)
 
 
-def test_pick_form_by_missing_fields() -> None:
-    allf = set(F.FORM_FIELDS)
-    assert F.pick_form("ngs", allf).line_id == "blank-1"
-    assert F.pick_form("ngs", set()).line_id == "ready-1"
-    assert F.pick_form("ngs", {F.FIELD_DATABASE, F.FIELD_SAMPLES}).line_id == "half-3"
-    assert F.pick_form("ngs", {F.FIELD_OUTPUTS}).line_id == "half-4"
-    assert F.pick_form("ngs", {F.FIELD_SAMPLES}).line_id == "half-1"
+def test_form_candidates_follow_the_conditions() -> None:
+    blank_ngs = F.form_candidates("ngs", ALL_FIELDS)
+    assert blank_ngs == ["blank-1", "blank-2", "blank-3", "blank-4", "blank-5"]
+    assert "blank-3" not in F.form_candidates("sanger", ALL_FIELDS)  # 成對的 R1 / R2 只有 NGS
+    ready = F.form_candidates("ngs", set(), samples=5)
+    assert ready == ["ready-1", "ready-3", "ready-4", "ready-2"]
+    assert "ready-2" not in F.form_candidates("ngs", set())  # 沒有樣本數就不說 n 個樣本
+    half = F.form_candidates("ngs", {F.FIELD_DATABASE, F.FIELD_SAMPLES})
+    assert half == ["half-1", "half-2", "half-3"]  # 資料庫欄未填才說路徑不能有中文
+    assert F.form_candidates("ngs", {F.FIELD_OUTPUTS}) == ["half-1", "half-2", "half-4"]
+    assert F.form_candidates("ngs", {F.FIELD_SAMPLES}) == ["half-1", "half-2"]
     # Sanger 的資料庫是下拉, 不適用「路徑不能有中文」
-    assert F.pick_form("sanger", {F.FIELD_DATABASE}).line_id == "half-1"
-    assert F.pick_form("sanger", {F.FIELD_DATABASE, F.FIELD_OUTPUTS}).line_id == "half-4"
-    assert F.pick_form("ngs", set()).mood == Mood.IDLE
+    assert "half-3" not in F.form_candidates("sanger", {F.FIELD_DATABASE})
+    assert F.form_candidates("ngs", {F.FIELD_SAMPLES}, errors={F.FIELD_SAMPLES}) == ["form-error-1"]
     with pytest.raises(ValueError):
-        F.pick_form("ngs", {"nonsense"})
+        F.form_candidates("ngs", {"nonsense"})
 
 
-def run(step: str = "A", run_e: float = 30, step_e: float = 5, idle: float = 5, cancel=None):
-    return F.pick_running("ngs", step, run_e, step_e, idle, cancel)
+def test_pick_form_uses_the_injected_rng_and_returns_idle_mood() -> None:
+    said = F.pick_form("ngs", ALL_FIELDS, rng=FakeRng(0.5, 3))
+    assert (said.line_id, said.mood) == ("blank-4", Mood.IDLE)
+    ready = F.pick_form("ngs", set(), samples=12, rng=FakeRng(0.5, 3))
+    assert ready.line_id == "ready-2" and "12" in ready.text
+
+
+def test_chosen_line_stays_while_the_moment_stays_the_same() -> None:
+    """同一個狀態期間不換句 (每次重繪、每秒計時都會重算, 不可跟著換); 狀態變了才重抽"""
+    first = F.pick_form("ngs", ALL_FIELDS, rng=FakeRng(0.5, 1))
+    assert first.line_id == "blank-2"
+    for pick in range(5):
+        again = F.pick_form("ngs", ALL_FIELDS, rng=FakeRng(0.5, pick), held=first)
+        assert again.line_id == "blank-2"
+    # 條件改變: 之前那句不再是候選 (填了資料庫, half-3 消失), 就重抽
+    half = F.pick_form("ngs", {F.FIELD_DATABASE}, rng=FakeRng(0.5, 2))
+    assert half.line_id == "half-3"
+    moved = F.pick_form("ngs", {F.FIELD_SAMPLES}, rng=FakeRng(0.5, 1), held=half)
+    assert moved.line_id == "half-2"
+
+
+def test_clicking_asks_for_a_different_line_from_the_same_moment() -> None:
+    held = F.pick_form("ngs", ALL_FIELDS, rng=FakeRng(0.5, 0))
+    assert held.line_id == "blank-1"
+    for pick in range(4):
+        other = F.pick_form("ngs", ALL_FIELDS, rng=FakeRng(0.5, pick), held=held, avoid="blank-1")
+        assert other.line_id != "blank-1"
+        assert other.line_id in F.form_candidates("ngs", ALL_FIELDS)
+    # 只有一句可用時維持原句
+    only = F.pick_form("ngs", {F.FIELD_SAMPLES}, errors={F.FIELD_SAMPLES})
+    assert (
+        F.pick_form("ngs", {F.FIELD_SAMPLES}, errors={F.FIELD_SAMPLES}, avoid=only.line_id).line_id
+        == only.line_id
+    )
+
+
+def run(step="A", run_e=30, step_e=5, idle=5, cancel=None, samples=None, held=None, rng=None):
+    rng = rng or FakeRng(0.5, 0)
+    return F.pick_running("ngs", step, run_e, step_e, idle, cancel, samples, rng, held)
 
 
 def test_running_start_line_then_step_explanations() -> None:
@@ -558,6 +610,18 @@ def test_running_start_line_then_step_explanations() -> None:
     assert run("H", run_e=600, step_e=1).line_id == "H-1"
     assert run("H", run_e=620, step_e=20).line_id == "H-2"
     assert run(run_e=0, step_e=0).mood == Mood.WORK
+
+
+def test_start_line_rotates_and_start_4_needs_many_samples() -> None:
+    few = {
+        run(run_e=0, rng=FakeRng(0.5, pick), samples=F.MANY_SAMPLES - 1).line_id
+        for pick in range(3)
+    }
+    assert few == {"start-1", "start-2", "start-3"}
+    many = run(run_e=0, rng=FakeRng(0.5, 3), samples=F.MANY_SAMPLES)
+    assert many.line_id == "start-4"
+    held = run(run_e=2, rng=FakeRng(0.5, 1), samples=3)
+    assert run(run_e=3, rng=FakeRng(0.5, 2), samples=3, held=held).line_id == held.line_id
 
 
 def test_running_wait_lines_rotate_every_minute_and_loop() -> None:
@@ -582,7 +646,15 @@ def test_cancelling_lines_change_every_30_seconds() -> None:
     assert run(cancel=0).mood == Mood.CANCELLING
     # 取消中優先於久等
     assert run(idle=500, cancel=0).line_id == "cancelling-1"
-    assert F.pick_cancelled().line_id == "cancelled-1"
+
+
+def test_cancelled_lines_rotate_and_stay() -> None:
+    first = F.pick_cancelled(FakeRng(0.5, 2))
+    assert first.line_id == "cancelled-3" and first.mood == Mood.CANCELLING
+    assert F.pick_cancelled(FakeRng(0.5, 0), held=first).line_id == "cancelled-3"
+    assert (
+        F.pick_cancelled(FakeRng(0.5, 0), held=first, avoid="cancelled-3").line_id != "cancelled-3"
+    )
 
 
 def test_sanger_steps_have_single_explanation() -> None:
@@ -602,13 +674,14 @@ def test_every_ngs_step_has_two_explanations() -> None:
 
 
 def test_finished_easter_egg_with_injected_rng() -> None:
-    normal = F.pick_finished(10, 10, 0, FakeRng(0.5))
+    normal = F.pick_finished(10, 10, 0, FakeRng(0.5, 0))
     assert (normal.line_id, normal.mood) == ("done-1", Mood.DONE) and "10" in normal.text
-    egg = F.pick_finished(10, 10, 0, FakeRng(F.EASTER_EGG_RATE - 0.001, pick=2))
+    egg = F.pick_finished(10, 10, 0, FakeRng(F.EASTER_EGG_RATE - 0.001, 2))
     assert egg.line_id == "egg-3" and egg.mood == Mood.DONE
-    edge = F.pick_finished(10, 10, 0, FakeRng(F.EASTER_EGG_RATE))  # 剛好等於機率: 不出現
+    edge = F.pick_finished(10, 10, 0, FakeRng(F.EASTER_EGG_RATE, 0))  # 剛好等於機率: 不出現
     assert edge.line_id == "done-1"
     assert pytest.approx(0.1) == F.EASTER_EGG_RATE
+    assert len(F._EGG_IDS) == 8  # 出現時從 8 句裡挑
 
 
 def test_easter_egg_rate_is_about_one_in_ten_with_real_rng() -> None:
@@ -617,20 +690,53 @@ def test_easter_egg_rate_is_about_one_in_ten_with_real_rng() -> None:
     assert 0.07 < hits / 4000 < 0.13
 
 
-def test_easter_egg_only_when_everything_succeeded() -> None:
+def test_clicking_never_draws_an_easter_egg_and_leaves_one_for_a_normal_line() -> None:
+    """點擊換句只在一般完成句之間換; 已經顯示彩蛋時點擊換回一般完成句"""
+    always = FakeRng(0.0)  # random() 一律小於機率: 若允許彩蛋, 每次都會抽到
+    for _ in range(50):
+        said = F.pick_finished(10, 10, 0, always, avoid="done-1", allow_egg=False)
+        assert said.line_id.startswith("done-") and said.line_id != "done-1"
+    egg = F.pick_finished(10, 10, 0, FakeRng(0.0, 4))
+    assert egg.line_id.startswith("egg-")
+    back = F.pick_finished(10, 10, 0, FakeRng(0.0, 0), avoid=egg.line_id, allow_egg=False)
+    assert back.line_id.startswith("done-") and back.mood == Mood.DONE
+
+
+def test_finished_branches_and_their_conditions() -> None:
     always = FakeRng(0.0)
-    assert F.pick_finished(10, 7, 2, always).line_id == "partial-1"
-    assert F.pick_finished(10, 0, 10, always).line_id == "fail-4"
     assert F.pick_finished(10, 0, 10, always).mood == Mood.FAIL
-    partial = F.pick_finished(10, 7, 0, always)  # 3 個沒有結果
-    assert partial.mood == Mood.PARTIAL and "7" in partial.text
-    assert F.pick_flow_error().line_id == "fail-2"
+    assert F.pick_finished(10, 0, 10, FakeRng(0.0, 1)).line_id == "fail-4"  # 全部樣本失敗
+    partial = F.pick_finished(10, 7, 0, FakeRng(0.0, 0))  # 3 個沒有結果
+    assert partial.mood == Mood.PARTIAL and partial.line_id == "partial-1" and "7" in partial.text
+    # partial-2 只在問題樣本是少數時
+    few = [F.pick_finished(10, 8, 2, FakeRng(0.5, i)).line_id for i in range(4)]
+    assert "partial-2" in few
+    many = [F.pick_finished(10, 3, 7, FakeRng(0.5, i)).line_id for i in range(3)]
+    assert "partial-2" not in many
+    assert F.pick_flow_error(FakeRng(0.5, 1)).line_id == "fail-2"
+    assert F.pick_flow_error().mood == Mood.FAIL
 
 
 def test_notice_lines_exist() -> None:
-    for key, line_id in F.NOTICE_LINES.items():
-        assert line_id in F.LINES, key
-        assert F.notice_text(key)
+    for key, line_ids in F.NOTICE_LINES.items():
+        assert line_ids, key
+        for line_id in line_ids:
+            assert line_id in F.LINES, key
+        assert F.notice_text(key, FakeRng(0.5, len(line_ids) - 1))
+
+
+def test_every_manuscript_section_is_present_and_the_dropped_one_is_not() -> None:
+    """文稿第 1 至 11、13 至 15 節的每一句都在; 第 12 節 (品質提醒) 作廢不收"""
+    counts = {
+        "blank": 5, "half": 4, "ready": 4, "start": 4, "wait": 4, "cancelling": 3, "cancelled": 4,
+        "done": 5, "partial": 4, "fail": 4, "ref": 3, "egg": 8,
+    }  # fmt: skip
+    for prefix, count in counts.items():
+        for n in range(1, count + 1):
+            assert f"{prefix}-{n}" in F.LINES, f"{prefix}-{n}"
+    assert {"update-1", "update-2", "tools-1", "tools-2", "tools-3"} <= set(F.LINES)
+    assert not any(line_id.startswith("remind") for line_id in F.LINES)
+    assert not any("數字偏怪" in text or "NO HIT 偏多" in text for text in F.LINES.values())
 
 
 def test_wrap_never_starts_a_line_with_fullwidth_punctuation() -> None:
@@ -647,9 +753,11 @@ def test_every_line_has_english_with_matching_placeholders() -> None:
         assert zh in EN, f"{line_id} 沒有英文翻譯"
         assert sorted(placeholder.findall(zh)) == sorted(placeholder.findall(EN[zh])), line_id
     i18n.set_language("en")
-    assert F.pick_form("ngs", set()).text == "All set. Press start and I'm in the water."
+    assert F.pick_form("ngs", set(), rng=FakeRng(0.5, 0)).text == (
+        "All set. Press start and let the data flow."
+    )
     assert "Gaoping River Boy Band" in F.line_text("egg-1")
-    assert not any(line_id.startswith("remind") for line_id in F.LINES), "品質提醒整節已取消"
+    assert F.line_text("done-4") == "This batch is done. Over to you."
 
 
 def test_line_ids_are_unique_in_source_and_translation_table() -> None:

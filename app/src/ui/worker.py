@@ -105,7 +105,7 @@ class TaskRunner(QObject):
             self._message.emit(kind, payload)
         except RuntimeError:
             # runner 的 C++ 物件已被銷毀 (視窗關閉): 沒有人在等結果了
-            logger.warning(tr("背景工作的接收端已關閉, 略過訊息: {kind}", kind=kind))
+            logger.warning(tr("背景工作的接收端已關閉，略過訊息：{kind}", kind=kind))
 
     def _run(self, work: Work) -> None:
         reporter = _Reporter(self._post)

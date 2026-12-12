@@ -1,4 +1,4 @@
-"""結果分頁: 分析結束後逐樣本列出結果與每個樣本讀數最多的物種 (規格 §10、§10.1)
+"""結果分頁: 分析結束後逐樣本列出結果與每個樣本讀數最多的物種
 
 Results tab: per-sample outcome table (NGS), the unmatched samples (Sanger), or a flow error.
 
@@ -7,15 +7,14 @@ ResultsDelegate / ResultsHeader 自繪表格, ResultsView 組版並處理動作�
 None 代表「沒有算」, 顯示 NOT_COUNTED, 絕不顯示成 0。開檔集中在 open_path(), 測試可替換。
 結果頁只放中性事實: 沒有提醒或警示區塊, NO HIT 與物種欄不上色。
 """
-# ruff: noqa: RUF001
-# (欄名與介面句子照規格用全形標點)
+# (欄名與介面句子用全形標點)
 
 from dataclasses import dataclass
 import logging
 import math
 import os
 from pathlib import Path
-import random
+import re
 from typing import NamedTuple
 
 import natsort
@@ -72,6 +71,7 @@ from src.ui.widgets import (
     ButtonKind,
     ElidedLabel,
     GroupCard,
+    StatusLine,
     Toast,
     label,
     set_prop,
@@ -86,6 +86,15 @@ LESS_THAN_ONE = "<1%"  # 大於 0 但四捨五入不到 1% (不顯示成 0%)
 SUFFIX_SEP = "_"  # 共同後綴只在底線邊界切
 SUFFIX_MIN_LEN = 6  # 共同後綴 (含底線) 至少這麼長才省略; 更短的 (例如只有 lane「_L1」) 不值得
 ERROR_STOP_TITLE = N_("分析在 {step} 中斷")
+# 流程錯誤的原文 → 一句白話 (只列認得的幾種; 認不得時不猜原因)
+PLAIN_REASONS = (
+    (
+        re.compile(r"BLAST Database error|No alias or index file", re.IGNORECASE),
+        N_("blastn 讀不到資料庫。"),
+    ),
+    (re.compile(r"WinError 2\b|FileNotFoundError"), N_("找不到要執行的工具。")),
+    (re.compile(r"No space left|Errno 28|WinError 112"), N_("磁碟空間不足。")),
+)
 RES = tokens.RESULTS
 
 # 狀態 → 排序順位 (唯一決定點): 失敗 → 沒有結果 → 完成
@@ -118,7 +127,7 @@ _natural_key = natsort.natsort_keygen()
 
 
 def common_suffix(names: list[str] | tuple[str, ...]) -> str:
-    """一批樣本名稱的共同後綴 (規格 §10.1); 不省略時回傳空字串
+    """一批樣本名稱的共同後綴; 不省略時回傳空字串
 
     只在底線邊界切 (不切到測站代碼裡的「-1」), 從尾端逐段取所有名稱都相同的最長尾段。
     以下任一成立就不省略: 少於 2 個樣本、後綴 (含底線) 短於 SUFFIX_MIN_LEN、
@@ -204,7 +213,7 @@ class SpeciesLayout(NamedTuple):
 def layout_species(
     shares: tuple[SpeciesShare, ...], total_reads: int | None, width: float
 ) -> SpeciesLayout:
-    """決定「讀數最多的物種」欄在 width 像素內放哪些 (規格 §10)
+    """決定「讀數最多的物種」欄在 width 像素內放哪些 (第一名一定顯示)
 
     最多列 RES["top_shown"] 個; 第一名一定顯示: 學名放不下先把屬名縮成首字母, 還放不下才中段省略。
     其餘放不下的收進「+n」。量測與繪製共用這一個函式, 所以畫面與 tooltip 不會不一致。
@@ -277,6 +286,9 @@ COL_NOHIT = Column("nohit", "NO HIT", numeric=True)
 COL_ACTION = Column("action", "")
 COL_REASON = Column("reason", N_("原因"))
 OTU_SPECIES_TITLE = N_("OTU／物種")  # 窄表格 OTU 與物種合欄的欄名
+TOP_SHORT_TITLE = N_("最多的物種")  # 窄表格「讀數最多的物種」的短欄名
+# 數字欄的範本文字: 欄寬至少容得下它, 這樣沒有內容 (例如全部失敗) 時欄位也不會縮窄、換狀態時表頭不漂移
+NUMBER_SAMPLES = {"reads": "000,000", "otus": "000", "species": "000", "nohit": "100%"}
 
 NGS_COLUMNS = (
     COL_STATUS,
@@ -290,6 +302,20 @@ NGS_COLUMNS = (
 )
 SANGER_COLUMNS = (COL_STATUS, COL_SAMPLE, COL_REASON)
 NON_SORTABLE = (COL_ACTION,)
+
+
+def completed_steps(stopped_at: str | None) -> tuple[str, str] | None:
+    """停在哪一步 (例如 "H · BLAST 比對" 或 "3 · BLAST 比對") → 已完成的第一步與最後一步; 第一步就停時是 None"""
+    if not stopped_at:
+        return None
+    head = stopped_at.split(" · ")[0].strip()
+    if len(head) != 1:
+        return None
+    if head.isdigit() and int(head) > 1:
+        return "1", str(int(head) - 1)
+    if head.isalpha() and head.upper() > "A":
+        return "A", chr(ord(head.upper()) - 1)
+    return None
 
 
 def action_of(outcome: SampleOutcome) -> str | None:
@@ -370,6 +396,8 @@ class ResultsModel(QAbstractTableModel):
                 return tr(OTU_SPECIES_TITLE)
             if column is COL_NOHIT:
                 return column.title  # 專有名稱, 兩種語言相同
+            if column is COL_TOP and self.narrow:
+                return tr(TOP_SHORT_TITLE)
             return tr(column.title) if column.title else ""
         if role == Qt.ItemDataRole.TextAlignmentRole and column.numeric:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -713,7 +741,7 @@ class ResultsDelegate(QStyledItemDelegate):
 
 
 class ResultsTable(QTableView):
-    """結果表: 自繪的格子、整列 hover、列按鈕、窄表格規則與 tooltip (只放規格 §8 允許的)
+    """結果表: 自繪的格子、整列 hover、列按鈕、窄表格規則與 tooltip (tooltip 只放: 被省略的名稱與原因、被縮寫的物種、窄表格的圖示鈕)
 
     action_clicked(index) 是點列按鈕; 雙擊列或按 Enter 走 QAbstractItemView.activated。
     表格不自己捲動 (整頁捲動由外殼的內容區負責), 高度由 fit() 依列數固定。
@@ -813,7 +841,10 @@ class ResultsTable(QTableView):
                 )
             elif column in (COL_READS, COL_OTUS, COL_SPECIES, COL_NOHIT):
                 title = str(model.headerData(columns.index(column), Qt.Orientation.Horizontal))
-                widest = paint.text_width(title, head.px, head.weight)
+                widest = max(
+                    paint.text_width(title, head.px, head.weight),
+                    paint.text_width(NUMBER_SAMPLES[column.key], body.px, body.weight),
+                )
                 for r in rows:
                     text = model.cell_text(r, column)
                     if column is COL_READS and model.outcome(r).status is not SampleStatus.OK:
@@ -839,6 +870,13 @@ class ResultsTable(QTableView):
                 widths[column.key] = button_w + RES["action_right"] + RES["action_gap"]
         flexible = COL_TOP if COL_TOP in columns else COL_REASON
         fixed = sum(w for k, w in widths.items() if not (narrow and k == COL_SPECIES.key))
+        if COL_TOP in columns and total_width - fixed < RES["top_min"] and COL_SAMPLE.key in widths:
+            # 物種欄是這張表最重要的一欄: 空間不夠時先縮樣本欄 (名稱中段省略, 完整名稱在 tooltip)
+            give = min(
+                widths[COL_SAMPLE.key] - RES["sample_min"], RES["top_min"] - (total_width - fixed)
+            )
+            widths[COL_SAMPLE.key] -= max(0, give)
+            fixed -= max(0, give)
         for index, column in enumerate(columns):
             if column is COL_SPECIES and narrow:
                 header.setSectionHidden(index, True)
@@ -969,7 +1007,7 @@ class ResultsTable(QTableView):
                 QRectF(0.5, top + 0.5, self.viewport().width() - 1, self.rowHeight(current.row()) - 1)
             )  # fmt: skip
 
-    # --- tooltip (規格 §8: 被省略的樣本名與原因、被縮寫或收進「+n」的物種、窄表格的圖示鈕) ---
+    # --- tooltip (只放: 被省略的樣本名與原因、被縮寫或收進「+n」的物種、窄表格的圖示鈕) ---
 
     def tooltip_for(self, index: QModelIndex | QPersistentModelIndex) -> str:
         outcome = self.outcome_at(index)
@@ -1117,7 +1155,7 @@ def show_open_error(parent: QWidget, path: Path, error: BaseException) -> None:
     QMessageBox.critical(
         parent,
         tr("無法開啟檔案"),
-        append_version(tr("無法開啟:\n{path}\n\n{error}", path=path, error=error)),
+        append_version(tr("無法開啟：\n{path}\n\n{error}", path=path, error=error)),
     )
 
 
@@ -1222,13 +1260,16 @@ class ResultsView(QWidget):
         if kind not in ("ngs", "sanger"):
             raise ValueError(f"unsupported results kind: {kind!r}")
         self.kind = kind
-        self._rng: Rng = rng if rng is not None else random.Random()
+        self._rng: Rng | None = rng  # None: 用 fish_lines 的共用亂數
         self._report: AnalysisReport | SangerReport | None = None
         self._error: str | None = None
         self._stopped_at: str | None = None
         self._elapsed: float | None = None
         self._say: Say | None = None
         self._say_values: dict[str, object] = {}
+        self._counts: tuple[int, int, int] | None = (
+            None  # (樣本數, 完成數, 失敗數): 換句時重新選句用
+        )
         self._compact = False
         self._copy_text = ""
         self._root = QVBoxLayout(self)
@@ -1290,10 +1331,8 @@ class ResultsView(QWidget):
         self.table.action_clicked.connect(self._activate)
         self.table.activated.connect(self._activate)
         self.panel = ResultsPanel(self.table)
-        self.all_matched = label(tr("每個樣本都有比對結果"), "muted")
         self.body = QStackedWidget()
         self.body.addWidget(self.panel)
-        self.body.addWidget(self.all_matched)
         self.body.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self._page_layout.addWidget(self.body)
         self._page_layout.addStretch(1)
@@ -1317,7 +1356,7 @@ class ResultsView(QWidget):
         head.addWidget(self.error_title, 1, Qt.AlignmentFlag.AlignVCenter)
         column.addLayout(head)
         column.addSpacing(RES["err_gap_text"])
-        self.error_sentence = label(tr("原因在下方原文，完整過程在 Log。"), "muted", wrap=True)
+        self.error_sentence = label("", "muted", wrap=True)
         self.error_sentence.setContentsMargins(RES["err_icon"] + RES["err_icon_gap"], 0, 0, 0)
         self.error_sentence.setMinimumHeight(RES["err_text_h"])
         column.addWidget(self.error_sentence)
@@ -1385,7 +1424,7 @@ class ResultsView(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(RES["bar_gap"])
         self.error_host = ToastHost()
-        self.error_status = PathLabel()
+        self.error_status = StatusLine()
         self.error_host.row.addWidget(self.error_status, 1)
         row.addWidget(self.error_host, 1)
         self.error_bar_log = Button("Log", ButtonKind.GHOST, "log")
@@ -1418,10 +1457,13 @@ class ResultsView(QWidget):
         self._render_sanger(report)
         self.say_changed.emit()
 
-    def show_error(self, message: str, stopped_at: str | None = None) -> None:
+    def show_error(
+        self, message: str, stopped_at: str | None = None, elapsed_seconds: float | None = None
+    ) -> None:
         """流程錯誤 (不是單一樣本失敗): 整頁換成錯誤面板; stopped_at 例如 "H · BLAST 比對" """
-        self._report, self._error, self._stopped_at, self._elapsed = None, message, stopped_at, None
-        self._say = fish_lines.pick_flow_error()
+        self._report, self._error, self._stopped_at = None, message, stopped_at
+        self._elapsed = elapsed_seconds
+        self._say = fish_lines.pick_flow_error(self._rng)
         self._say_values = {}
         self._render_error()
         self.say_changed.emit()
@@ -1449,7 +1491,7 @@ class ResultsView(QWidget):
         elif isinstance(report, SangerReport):
             self.show_sanger_report(report, elapsed)
         elif error is not None:
-            self.show_error(error, stopped)
+            self.show_error(error, stopped, elapsed)
         if say is not None and self._say is not None:
             self._say = Say(say.mood, say.line_id, fish_lines.line_text(say.line_id, **values))
             self._say_values = values
@@ -1469,7 +1511,7 @@ class ResultsView(QWidget):
 
     def header_fact(self) -> str:
         """標頭右側的事實 (例如「用時 18:32」); 沒有時間回傳空字串"""
-        if self._elapsed is None or self._report is None:
+        if self._elapsed is None or (self._report is None and self._error is None):
             return ""
         return tr("用時 {elapsed}", elapsed=format_elapsed(self._elapsed))
 
@@ -1525,14 +1567,23 @@ class ResultsView(QWidget):
         self._error_layout.setContentsMargins(0, gap, 0, gap)
 
     def _pick_say(self, total: int, ok: int, failed: int) -> None:
+        self._counts = (total, ok, failed)
         self._say = fish_lines.pick_finished(total, ok, failed, self._rng)
-        line_id = self._say.line_id
-        if line_id == "done-1":
-            self._say_values = {"n": total}
-        elif line_id == "partial-1":
-            self._say_values = {"ok": ok}
-        else:
-            self._say_values = {}
+        self._say_values = {"n": total, "ok": ok}
+
+    def reroll_say(self) -> None:
+        """點蝦虎換一句: 同一個時刻的另一句; 不會因為點擊而抽到彩蛋 (彩蛋只在分析剛完成時依機率出現)"""
+        if self._say is None:
+            return
+        avoid = self._say.line_id
+        if self._error is not None:
+            self._say = fish_lines.pick_flow_error(self._rng, avoid=avoid)
+        elif self._counts is not None:
+            total, ok, failed = self._counts
+            self._say = fish_lines.pick_finished(
+                total, ok, failed, self._rng, avoid=avoid, allow_egg=False
+            )
+        self.say_changed.emit()
 
     def _render_ngs(self, report: AnalysisReport, counts: dict[SampleStatus, int]) -> None:
         outcomes = report.outcomes
@@ -1543,7 +1594,14 @@ class ResultsView(QWidget):
         )
         self.summary.set_content(tr("{total} 個樣本", total=len(outcomes)), parts)
         self._set_table(outcomes, NGS_COLUMNS, trim_suffix=True)
-        self._set_notes(report.warnings, report.notes)
+        # 舊版結果檔沒有物種摘要: 表格的相關欄是「—」(沒有算, 不是 0), 在這裡說明原因
+        no_summary = any(o.status is SampleStatus.OK and o.top_species is None for o in outcomes)
+        notes = (
+            (*report.notes, tr("這份結果沒有物種摘要（舊版結果檔），請開啟 Excel 查看"))
+            if no_summary
+            else report.notes
+        )
+        self._set_notes(report.warnings, notes)
         has_result = counts[SampleStatus.OK] > 0
         self.open_folder_button.setEnabled(has_result)
         self._set_path(report.result_dir, no_result=not has_result)
@@ -1552,26 +1610,25 @@ class ResultsView(QWidget):
         self._fit()
 
     def _render_sanger(self, report: SangerReport) -> None:
-        self.summary.set_content(
-            tr("{total} 個樣本", total=report.total),
+        counts = (
+            (SampleStatus.OK, tr("有比對結果 {count}", count=report.matched), report.matched),
             (
-                (
-                    None,
-                    tr(
-                        "有比對結果 {matched} · 沒有結果 {unmatched}",
-                        matched=report.matched,
-                        unmatched=len(report.unmatched),
-                    ),
-                ),
+                SampleStatus.EMPTY,
+                tr("沒有結果 {count}", count=len(report.unmatched)),
+                len(report.unmatched),
             ),
         )
-        reason = tr("修剪後無序列, 或 BLAST 無比對結果")
+        self.summary.set_content(
+            tr("{total} 個樣本", total=report.total),
+            tuple((STATUS_STYLE[status].dot, text) for status, text, n in counts if n > 0),
+        )
+        reason = tr("修剪後無序列，或 BLAST 無比對結果")
         outcomes = tuple(
             SampleOutcome(name, SampleStatus.EMPTY, reason) for name in report.unmatched
         )
         self._set_table(outcomes, SANGER_COLUMNS, trim_suffix=False)
         self._set_notes(report.warnings, report.notes)
-        self.body.setCurrentWidget(self.panel if outcomes else self.all_matched)
+        self.body.setVisible(bool(outcomes))  # 全部有結果時只剩摘要列, 不另寫一句重複的說明
         result_file = report.zh_file or report.result_file
         self.open_folder_button.setEnabled(True)
         if self.open_file_button is not None:
@@ -1582,15 +1639,32 @@ class ResultsView(QWidget):
 
     def _render_error(self) -> None:
         message = self._error or ""
+        facts: list[str] = []
         if self._stopped_at:
             self.error_title.setText(tr(ERROR_STOP_TITLE, step=self._stopped_at))
-            self.error_status.set_full_text(tr("已停止 · 停在 {step}", step=self._stopped_at))
+            facts.append(tr("停在 {step}", step=self._stopped_at))
         else:
             self.error_title.setText(tr("分析中斷"))
-            self.error_status.set_full_text(tr("已停止"))
+        if self._elapsed is not None:
+            facts.append(tr("已執行 {time}", time=format_elapsed(self._elapsed)))
+        parts = [("strong", tr("已停止"))]
+        if facts:
+            parts.append(("muted", " · ".join(facts)))
+        self.error_status.set_content(parts, "xcircle", tokens.ERROR)
+        self.error_sentence.setText(self._error_sentence(message))
         self.error_text.setPlainText(message)
         self._fit_error_box()
         self._show_page(PAGE_ERROR, BAR_ERROR)
+
+    def _error_sentence(self, message: str) -> str:
+        """錯誤面板的白話: 認得的原文給一句原因; 再接一句事實 (已完成的步驟結果還在輸出資料夾)"""
+        reason = next((tr(text) for pattern, text in PLAIN_REASONS if pattern.search(message)), "")
+        done = completed_steps(self._stopped_at)
+        if done:
+            return reason + tr(
+                "完成的步驟（{first}–{last}）結果還在輸出資料夾。", first=done[0], last=done[1]
+            )
+        return reason + tr("原因在下方原文，完整過程在 Log。")
 
     def _fit_error_box(self) -> None:
         """原文框高度: 依行數 (3 到 8 行); 只有最長的一行比框寬時才多留一條橫向捲軸的高
@@ -1653,6 +1727,7 @@ class ResultsView(QWidget):
 
     def _set_path(self, path: Path, no_result: bool) -> None:
         self._copy_text = str(path)
+        self.copy_button.setVisible(not no_result)  # 沒有路徑可複製時不放這顆鈕
         if no_result:
             self.bar_icon.setPixmap(icons.pixmap("info", tokens.TEXT_MUTED))
             self.path_label.set_full_text(tr("沒有產生任何結果"))

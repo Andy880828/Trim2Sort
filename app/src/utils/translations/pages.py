@@ -6,8 +6,7 @@ PAGES: dict[str, str] = {
     "Sanger 分析": "Sanger analysis",
     "分析": "Analysis",
     "結果": "Results",
-    "品質修剪 {cutoff}": "Quality trim {cutoff}",
-    "Primer: {file} · 品質修剪 {cutoff}": "Primer: {file} · quality trim {cutoff}",
+    "Primer：{file} · 品質修剪 Q{cutoff}": "Primer: {file} · Quality trim Q{cutoff}",
     "自訂": "Custom",
     "{summary} · 已修改": "{summary} · modified",
     # 步驟與欄位
@@ -23,21 +22,21 @@ PAGES: dict[str, str] = {
     "{file} · {status}": "{file} · {status}",
     "{status} · {extra}": "{status} · {extra}",
     "樣本資料夾": "Samples folder",
-    "先選擇資料庫資料夾": "Select the database folder first",
+    "先選資料庫資料夾": "Choose the database folder first",
     "選擇資料庫資料夾": "Select the database folder",
     "選擇樣本資料夾": "Select the samples folder",
     "選擇輸出資料夾": "Select the output folder",
     # 回饋
-    "資料夾不存在, 請重新選擇": "Folder not found. Select it again.",
-    "無法讀取資料夾: {error}": "Cannot read the folder: {error}",
+    "資料夾不存在，請重新選擇": "Folder not found. Select it again.",
+    "無法讀取資料夾：{error}": "Cannot read the folder: {error}",
     "這個資料夾裡沒有 .nal / .ndb": "No .nal / .ndb in this folder",
-    "找不到 taxdb.btd / taxdb.bti, 結果的學名會是 N/A": (
+    "找不到 taxdb.btd / taxdb.bti，結果的學名會是 N/A": (
         "taxdb.btd / taxdb.bti not found; scientific names will be N/A"
     ),
     "找到 {count} 個資料庫": "Found {count} databases",
     "查看清單": "Show list",
     "查看全部": "Show all",
-    "已有上次的結果, 開始分析時會清除": (
+    "已有上次的結果，開始分析時會清除": (
         "Previous results will be deleted when the analysis starts"
     ),
     "資料夾是空的": "Folder is empty",
@@ -61,19 +60,28 @@ PAGES: dict[str, str] = {
     "{letter} · {name}": "{letter} · {name}",
     "第 {step}/{total} 步": "Step {step}/{total}",
     "樣本 {k}/{n}": "Sample {k}/{n}",
-    "取消中, 等這一步跑完": "Cancelling after this step",
+    "取消中，等這一步跑完": "Cancelling after this step",
     # 動作列
     "分析中 · {where}": "Running · {where}",
     "取消中": "Cancelling",
     "這一步做完就停": "stops after this step",
     "已取消": "Cancelled",
     "停在 {step} · {elapsed}": "Stopped at {step} · {elapsed}",
-    "BLAST 資料庫預讀失敗 (不影響分析): {name}": (
+    "BLAST 資料庫預讀失敗（不影響分析）：{name}": (
         "BLAST database warm-up failed (the analysis is not affected): {name}"
     ),
-    "還缺: {items}": "Missing: {items}",
-    "可以開始: {count} 個樣本": "Ready: {count} samples",
-    "無法開始: {reason}": "Cannot start: {reason}",
+    "還缺：{items}": "Missing: {items}",
+    "可以開始": "Ready",
+    "{count} 個樣本 {arrow} {name}": "{count} samples {arrow} {name}",
+    "{items}有問題": "Problem with {items}",
+    "資料夾裡要有 BLAST 資料庫（.nal 或 .ndb）": "The folder needs a BLAST database (.nal or .ndb)",
+    "放成對的 R1、R2 FASTQ": "Paired R1 and R2 FASTQ files",
+    "放 ab1 檔": "Put .ab1 files here",
+    "建議用新的空資料夾": "A new, empty folder is best",
+    "樣本名稱共同後綴 {suffix}": "Common sample name suffix {suffix}",
+    "取不到實體記憶體大小，照常預讀資料庫：{name}": "Physical memory size unavailable; warming the database as usual: {name}",
+    "資料庫 {name} 共 {size:.1f} GB，超過實體記憶體 {memory:.1f} GB 的 {percent}%，略過預讀": "Database {name} is {size:.1f} GB, over {percent}% of the {memory:.1f} GB of physical memory; skipping the warm-up",
+    "無法開始：{reason}": "Cannot start: {reason}",
     "上一個分析停止中": "The previous analysis is stopping",
     "取消中…": "Cancelling…",
     "已執行 {time}": "Elapsed {time}",
@@ -83,7 +91,7 @@ PAGES: dict[str, str] = {
     "Primer 與門檻": "Primers and thresholds",
     "Primer 組合": "Primer set",
     "自第一個低於此品質的鹼基截斷": "Truncate at the first base below this quality",
-    "bp, 較短的序列捨棄": "bp; shorter sequences are discarded",
+    "bp，較短的序列捨棄": "bp; shorter sequences are discarded",
     "自動偵測": "Auto-detected",
     "手動指定": "Set manually",
     "選擇 {name} 執行檔": "Select the {name} executable",

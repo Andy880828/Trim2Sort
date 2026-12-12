@@ -94,7 +94,7 @@ def divider() -> QFrame:
 
 
 class ButtonKind(StrEnum):
-    """按鈕種類 (規格 §4 元件狀態)"""
+    """按鈕種類"""
 
     PRIMARY = "primary"  # 黃底, 高 30, 寬 >= 112
     SECONDARY = "secondary"  # RAISED 底、框, 高 30
@@ -136,6 +136,9 @@ class Button(QAbstractButton):
     ) -> None:
         super().__init__(parent)
         self.kind = ButtonKind(kind)
+        self.on_raised = (
+            False  # 放在 RAISED 底的容器 (對話框) 上: 停用的主要按鈕要換底色才看得出外形
+        )
         self.icon_name = icon_name
         self.setText(text)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -187,7 +190,7 @@ class Button(QAbstractButton):
     def _target_fill(self) -> str:
         if self.kind == ButtonKind.PRIMARY:
             if not self.isEnabled():
-                return tokens.RAISED
+                return tokens.DISABLED_FILL_ON_RAISED if self.on_raised else tokens.RAISED
             if self.isDown():
                 return tokens.YELLOW_PRESS
             return tokens.YELLOW_HOVER if self.underMouse() else tokens.BRAND_YELLOW
@@ -302,7 +305,7 @@ class Button(QAbstractButton):
 
 
 class IconButton(QAbstractButton):
-    """純圖示鈕 (28x28, 圖示 16): 名稱同時是 tooltip 與無障礙名稱 (規格 §8 第 2 項)"""
+    """純圖示鈕 (28x28, 圖示 16): 名稱同時是 tooltip 與無障礙名稱 (純圖示鈕一定要有 tooltip)"""
 
     def __init__(self, icon_name: str, name: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -330,7 +333,7 @@ class IconButton(QAbstractButton):
 
 
 class ElidedLabel(QLabel):
-    """單行標籤: 放不下時尾端省略 (不放 tooltip; 規格 §8 只允許三種)"""
+    """單行標籤: 放不下時尾端省略 (不放 tooltip; tooltip 只給被省略的文字、被縮寫的內容與純圖示鈕)"""
 
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
@@ -385,6 +388,9 @@ class PathField(QLineEdit):
         self.setMinimumWidth(SIZE["path_min_w"])
         self.setFixedHeight(SIZE["path_h"])
         self._committed = ""
+        # 長路徑的省略方式: 預設中段省略; 檔案路徑 (工具) 用左側省略 + 等寬字, 保留最能區分的尾段
+        self.elide_mode = Qt.TextElideMode.ElideMiddle
+        self.mono = False
         self.returnPressed.connect(self._on_enter)
         self.editingFinished.connect(self._on_leave)
         self.textChanged.connect(lambda _text: self._sync_tooltip())
@@ -399,7 +405,7 @@ class PathField(QLineEdit):
         self._committed = self.path()
 
     def set_error(self, error: bool) -> None:
-        """切換錯誤框 (紅框, 平時也顯示; 下方的錯誤文字由頁面自己顯示)"""
+        """標示錯誤 (路徑文字改紅色, 不加外框; 下方的錯誤文字由頁面自己顯示)"""
         set_prop(self, "error", error)
 
     # --- 省略與 tooltip ---
@@ -412,7 +418,7 @@ class PathField(QLineEdit):
         """未取得焦點且路徑放不下時為 True (此時才有 tooltip)"""
         if self.hasFocus() or not self.text():
             return False
-        metrics = QFontMetricsF(self.font())
+        metrics = QFontMetricsF(theme.mono_font() if self.mono else self.font())
         return metrics.horizontalAdvance(self.text()) > self._text_rect().width()
 
     def _sync_tooltip(self) -> None:
@@ -448,9 +454,8 @@ class PathField(QLineEdit):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         enabled = self.isEnabled()
         invalid = self.property("error") is True
-        if invalid or (enabled and self.underMouse()):
-            edge = tokens.ERROR if invalid else tokens.INPUT_EDGE
-            painter.setPen(QPen(QColor(edge), SIZE["border"]))
+        if enabled and self.underMouse():
+            painter.setPen(QPen(QColor(tokens.INPUT_EDGE), SIZE["border"]))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(
                 QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), RADIUS["path"], RADIUS["path"]
@@ -458,17 +463,17 @@ class PathField(QLineEdit):
         text = self.text()
         if text:
             fg = tokens.TEXT_MUTED if enabled else tokens.TEXT_DISABLED
+            if invalid:
+                fg = tokens.ERROR  # 錯誤只靠編號圓、紅字回饋行與路徑文字色表示, 不加外框
         else:
             text, fg = (
                 self.placeholderText(),
                 tokens.TEXT_FAINT if enabled else tokens.TEXT_DISABLED,
             )
-        painter.setFont(self.font())
+        painter.setFont(theme.mono_font() if self.mono else self.font())
         painter.setPen(QColor(fg))
         rect = self._text_rect()
-        shown = painter.fontMetrics().elidedText(
-            text, Qt.TextElideMode.ElideMiddle, math.floor(rect.width())
-        )
+        shown = painter.fontMetrics().elidedText(text, self.elide_mode, math.floor(rect.width()))
         painter.drawText(
             rect, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), shown
         )
@@ -579,7 +584,7 @@ class Banner(QFrame):
         self.close_button: IconButton | None = None
         if dismissible:
             self.close_button = IconButton("x", tr("這次不再顯示"))
-            self.close_button.setToolTip("")  # 不在 §8 允許清單; 名稱只給無障礙
+            self.close_button.setToolTip("")  # 關閉鈕不放 tooltip; 名稱只給無障礙
             self.close_button.setFixedSize(
                 SIZE["icon"] + SPACE["sm"], SIZE["icon"] + SPACE["sm"]
             )  # 圖示右緣距橫幅右緣 12
@@ -731,7 +736,7 @@ _MENU_MARGIN = 20
 
 
 class PopupMenu(QWidget):
-    """彈出選單 (規格 §2): 自訂的無框彈出視窗, 全部自繪
+    """彈出選單: 自訂的無框彈出視窗, 全部自繪
 
     不用 QMenu: 要的外觀 (圓角 8、1px 框、menu 陰影、左側勾、兩行項目、底部說明列)
     與 120ms 縮放 + 淡入, QSS 的 QMenu 都做不到。項目用 add_item / add_separator / add_note 加,
@@ -1027,3 +1032,51 @@ class PopupMenu(QWidget):
             tokens.INK if entry.bold else tokens.TEXT_MUTED,
             700 if entry.bold else 400, h=row.height(),
         )  # fmt: skip
+
+
+# 動作列文字片段的樣式 → (顏色, 字重) (唯一決定點)
+PART_STYLES: dict[str, tuple[str, int]] = {
+    "strong": (tokens.INK, 700),
+    "muted": (tokens.TEXT_MUTED, 400),
+    "error": (tokens.ERROR, 400),
+    "warning": (tokens.WARNING, 400),
+}
+PART_GAP = SPACE["sm"]
+ICON_GAP = SPACE["sm"]
+
+
+class StatusLine(QWidget):
+    """狀態文字行 (動作列左側、結果分頁錯誤列): 可選的圖示加幾段文字 (放不下時最後一段尾端省略)"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.icon_name: str | None = None
+        self.icon_color = tokens.SUCCESS
+        self.parts: list[tuple[str, str]] = []
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(0)
+
+    @property
+    def text(self) -> str:
+        return " ".join(text for _style, text in self.parts)
+
+    def set_content(
+        self, parts: list[tuple[str, str]], icon_name: str | None = None, icon_color: str = ""
+    ) -> None:
+        self.parts = parts
+        self.icon_name = icon_name
+        self.icon_color = icon_color or tokens.SUCCESS
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        p = QPainter(self)
+        h, x = self.height(), 0.0
+        if self.icon_name:
+            icons.paint(p, self.icon_name, 0, (h - SIZE["icon"]) / 2, SIZE["icon"], self.icon_color)
+            x += SIZE["icon"] + ICON_GAP
+        for style, text in self.parts:
+            room = self.width() - x
+            if room < SIZE["path_min_w"] // 3:
+                break
+            color, weight = PART_STYLES[style]
+            x += paint.draw_text(p, x, 0, text, 13, color, weight, h=h, elide=room) + PART_GAP

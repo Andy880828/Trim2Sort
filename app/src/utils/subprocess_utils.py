@@ -61,12 +61,12 @@ def run_command(
     except subprocess.CalledProcessError as e:
         error_msg = e.stderr if hasattr(e, "stderr") and e.stderr else str(e)
         cmd_str = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
-        logger.error(tr("命令執行失敗: {command}", command=cmd_str))
+        logger.error(tr("命令執行失敗：{command}", command=cmd_str))
         if error_msg:
-            logger.error(tr("錯誤訊息: {message}", message=error_msg))
+            logger.error(tr("錯誤訊息：{message}", message=error_msg))
         raise
     except Exception as e:
-        logger.error(tr("執行命令時發生未預期錯誤: {error}", error=e))
+        logger.error(tr("執行命令時發生未預期錯誤：{error}", error=e))
         raise
 
 
@@ -86,7 +86,7 @@ def describe_error(error: BaseException) -> str:
         lines = [line.strip() for line in output.splitlines() if line.strip()]
         reason = lines[-1][:200] if lines else tr("沒有輸出任何訊息")
         return tr(
-            "{tool} 執行失敗 (結束碼 {code}): {reason}",
+            "{tool} 執行失敗（結束碼 {code}）：{reason}",
             tool=tool,
             code=error.returncode,
             reason=reason,

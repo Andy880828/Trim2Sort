@@ -21,7 +21,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from placeholder_page import PlaceholderPage
-from PySide6.QtCore import QCoreApplication, QPoint, QRect, Qt
+from PySide6.QtCore import QCoreApplication, QPoint, QRect, Qt, QVariantAnimation
 from PySide6.QtGui import QCloseEvent, QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPlainTextEdit, QWidget
@@ -103,9 +103,9 @@ def contrast(a: str, b: str) -> float:
     return (la + 0.05) / (lb + 0.05)
 
 
-SURFACES = (tokens.SIDEBAR, tokens.BG, tokens.PANEL, tokens.RAISED)  # 規格 §4.1 的四階表面
-# token 名稱 → 在 (SIDEBAR, BG, PANEL, RAISED) 上的對比 (規格 §4.1 表)
-SPEC_CONTRAST: dict[str, tuple[float, float, float, float]] = {
+SURFACES = (tokens.SIDEBAR, tokens.BG, tokens.PANEL, tokens.RAISED)  # 四階表面
+# token 名稱 → 在 (SIDEBAR, BG, PANEL, RAISED) 上的對比 (記錄值)
+RECORDED_CONTRAST: dict[str, tuple[float, float, float, float]] = {
     "INK": (15.4, 14.8, 14.0, 12.5),
     "TEXT_MUTED": (9.0, 8.6, 8.2, 7.3),
     "TEXT_FAINT": (6.1, 5.8, 5.5, 4.9),
@@ -115,8 +115,8 @@ SPEC_CONTRAST: dict[str, tuple[float, float, float, float]] = {
     "WARNING": (9.3, 8.9, 8.5, 7.5),
     "ERROR": (8.2, 7.9, 7.5, 6.6),
 }
-# (前景, 背景, 規格記錄的對比)
-SPEC_PAIRS = [
+# (前景, 背景, 記錄的對比)
+RECORDED_PAIRS = [
     (tokens.ON_YELLOW, tokens.BRAND_YELLOW, 12.7),
     (tokens.WARNING, tokens.WARNING_BG, 7.7),
     (tokens.ERROR, tokens.ERROR_BG, 7.0),
@@ -126,17 +126,17 @@ SPEC_PAIRS = [
 ]
 
 
-@pytest.mark.parametrize("name", sorted(SPEC_CONTRAST))
+@pytest.mark.parametrize("name", sorted(RECORDED_CONTRAST))
 def test_dark_token_contrast_matches_spec_on_all_surfaces(name: str) -> None:
     color = getattr(tokens, name)
-    for surface, expected in zip(SURFACES, SPEC_CONTRAST[name], strict=True):
+    for surface, expected in zip(SURFACES, RECORDED_CONTRAST[name], strict=True):
         ratio = contrast(color, surface)
         assert abs(ratio - expected) < 0.15, (
-            f"{name} on {surface}: 規格 {expected}, 實測 {ratio:.2f}"
+            f"{name} on {surface}: 記錄 {expected}, 實測 {ratio:.2f}"
         )
 
 
-@pytest.mark.parametrize(("fg", "bg", "expected"), SPEC_PAIRS)
+@pytest.mark.parametrize(("fg", "bg", "expected"), RECORDED_PAIRS)
 def test_dark_token_pairs_match_spec(fg: str, bg: str, expected: float) -> None:
     assert abs(contrast(fg, bg) - expected) < 0.15
 
@@ -146,7 +146,7 @@ def test_text_tokens_meet_wcag_everywhere_except_disabled() -> None:
         for surface in SURFACES:
             assert contrast(getattr(tokens, name), surface) >= 4.5, (name, surface)
     assert contrast(tokens.ON_YELLOW, tokens.BRAND_YELLOW) >= 4.5
-    assert contrast(tokens.INPUT_EDGE, tokens.PANEL) >= 3.0, "欄位 hover 框是非文字元素, 要 3:1"
+    assert contrast(tokens.INPUT_EDGE, tokens.PANEL) >= 3.0, "欄位 hover 框是非文字元素，要 3:1"
 
 
 def test_surfaces_get_lighter_going_up() -> None:
@@ -176,9 +176,9 @@ HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}\b")
 
 
 def test_ui_sources_have_no_hex_color_literals_outside_tokens() -> None:
-    """顏色只能出自 tokens.py (規格 §4)"""
+    """顏色只能出自 tokens.py"""
     files = sorted((get_app_root() / "src" / "ui").glob("*.py"))
-    assert len(files) > 10, "掃不到原始碼: 稽核會變成永遠通過"
+    assert len(files) > 10, "掃不到原始碼：稽核會變成永遠通過"
     offenders = [
         f"{path.name}: {match}"
         for path in files
@@ -186,7 +186,7 @@ def test_ui_sources_have_no_hex_color_literals_outside_tokens() -> None:
         for match in HEX_COLOR.findall(path.read_text(encoding="utf-8"))
     ]
     assert offenders == []
-    assert HEX_COLOR.findall('x = "#112233"'), "偵測規則自身: 要抓得到色碼"
+    assert HEX_COLOR.findall('x = "#112233"'), "偵測規則自身：要抓得到色碼"
 
 
 def test_qss_is_dark_and_covers_common_widgets(app: QApplication) -> None:
@@ -203,7 +203,7 @@ def test_qss_is_dark_and_covers_common_widgets(app: QApplication) -> None:
     ):
         assert selector in qss, selector
     backgrounds = re.findall(r"background(?:-color)?:\s*(#[0-9A-Fa-f]{6})", qss)
-    assert len(backgrounds) > 10, "沒有掃到底色: 這個測試沒有在量"
+    assert len(backgrounds) > 10, "沒有掃到底色：這個測試沒有在量"
     yellows = {tokens.BRAND_YELLOW, tokens.YELLOW_HOVER, tokens.YELLOW_PRESS}
     light = [c for c in backgrounds if luminance(c) > 0.1 and c not in yellows]
     assert set(light) <= {tokens.TEXT_FAINT}, f"QSS 裡有淺色底: {light}"  # 捲軸把手 hover
@@ -275,7 +275,7 @@ def test_task_runner_cancel_and_any_running(app: QApplication) -> None:
     assert not runner.cancelling
     runner.cancel()
     assert runner.cancelling
-    assert TaskRunner.any_running(), "已要求取消但工作還沒結束, any_running 仍要是 True"
+    assert TaskRunner.any_running(), "已要求取消但工作還沒結束，any_running 仍要是 True"
     release.set()
     wait_until(lambda: bool(cancelled))
     wait_until(lambda: not TaskRunner.any_running())
@@ -442,7 +442,7 @@ def test_save_failure_is_logged_not_raised(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     blocker = tmp_path / "logs"
-    blocker.write_text("我是檔案, 不是資料夾", encoding="utf-8")
+    blocker.write_text("我是檔案，不是資料夾", encoding="utf-8")
     monkeypatch.setattr(ui_state, "STATE_FILE", blocker / "ui_state.json")
 
     with caplog.at_level("WARNING"):
@@ -540,7 +540,7 @@ def test_banner_specs_follow_startup_result() -> None:
     assert [(s.key, s.kind) for s in outdated] == [("outdated", "warning")]
     failed = build_banner_specs(fake_info("not found", errors=["dl failed"]))
     assert [(s.key, s.kind) for s in failed] == [("tools", "error")]
-    assert failed[0].title == "工具檢查失敗: vsearch"
+    assert failed[0].title == "工具檢查失敗：vsearch"
     assert failed[0].message, "橫幅標題後面要有一句白話說明"
     assert "dl failed" in failed[0].detail, "下載失敗原因要附在工具失敗的詳細內容"
     download = build_banner_specs(fake_info(errors=["dl failed"]))
@@ -603,7 +603,7 @@ def test_error_boxes_go_through_version_label() -> None:
     """錯誤 / 警告對話框的訊息都要附版本標示, 使用者截圖回報時才帶得出版本"""
     root = get_app_root()
     files = [root / "src" / "main.py", *sorted((root / "src" / "ui").glob("*.py"))]
-    assert len(files) > 10, "掃不到原始碼: 稽核會變成永遠通過"
+    assert len(files) > 10, "掃不到原始碼：稽核會變成永遠通過"
     offenders = []
     for path in files:
         relative = path.relative_to(root).as_posix()
@@ -721,7 +721,7 @@ def test_page_and_shell_interface_is_complete() -> None:
     for name in PAGE_SIGNALS:
         assert hasattr(AnalysisPageBase, name), name
     shell_members = {n for n in vars(Shell) if not n.startswith("_")}
-    assert shell_members == set(SHELL_API), "Shell 的成員與文件列的不同: 改了介面要一起改這裡"
+    assert shell_members == set(SHELL_API), "Shell 的成員與文件列的不同：改了介面要一起改這裡"
     for name in SHELL_API:
         assert callable(getattr(MainWindow, name)), name
 
@@ -856,6 +856,106 @@ def test_companion_crossfades_when_say_changes(app: QApplication) -> None:
     assert zone.say is not None and zone.say.mood == Mood.FAIL
 
 
+def test_midway_interruption_resumes_the_fade_from_the_visible_opacity(app: QApplication) -> None:
+    """泡泡淡化到一半又換句: 舊句從目前看得到的不透明度接著淡出, 不跳回全不透明"""
+    if not theme.animations_enabled():
+        pytest.skip("系統關閉動畫")
+    zone = window_free_zone()
+    zone.set_say(fish_lines.pick_form("ngs", ()), animate=False)
+    zone.set_say(fish_lines.pick_flow_error(rng=_pick(0)))
+    zone._anim.setCurrentTime(zone._anim.duration() // 2)
+    seen = zone._t
+    assert 0.2 < seen < 0.9
+    zone.set_say(fish_lines.pick_flow_error(rng=_pick(2)))
+    assert abs(zone._t - (1.0 - seen)) < 0.15, "新的淡化要從舊句目前的不透明度起算"
+
+
+class _pick:
+    """固定亂數: randrange 一律回傳 index"""
+
+    def __init__(self, index: int) -> None:
+        self.index = index
+
+    def random(self) -> float:
+        return 0.5
+
+    def randrange(self, stop: int, /) -> int:
+        return min(self.index, stop - 1)
+
+
+def test_clicking_the_goby_shows_the_surprised_face_then_returns(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """點蝦虎: 換成張嘴回望 (cancelling) 一小段時間再回到原本的神情; 泡泡不動; 反應中再點不重複觸發"""
+    zone = window_free_zone()
+    zone.set_say(fish_lines.pick_form("ngs", ()), animate=False)
+    base_mood = zone.say.mood  # type: ignore[union-attr]
+    assert base_mood is not Mood.CANCELLING
+    bubble_before = zone.placement(zone.say).bubble  # type: ignore[arg-type]
+    monkeypatch.setattr(theme, "motion_ms", lambda _key: 0)  # 不淡化: 神情立刻換
+    starts: list[int] = []
+    original = zone._react_hold.start
+    monkeypatch.setattr(zone._react_hold, "start", lambda ms: (starts.append(ms), original(ms))[1])
+    clicks: list[int] = []
+    zone.clicked.connect(lambda: clicks.append(1))
+    zone.click()
+    zone.click()  # 反應進行中再點: 通知外殼 (由頁面決定換句), 但表情與小動作不重來、不排隊
+    assert clicks == [1, 1] and starts == [tokens.GOBY_REACT_HOLD_MS]
+    assert zone.reacting
+    layers = dict(zone._fish_layers())
+    assert layers[Mood.CANCELLING] == 1.0 and layers.get(base_mood, 0.0) == 0.0
+    assert zone.placement(zone.say).bubble == bubble_before  # type: ignore[arg-type]
+    zone._react_hold.timeout.emit()
+    assert not zone.reacting
+    assert zone._fish_layers() == [(base_mood, 1.0)]
+
+
+def test_clicking_the_goby_makes_no_movement_when_animations_are_off(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    zone = window_free_zone()
+    zone.set_say(fish_lines.pick_form("ngs", ()), animate=False)
+    monkeypatch.setattr(theme, "motion_ms", lambda _key: 0)
+    zone.click()
+    assert zone.reacting and zone._bounce == 0.0
+    assert zone._bounce_anim.state() == QVariantAnimation.State.Stopped
+    QTest.qWait(30)
+    assert zone._bounce == 0.0
+
+
+def test_clicking_the_goby_lifts_it_four_pixels_and_back(app: QApplication) -> None:
+    if not theme.animations_enabled():
+        pytest.skip("系統關閉動畫")
+    zone = window_free_zone()
+    zone.set_say(fish_lines.pick_form("ngs", ()), animate=False)
+    zone.click()
+    bounce = zone._bounce_anim
+    assert bounce.duration() == tokens.MOTION_MS["goby_bounce"] == 180
+    peak = 0.0
+    for ms in range(0, 181):  # OutCubic: 峰值在前段, 取整段的最高點
+        bounce.setCurrentTime(ms)
+        peak = max(peak, zone._bounce)
+    assert abs(peak - 1.0) < 0.02 and tokens.GOBY_BOUNCE_PX == 4  # 最高時往上 4px
+    bounce.setCurrentTime(180)
+    assert abs(zone._bounce) < 1e-6  # 回到原位
+    zone._react_hold.timeout.emit()
+
+
+def test_clicking_on_the_fish_emits_clicked_but_empty_space_does_not(app: QApplication) -> None:
+    zone = window_free_zone()
+    zone.set_say(fish_lines.pick_form("ngs", ()), animate=False)
+    zone.show()
+    clicks: list[int] = []
+    zone.clicked.connect(lambda: clicks.append(1))
+    fish = zone.placement(zone.say).fish  # type: ignore[arg-type]
+    QTest.mouseClick(zone, Qt.MouseButton.LeftButton, pos=fish.center().toPoint())
+    assert clicks == [1]
+    QTest.mouseClick(zone, Qt.MouseButton.LeftButton, pos=QPoint(2, 2))
+    assert clicks == [1]
+    zone._react_hold.timeout.emit()
+    zone.close()
+
+
 def window_free_zone():
     from src.ui.rail import CompanionZone
 
@@ -961,14 +1061,30 @@ def test_header_shows_page_fact_and_crumb(window: MainWindow) -> None:
     assert window.header.height() == tokens.SIZE["header_h"]
 
 
+def test_content_column_does_not_move_when_the_scrollbar_appears(window: MainWindow) -> None:
+    """展開清單或開 Log 讓捲軸出現時, 內容欄左右緣不動 (版面跳動會被讀成壞掉)"""
+    resize_and_settle(window, 1040, 700)
+    tall = window.content_column()
+    scroll = window.scrolls["ngs"]
+    assert scroll.viewport().width() == scroll.width()  # 此時沒有捲軸
+    window.pages["ngs"].setMinimumHeight(3000)  # 內容比視窗高: 捲軸出現
+    resize_and_settle(window, 1040, 700)
+    assert scroll.viewport().width() < scroll.width(), "測試前提: 要出現捲軸"
+    assert window.content_column() == tall
+    x0 = tall[0]
+    assert window.pages["ngs"].mapTo(window.work, QPoint(0, 0)).x() == x0
+    window.pages["ngs"].setMinimumHeight(0)
+
+
 def test_content_column_width_and_centering_rules(window: MainWindow) -> None:
     resize_and_settle(window, 1040, 660)
     x0, width = window.content_column()
     assert width == min(tokens.SIZE["col_form"], window.scrolls["ngs"].viewport().width() - 48)
-    assert x0 == (window.scrolls["ngs"].viewport().width() - width) // 2
+    scroll = window.scrolls["ngs"]
+    assert x0 == (scroll.viewport().width() - scroll.scrollbar_reserve() - width) // 2
     page = window.pages["ngs"]
     assert page.width() == width, "頁面寬 = 內容欄寬"
-    assert page.mapTo(window.work, QPoint(0, 0)).x() == x0, "頁面左緣 = 內容欄左緣 (置中)"
+    assert page.mapTo(window.work, QPoint(0, 0)).x() == x0, "頁面左緣 = 內容欄左緣（置中）"
     ngs(window).set_result_count(1)
     ngs(window).set_current_tab(TAB_RESULTS)
     resize_and_settle(window, 1500, 700)
@@ -976,7 +1092,11 @@ def test_content_column_width_and_centering_rules(window: MainWindow) -> None:
     assert width == tokens.SIZE["col_wide"], "結果頁內容欄 960"
     resize_and_settle(window, 900, 600)
     x0, width = window.content_column()
-    assert width == window.scrolls["ngs"].viewport().width() - 2 * tokens.SIZE["col_margin"]
+    scroll = window.scrolls["ngs"]
+    assert (
+        width
+        == scroll.viewport().width() - scroll.scrollbar_reserve() - 2 * tokens.SIZE["col_margin"]
+    )
     page = window.pages["ngs"]
     assert page.width() == width, "頁面固定成內容欄寬"
 
@@ -1190,7 +1310,7 @@ def test_menus_open_upward_from_the_footer(window: MainWindow, no_motion: None) 
     anchor = window.rail.version_anchor
     top_of_anchor = anchor.mapToGlobal(QPoint(0, 0)).y()
     body_bottom = menu.mapToGlobal(QPoint(0, 0)).y() + menu.height() - 20  # 扣陰影留邊
-    assert body_bottom <= top_of_anchor, "向上展開: 選單在觸發鈕上方"
+    assert body_bottom <= top_of_anchor, "向上展開：選單在觸發鈕上方"
     menu.hide()
     window._show_language_menu()
     lang = window._menus[0]
@@ -1256,7 +1376,7 @@ def test_language_switch_is_refused_while_running(window: MainWindow) -> None:
     assert MainWindow._alive == [window]
 
 
-# --- tooltip 允許清單 (規格 §8) ---
+# --- tooltip 允許清單 (只有被省略的文字、被縮寫的內容與純圖示鈕) ---
 
 ALLOWED_TOOLTIP_TYPES = (IconButton,)  # 純圖示鈕的名稱; 被省略的文字由頁面自己負責
 
@@ -1269,12 +1389,12 @@ def test_only_icon_buttons_have_tooltips(window: MainWindow) -> None:
     window.add_banner(main_window.BannerSpec("tools", "error", "標題", "細節", "說明"))
     window.show_log(animate=False)
     with_tip = [w for w in all_widgets(window) if w.toolTip()]
-    assert with_tip, "沒有任何 tooltip: 這個測試沒有在量"
+    assert with_tip, "沒有任何 tooltip：這個測試沒有在量"
     for widget in with_tip:
         assert isinstance(widget, ALLOWED_TOOLTIP_TYPES), f"{type(widget).__name__} 不該有 tooltip"
         assert widget.toolTip() == widget.accessibleName()
     names = {w.toolTip() for w in with_tip}
-    assert names == {"使用說明", "語言"}, "關閉橫幅等圖示鈕的名稱只給無障礙, 不顯示"
+    assert names == {"使用說明", "語言"}, "關閉橫幅等圖示鈕的名稱只給無障礙，不顯示"
     menu = window.build_version_menu()
     assert all(w.toolTip() == "" for w in all_widgets(menu))
 
@@ -1316,7 +1436,7 @@ def test_closing_while_running_asks_first(window: MainWindow) -> None:
         event = QCloseEvent()
         window.closeEvent(event)
         ask.assert_called_once()
-        assert not event.isAccepted() and stops == [], "選繼續分析: 視窗不關、不停止"
+        assert not event.isAccepted() and stops == [], "選繼續分析：視窗不關、不停止"
     with (
         mock.patch.object(page, "request_stop", side_effect=lambda: stops.append(True)),
         mock.patch.object(window, "_confirm_stop", return_value=True),
@@ -1369,7 +1489,7 @@ def test_supplement_count_distinguishes_missing_from_empty(tmp_path: Path) -> No
     pd.DataFrame({"Scientific_name": ["A b", "", None, "C d"]}).to_excel(path, index=False)
     assert count_supplement_rows(path) == 2
     pd.DataFrame({"other": ["x"]}).to_excel(path, index=False)
-    assert count_supplement_rows(path) is None, "沒有 Scientific_name 欄: 讀不出來"
+    assert count_supplement_rows(path) is None, "沒有 Scientific_name 欄：讀不出來"
     path.write_bytes(b"not excel")
     assert count_supplement_rows(path) is None
 

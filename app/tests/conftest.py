@@ -10,7 +10,7 @@ from typing import ClassVar
 from placeholder_page import PlaceholderPage
 import pytest
 
-from src.ui import main_window
+from src.ui import fish_lines, main_window
 
 
 class PlaceholderNgs(PlaceholderPage):
@@ -23,6 +23,21 @@ class PlaceholderSanger(PlaceholderPage):
     mode_key: ClassVar[str] = "sanger"
     mode_name: ClassVar[str] = "Sanger"
     title_text: ClassVar[str] = "Sanger page (placeholder)"
+
+
+class _FirstChoice:
+    """蝦虎選句的預設亂數 (測試用): 一律挑候選的第一句、永遠不觸發彩蛋, 讓畫面測試的句子固定"""
+
+    def random(self) -> float:
+        return 0.99
+
+    def randrange(self, stop: int, /) -> int:
+        return 0
+
+
+@pytest.fixture(autouse=True)
+def _fixed_fish_rng(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fish_lines, "_DEFAULT_RNG", _FirstChoice())
 
 
 @pytest.fixture(autouse=True)
