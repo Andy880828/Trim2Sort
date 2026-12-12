@@ -82,6 +82,7 @@ UI: dict[str, str] = {
     "資料夾內沒有 .ab1 檔：\n{folder}": "No .ab1 files in the folder:\n{folder}",
     "以下樣本編號對應到多個 ab1 檔，結果會分不出是哪一個，請修改檔名：\n": "The following sample IDs match more than one ab1 file, so results cannot be told apart. Please rename the files:\n",
     "找不到資料庫 {name}。\nSanger 分析的資料庫需放在專案資料夾下的 {folder}：\n{path}": "Database {name} not found.\nThe database for Sanger analysis must be placed in {folder} under the project folder:\n{path}",
+    "資料庫資料夾的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到：\n{path}\n請把整個 Trim2Sort 資料夾搬到只有英文與數字的路徑。": "The path of the database folder contains Chinese or other non-English characters, which BLAST cannot read on Windows:\n{path}\nMove the whole Trim2Sort folder to a path with only English letters and digits.",
     "步驟 {step}/{total} {name}": "Step {step}/{total} {name}",
     "找到 {count} 個 ab1 檔": "Found {count} ab1 files",
     "Primer 檔": "Primer file",

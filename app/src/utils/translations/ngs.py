@@ -35,6 +35,8 @@ NGS: dict[str, str] = {
         "{name} was not found in the database folder:\n{directory}\nPlease select a database again."
     ),
     "找不到資料庫": "Database not found",
+    "資料庫路徑不可用": "Database path cannot be used",
+    "資料庫資料夾的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到：\n{directory}\n請把資料庫資料夾搬到只有英文與數字的路徑，再重新選擇。": "The path of the database folder contains Chinese or other non-English characters, which BLAST cannot read on Windows:\n{directory}\nMove the database folder to a path with only English letters and digits, then select it again.",
     "輸出資料夾有檔案被占用": "files in the output folder are in use",
     "樣本數": "Number of samples",
     "品質截尾門檻": "Quality truncation threshold",

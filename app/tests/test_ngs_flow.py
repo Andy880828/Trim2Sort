@@ -835,6 +835,24 @@ def test_prepare_ngs_run_tool_and_database_problems(
     assert _preflight_field(_request(tmp_path, database_selector="(Combined) absent")) == "database"
 
 
+def test_prepare_ngs_run_refuses_a_database_path_blast_cannot_read(
+    tmp_path: Path, tools_ok: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows 上 BLAST 讀不到路徑含中文的資料庫 (實測): 開始前就擋下, 不清掉上一次的結果"""
+    request = _request(tmp_path)
+    database = tmp_path / "資料庫"
+    database.mkdir()
+    (database / "mydb.ndb").write_bytes(b"")
+    old = request.outputs_dir / "C_quality"
+    old.mkdir()
+    blocked = _request(tmp_path, database_dir=database)
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
+    assert _preflight_field(blocked) == "database"
+    assert old.is_dir()
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: False)
+    ngs.prepare_ngs_run(blocked)  # 其他平台沒有實測到問題, 不擋
+
+
 def test_prepare_ngs_run_ignores_empty_tool_overrides(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

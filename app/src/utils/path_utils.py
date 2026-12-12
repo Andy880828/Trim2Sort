@@ -52,6 +52,16 @@ def is_windows() -> bool:
     return get_platform_key().startswith("win-")
 
 
+def blast_can_read(database_dir: Path) -> bool:
+    """BLAST+ 能否讀這個資料夾裡的資料庫: Windows 上路徑含非 ASCII 字元就不行
+
+    實測 (BLAST+ 2.17.0, Windows 11): 資料庫資料夾的路徑含中文時, blastn 開啟資料庫就失敗
+    (LMDB runtime error: mdb_env_open, 訊息是亂碼); 查詢檔與輸出檔的路徑含中文則正常。
+    Linux / macOS 沒有實測, 不擋。不解析連結: BLAST 用的是實際傳給它的路徑。
+    """
+    return not is_windows() or os.path.abspath(database_dir).isascii()
+
+
 def get_launcher_name() -> str:
     """目前平台的啟動檔名稱 (Windows 是 .bat、macOS 是 .command、Linux 是 .sh); 未知平台用 .sh"""
     return _LAUNCHERS.get(get_platform_key().split("-", 1)[0], _LAUNCHERS["linux"])

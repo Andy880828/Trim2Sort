@@ -18,6 +18,7 @@ from src.utils.excel_utils import load_reference
 from src.utils.i18n import N_, join_items, tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
+    blast_can_read,
     find_latest_ref_file,
     get_primer_path,
     get_user_ref_path,
@@ -167,7 +168,8 @@ def run_sanger_blast(
         "-out",
         str(output_txt),
         "-db",
-        str(db_dir / db_name),
+        # 只給名稱, 靠 cwd 找資料庫: 給完整路徑時, 路徑裡有空白就會被 BLAST 當成兩個資料庫 (實測)
+        db_name,
         "-outfmt",
         SANGER_BLAST_OUTFMT,
         "-max_target_seqs",
@@ -287,6 +289,14 @@ def check_sanger_database(database: SangerDatabase) -> Path:
                 "找不到資料庫 {name}。\nSanger 分析的資料庫需放在專案資料夾下的 {folder}：\n{path}",
                 name=database.name,
                 folder=database.folder,
+                path=db_dir,
+            )
+        )
+    if not blast_can_read(db_dir):
+        raise SangerInputError(
+            tr(
+                "資料庫資料夾的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到：\n{path}\n"
+                "請把整個 Trim2Sort 資料夾搬到只有英文與數字的路徑。",
                 path=db_dir,
             )
         )

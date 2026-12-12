@@ -33,7 +33,12 @@ from src.utils.excel_utils import (
 )
 from src.utils.i18n import N_, join_items, tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import find_latest_ref_file, get_user_ref_path, is_windows
+from src.utils.path_utils import (
+    blast_can_read,
+    find_latest_ref_file,
+    get_user_ref_path,
+    is_windows,
+)
 from src.utils.sequence_utils import IUPAC_BASES, reverse_complement
 from src.utils.subprocess_utils import WORKER_THREADS, describe_error, run_command
 from src.utils.tools import check_tools, format_problems, tool_paths, write_versions_file
@@ -1373,6 +1378,17 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
             tr(
                 "在資料庫資料夾中找不到 {name}：\n{directory}\n請重新選擇資料庫。",
                 name=database_name,
+                directory=database_dir,
+            ),
+        )
+    if not blast_can_read(database_dir):
+        # 不擋的話要跑到 H 步驟 (BLAST) 才失敗, 前面幾分鐘白做, 錯誤訊息還是亂碼
+        raise fail(
+            "database",
+            tr("資料庫路徑不可用"),
+            tr(
+                "資料庫資料夾的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到：\n{directory}\n"
+                "請把資料庫資料夾搬到只有英文與數字的路徑，再重新選擇。",
                 directory=database_dir,
             ),
         )

@@ -74,6 +74,38 @@ def test_missing_database_is_reported_before_analysis(
     assert sanger.check_sanger_database(database) == db_dir
 
 
+def test_database_path_blast_cannot_read_is_reported_before_analysis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows 上 BLAST 讀不到路徑含中文的資料庫 (實測): Sanger 的資料庫在專案資料夾下, 專案路徑有中文就擋"""
+    root = tmp_path / "專案"
+    monkeypatch.setattr(sanger, "get_workspace_root", lambda: root)
+    database = sanger.SANGER_DATABASES["Teleostei-12S"]
+    db_dir = root / database.folder
+    db_dir.mkdir(parents=True)
+    (db_dir / f"{database.name}.ndb").write_bytes(b"")
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
+    with pytest.raises(sanger.SangerInputError, match="Trim2Sort"):
+        sanger.check_sanger_database(database)
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: False)
+    assert sanger.check_sanger_database(database) == db_dir
+
+
+def test_blastn_finds_the_database_by_name_from_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """-db 只給名稱、靠 cwd: 給完整路徑時, 路徑有空白就會被 BLAST 拆成兩個資料庫 (實測)"""
+    calls: list[tuple[list[str], Path]] = []
+    monkeypatch.setattr(sanger, "run_command", lambda cmd, cwd: calls.append((cmd, cwd)))
+    db_dir = tmp_path / "db with space"
+    sanger.run_sanger_blast(
+        tmp_path / "blastn", tmp_path / "q.fasta", tmp_path / "o.txt", db_dir, "12S"
+    )
+    ((command, cwd),) = calls
+    assert command[command.index("-db") + 1] == "12S"
+    assert cwd == db_dir
+
+
 def test_report_summary_distinguishes_clean_and_partial_runs(tmp_path: Path) -> None:
     clean = sanger.SangerReport(3, 3, (), tmp_path / "r.xlsx", tmp_path / "r_zh.xlsx", ())
     partial = sanger.SangerReport(
