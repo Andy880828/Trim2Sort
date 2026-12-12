@@ -325,23 +325,8 @@ CORE: dict[str, str] = {
     "正規化後與另一列的學名重複，這一列資訊較完整而保留": (
         "Duplicate of another row after normalization; this row is more complete and is kept"
     ),
-    "去除前後空白": "Leading/trailing whitespace removed",
-    "舊表中文名空白，採用 TaiCOL": "Old Chinese name was empty; TaiCOL value adopted",
-    "舊表中文名含私用區壞字，採用 TaiCOL": (
-        "Old Chinese name contained private-use (broken) characters; TaiCOL value adopted"
-    ),
-    "TaiCOL 判定此學名是異名，填入現行有效名": (
-        "TaiCOL classifies this name as a synonym; current valid name filled in"
-    ),
-    "舊表有效名與 TaiCOL 不同，採用 TaiCOL": "Old valid name differs from TaiCOL; TaiCOL adopted",
     "有效名與學名相同，依舊表慣例留空": (
         "Valid name equals the scientific name; left empty following the old table's convention"
-    ),
-    "科與 TaiCOL 不同，採用 TaiCOL": "Family differs from TaiCOL; TaiCOL adopted",
-    "科中文名與 TaiCOL 不同，採用 TaiCOL": "Family Chinese name differs from TaiCOL; TaiCOL adopted",
-    "科已改為 TaiCOL 的科，但 TaiCOL 沒有該科的中文名；舊中文名屬於舊的科，故清空": (
-        "Family changed to TaiCOL's family but TaiCOL has no Chinese name for it; "
-        "the old Chinese name belonged to the old family, so it was cleared"
     ),
     "新增：TaiCOL 的有效名，舊表沒有": "Added: TaiCOL valid name missing from the old table",
     "新增：TaiCOL 的異名，舊表沒有（中文名取自其有效名）": (
@@ -368,41 +353,16 @@ CORE: dict[str, str] = {
     "NCBI 分類": "NCBI taxonomy",
     "TaiCOL 名錄 v{version} ({released})": "TaiCOL checklist v{version} ({released})",
     "TaiCOL API（{dates} 取得）": "TaiCOL API (fetched {dates})",
-    "舊表列數：{count}": "Rows in the old table: {count}",
-    "輸出的舊表列（全部保留，正規化後重複者除外）：{count}": (
-        "Old-table rows in the output (all kept except normalized duplicates): {count}"
-    ),
     "學名正規化後重複而捨棄的列：{count}": "Rows dropped as duplicates after normalization: {count}",
     "學名經過正規化的列：{count}": "Rows whose scientific name was normalized: {count}",
-    "中文名與 TaiCOL 相同（不動）：{count}": "Chinese name same as TaiCOL (unchanged): {count}",
-    "TaiCOL 查得到但沒有中文名（中文名不動）：{count}": (
-        "Found in TaiCOL but without a Chinese name (name unchanged): {count}"
-    ),
-    "有效名與學名相同而清空：{count}": "Valid name cleared because it equals the scientific name: {count}",
-    "更新科 (Family)：{count}": "Family updated: {count}",
-    "更新科中文名 (Family_cn)：{count}": "Family_cn updated: {count}",
-    "科已更新但查無科中文名而清空：{count}": (
-        "Family updated but no family Chinese name available, so cleared: {count}"
-    ),
-    "科 / 科中文名 / 有效名去除前後空白：{count}": (
-        "Family / Family_cn / Valid_name whitespace trimmed: {count}"
-    ),
     "新增列 - TaiCOL 有效名：{count}": "Added rows - TaiCOL valid names: {count}",
     "新增列 - TaiCOL 異名：{count}": "Added rows - TaiCOL synonyms: {count}",
     "同名異物而未新增（見 skipped.csv）：{count}": "Homonyms not added (see skipped.csv): {count}",
     "無法判定而未新增（見 skipped.csv）：{count}": "Undecidable names not added (see skipped.csv): {count}",
-    "舊表有、來源查無的列（原樣保留）：{count}": (
-        "Old rows not found in the source (kept as they are): {count}"
-    ),
-    "舊表的列對到無法判定的名稱（原樣保留）：{count}": (
-        "Old rows matching undecidable names (kept as they are): {count}"
-    ),
     "新表物種列數：{count}": "Species rows in the new table: {count}",
     "新表有物種中文名的列：{count}": "Species rows with a Chinese name: {count}",
     "屬表列數：{count}": "Rows in the genus sheet: {count}",
     "屬表有科中文名的列：{count}": "Genus rows with a family Chinese name: {count}",
-    "屬名對到多個科而不收錄：{count}": "Genus names excluded for mapping to several families: {count}",
-    "屬沒有 family 階層而不收錄：{count}": "Genera excluded for lacking a family rank: {count}",
     "科中文名：快取 {cached} 個，需查詢 {todo} 個": (
         "Family Chinese names: {cached} cached, {todo} to query"
     ),
@@ -439,20 +399,12 @@ CORE: dict[str, str] = {
     "新值": "New value",
     "原因": "Reason",
     "來源": "Source",
-    "現行有效名": "Current valid name",
-    "TaiCOL 中文名": "TaiCOL Chinese name",
     "差異類型": "Difference type",
     "備註": "Note",
     "項目": "Item",
     "名稱": "Name",
     "細節": "Detail",
     "舊表缺少欄位 {columns}：{path}": "The old table lacks columns {columns}: {path}",
-    "由 TaiCOL 與 NCBI 更新中文名對照表（不覆蓋舊檔，另存新版）": (
-        "Update the Chinese-name reference table from TaiCOL and NCBI (saved as a new file)"
-    ),
-    "舊對照表路徑（預設：ref/ 中最新的 ref_*.xlsx）": (
-        "Old reference table path (default: newest ref_*.xlsx in ref/)"
-    ),
     "新對照表路徑（預設：ref/ref_<今天日期>.xlsx）": (
         "New reference table path (default: ref/ref_<today>.xlsx)"
     ),
@@ -491,14 +443,6 @@ CORE: dict[str, str] = {
     ),
     "對到的列來源查無": "Matched row is not in the source",
     "科與 NCBI 不同": "Family differs from NCBI",
-    "科與 NCBI 不同（只列出，不改；review.csv）：{count}": (
-        "Family differs from NCBI (listed only, not changed; review.csv): {count}"
-    ),
-    "  其中 TaiCOL 查得到：{count}": "  of which found in TaiCOL: {count}",
-    "  其中來源查無：{count}": "  of which not in the source: {count}",
-    "中文名採用 TaiCOL": "Chinese name taken from TaiCOL",
-    "有效名依國際名錄": "Valid name taken from an international checklist",
-    "國際名錄視為有效名，有效名留空": "Accepted in an international checklist; valid name left empty",
     "新增列 - NCBI 異名": "Added row - NCBI synonym",
     "同一個 NCBI 物種對到的列，中文名或科不一致，不新增": (
         "Rows matching this NCBI taxon differ in Chinese name or family; not added"
@@ -509,46 +453,15 @@ CORE: dict[str, str] = {
     "此名稱屬於多個 NCBI 物種，對到的內容不同，不新增": (
         "This name belongs to several NCBI taxa that match different content; not added"
     ),
-    "國際名錄查無": "Not in the international checklists",
     "查無": "not found",
     "沒有完全比對的紀錄": "no exact match",
     "只有非魚類的紀錄": "only non-fish records",
     "同名多筆，有效名不一致": "several records with inconsistent valid names",
     "狀態為 {status}": "status is {status}",
     "是異名但沒有可用的有效名": "synonym without a usable valid name",
-    "非物種階層的異名，無法取得有效名": "synonym below species rank; valid name unavailable",
     "名稱格式不送出查詢": "name format not sent",
-    "TaiCOL 視為有效名，保留舊有效名": "TaiCOL treats it as valid; old valid name kept",
-    "中文名採用 TaiCOL（舊表空白）：{count}": "Chinese name from TaiCOL (old was empty): {count}",
-    "中文名採用 TaiCOL（舊表含私用區壞字）：{count}": (
-        "Chinese name from TaiCOL (old had private-use characters): {count}"
-    ),
-    "中文名採用 TaiCOL（與舊值不同）：{count}": "Chinese name from TaiCOL (differed from old): {count}",
     "有效名依 WoRMS 判定的列：{count}": "Rows with valid name decided by WoRMS: {count}",
-    "有效名依 GBIF 判定的列：{count}": "Rows with valid name decided by GBIF: {count}",
-    "有效名依 TaiCOL 判定的列：{count}": "Rows with valid name decided by TaiCOL: {count}",
-    "有效名沿用舊值的列（國際名錄與 TaiCOL 都沒有判定）：{count}": (
-        "Rows with the old valid name kept (no decision from the international checklists or TaiCOL): {count}"
-    ),
-    "有效名有變動的列：{count}": "Rows with a changed valid name: {count}",
-    "舊表有有效名而 TaiCOL 視為有效名：{count}": (
-        "Old valid name set while TaiCOL treats the name as valid: {count}"
-    ),
-    "  其中 WoRMS 視為有效名，有效名清空：{count}": "  of which WoRMS accepts the name; cleared: {count}",
-    "  其中 WoRMS 判定為異名，有效名與舊值相同：{count}": (
-        "  of which WoRMS says synonym; same as old: {count}"
-    ),
-    "  其中 WoRMS 判定為異名，有效名與舊值不同：{count}": (
-        "  of which WoRMS says synonym; differs from old: {count}"
-    ),
-    "  其中 GBIF 視為有效名，有效名清空：{count}": "  of which GBIF accepts the name; cleared: {count}",
-    "  其中 GBIF 判定為異名，有效名與舊值相同：{count}": (
-        "  of which GBIF says synonym; same as old: {count}"
-    ),
-    "  其中 GBIF 判定為異名，有效名與舊值不同：{count}": (
-        "  of which GBIF says synonym; differs from old: {count}"
-    ),
-    "  其中國際名錄查無，保留舊值：{count}": "  of which not in the checklists; old value kept: {count}",
+    "有效名有變動的列（含新增列）：{count}": "Rows with a changed valid name (added rows included): {count}",
     "新增列 - NCBI 異名：{count}": "Added rows - NCBI synonyms: {count}",
     "NCBI 異名未新增（見 skipped.csv）：{count}": "NCBI synonyms not added (see skipped.csv): {count}",
     "  其中科與 NCBI 不同：{count}": "  of which family differs from NCBI: {count}",
@@ -570,21 +483,270 @@ CORE: dict[str, str] = {
     "{source}：{count} 個名稱查詢失敗（例：{name}）；已查的結果有保留，重跑會接著查": (
         "{source}: {count} name lookups failed (e.g. {name}); finished results are kept, rerun to continue"
     ),
-    "中文名": "Chinese name",
-    "{taicol}。與舊表不同時採用 TaiCOL，TaiCOL 沒有時沿用舊表。": (
-        "{taicol}. TaiCOL wins when it differs from the old table; the old value is kept when TaiCOL has none."
-    ),
-    "{taicol} 的科。科中文名取自 {family}。NCBI 異名列複製自對應物種的列。": (
-        "Family from {taicol}. Family Chinese name from {family}. NCBI synonym rows copy the matching species' row."
-    ),
-    "依 WoRMS（{worms} 取得）；查不到再依 GBIF（{gbif} 取得）；都沒有判定依 TaiCOL，再沒有則沿用舊表。": (
-        "WoRMS (fetched {worms}); GBIF (fetched {gbif}) when WoRMS has none; "
-        "then TaiCOL; otherwise the old table's value."
-    ),
-    "NCBI taxdump ({date}) 的魚類異名。": "Fish synonyms from the NCBI taxdump ({date}).",
-    "沿用 2024 年的舊表，不會更新。新增列留空。": (
-        "Carried over from the 2024 table; not updated. Left empty for added rows."
-    ),
     "快取有 {count} 行讀不了，略過：{path}": "{count} unreadable cache lines skipped: {path}",
     "{source} 進度：{done} / {total}": "{source} progress: {done} / {total}",
+    "  {kind}：{count}": "  {kind}: {count}",
+    "  受影響的物種列：{count}": "  affected species rows: {count}",
+    "  同屬多科而取多數的屬（review.csv）：{count}": (
+        "  genera split across families, majority taken (review.csv): {count}"
+    ),
+    "  科依 FishBase 的屬：{count}": "  genera with the family from FishBase: {count}",
+    "  科依 NCBI 的屬（review.csv）：{count}": "  genera with the family from NCBI (review.csv): {count}",
+    "  科依物種表的屬：{count}": "  genera with the family from the species table: {count}",
+    "--fetch-ecof 與 --offline 不能同時使用": "--fetch-ecof and --offline cannot be used together",
+    "ECoF 查詢已停止，保留已查到的結果，其餘照常完成：{error}": (
+        "ECoF queries stopped; results so far are kept and the rest of the run continues: {error}"
+    ),
+    "ECoF 的科": "ECoF family",
+    "ECoF 覆蓋不完整，為了全表一致，科一律從 FishBase 起算：FishBase → 屬表 → 沿用原值。判定列數：FishBase {fb}、屬表 {genus}、沿用原值 {kept}（ECoF {ecof}）。ECoF 已知而與輸出不同的 {differs} 列列在 review.csv。": (
+        "ECoF coverage is incomplete, so for a consistent table every family starts from "
+        "FishBase: FishBase → genus table → existing value. Rows decided: FishBase {fb}, genus "
+        "table {genus}, existing value {kept} (ECoF {ecof}). The {differs} rows where ECoF is "
+        "known and differs from the output are listed in review.csv."
+    ),
+    "ECoF：表內 {total} 個二名法學名中，有快取的 {covered} 個（{dates} 取得）。2026-12-13 依 ECoF 的速率規定查到第 1,035 個名稱時被封鎖（403），之後不再查詢。": (
+        "ECoF: {covered} of the {total} binomials in the table are cached (fetched {dates}). On "
+        "2026-12-13 ECoF blocked us (403) at name 1,035 while we kept to its rate limit; it has "
+        "not been queried since."
+    ),
+    "FishBase {version}（檔案日期 {date}）": "FishBase {version} (file date {date})",
+    "FishBase 的屬": "FishBase genus",
+    "FishBase 的資料以 CC BY-NC 授權（Froese & Pauly, FishBase）；TaiCOL 以 CC BY 4.0 授權。": (
+        "FishBase data are licensed CC BY-NC (Froese & Pauly, FishBase); TaiCOL data are CC BY 4.0."
+    ),
+    "NCBI 的屬": "NCBI genus",
+    "TaiCOL 的中文名": "TaiCOL Chinese name",
+    "TaiCOL 的主要名稱掉了「䲗」（其別名欄是「蜥䲗科」）": (
+        "TaiCOL's main name drops a character (its alias column has the full name)"
+    ),
+    "TaiCOL 科中文名：離線而快取沒有、因此沒有查詢的科 {count} 個": (
+        "TaiCOL family Chinese names: {count} families not queried (offline, not cached)"
+    ),
+    "WoRMS：離線而快取沒有、因此沒有判定的名稱 {count} 個": (
+        "WoRMS: {count} names without a decision (offline, not cached)"
+    ),
+    "review.csv 各分類筆數：": "review.csv by category:",
+    "「斑」誤作「班」": "Wrong character for 'spot'",
+    "「鯔」誤作「輜」": "Wrong character for 'mullet'",
+    "「鳚」統一為魚類名錄的「䲁」": "Blenny character unified to the form used by the Fish Database of Taiwan",
+    "「𩼧」被拆成「魚賓」兩個字": "A single character had been split into two",
+    "中文名依 TaiCOL 的列：{count}": "Rows with the Chinese name from TaiCOL: {count}",
+    "中文名依臺灣魚類資料庫": "Chinese name from the Fish Database of Taiwan",
+    "中文名依臺灣魚類資料庫的列：{count}": "Rows with the Chinese name from the Fish Database of Taiwan: {count}",
+    "中文名依臺灣魚類資料庫（異名取有效名）的列：{count}": (
+        "Rows with the Chinese name from the Fish Database of Taiwan (synonym, via its valid "
+        "name): {count}"
+    ),
+    "中文名沿用原值的列：{count}": "Rows keeping the existing Chinese name: {count}",
+    "中文名經過用字更正的列：{count}": "Rows whose Chinese name was corrected: {count}",
+    "中文名：舊表與 TaiCOL 不同（魚類名錄沒有這個物種），保留舊表": (
+        "Chinese name: old table differs from TaiCOL (species not in the Fish Database of "
+        "Taiwan); old value kept"
+    ),
+    "中文含「鳚」、簡體魚字旁或私用區字元：{value}": (
+        "Chinese text contains the old blenny character, a simplified fish radical or private-use"
+        " characters: {value}"
+    ),
+    "人名後的「氏」誤作「式」": "Wrong character after a person's name",
+    "來源判定此學名是有效名，有效名留空": "Source treats the name as valid; valid name left empty",
+    "來源判定此學名是異名，填入有效名": "Source treats the name as a synonym; valid name filled in",
+    "來源都沒有這個物種，科依屬表": "No source has this species; family taken from the genus table",
+    "依序：ECoF → FishBase → 屬表 → 沿用原值。判定列數：ECoF {ecof}、FishBase {fb}、屬表 {genus}、沿用原值 {kept}。": (
+        "In order: ECoF → FishBase → genus table → existing value. Rows decided: ECoF {ecof}, "
+        "FishBase {fb}, genus table {genus}, existing value {kept}."
+    ),
+    "依序：ECoF → {fishbase} → WoRMS（{worms} 取得）→ 沿用原值。有效名留空代表學名本身就是有效名。判定列數：ECoF {ecof}、FishBase {fb}、WoRMS {w}、沿用原值 {kept}（列在 review.csv）。": (
+        "In order: ECoF → {fishbase} → WoRMS (fetched {worms}) → existing value. An empty valid "
+        "name means the name itself is valid. Rows decided: ECoF {ecof}, FishBase {fb}, WoRMS "
+        "{w}, existing value {kept} (listed in review.csv)."
+    ),
+    "依序：魚類名錄（{fishdb}）→ 異名取有效名在名錄的中文名 → 舊表 → TaiCOL（{taicol}）→ 空白。含私用區字元的值視同沒有。列數：名錄 {a}、名錄（有效名）{b}、舊表 {c}、TaiCOL {d}、空白 {none}。": (
+        "In order: Fish Database of Taiwan ({fishdb}) → for synonyms, the valid name's entry "
+        "there → old table → TaiCOL ({taicol}) → empty. Values with private-use characters count "
+        "as missing. Rows: database {a}, database via valid name {b}, old table {c}, TaiCOL {d}, "
+        "empty {none}."
+    ),
+    "兩張表共用同一份對照。依序：臺灣魚類資料庫魚類名錄（{fishdb}）→ 舊表該科最常見的值 → {api} → 留空（不自行翻譯）。科數：名錄 {a}、舊表 {b}、TaiCOL {c}、沒有中文名 {missing}（物種表 {rows} 列）。": (
+        "One mapping shared by both sheets. In order: Fish Database of Taiwan ({fishdb}) → the "
+        "most common value for the family in the old table → {api} → empty (never translated by "
+        "us). Families: database {a}, old table {b}, TaiCOL {c}, no Chinese name {missing} "
+        "({rows} species rows)."
+    ),
+    "兩欄的意思": "Meaning of the two columns",
+    "分布由 ECoF 補上的列：{count}": "Rows with the distribution filled from ECoF: {count}",
+    "原值含私用區字元（壞字），其他來源都沒有，清空": (
+        "Existing value had private-use (broken) characters and no other source has one; cleared"
+    ),
+    "原本空白，填入 ECoF 的有效物種紀錄": "Was empty; filled from the ECoF record of the valid species",
+    "去除前後空白或括號註記": "Leading/trailing whitespace or a bracketed note removed",
+    "只有誤用名（misapplied name）的紀錄": "Only misapplied-name records",
+    "同一個科有多個科中文名：{family}：{values}": "Family has more than one Chinese name: {family}: {values}",
+    "同屬多科時屬於少數的有效名列（review.csv）：{count}": (
+        "Valid-name rows in the minority of a genus split across families (review.csv): {count}"
+    ),
+    "名錄與舊表都沒有可用的中文名，採用 TaiCOL": (
+        "Neither the Fish Database of Taiwan nor the old table has a usable Chinese name; TaiCOL "
+        "used"
+    ),
+    "基礎表 {kept} 列全部保留；新增 TaiCOL 有效名 {a} 列、TaiCOL 同模異名 {b} 列（{taicol}）、魚類名錄 {c} 列、NCBI 異名 {d} 列（{ncbi}）。": (
+        "All {kept} base-table rows kept; added {a} TaiCOL valid names, {b} TaiCOL homotypic "
+        "synonyms ({taicol}), {c} Fish Database of Taiwan species and {d} NCBI synonyms ({ncbi})."
+    ),
+    "基礎表列數：{count}": "Base table rows: {count}",
+    "基礎表路徑（預設：ref/ 中最新的 ref_*.xlsx；建議用實驗室原表）": (
+        "Base table path (default: the newest ref_*.xlsx in ref/; the lab's original table is "
+        "recommended)"
+    ),
+    "屬名在 NCBI 對到多個科而不收錄：{count}": (
+        "Genera left out because NCBI maps them to several families: {count}"
+    ),
+    "屬在 NCBI 沒有 family 階層而不收錄：{count}": (
+        "Genera left out because NCBI has no family rank above them: {count}"
+    ),
+    "屬表收錄 NCBI 的魚類屬（{ncbi}）。科依序：物種表同屬有效名列的多數 → FishBase 的屬 → NCBI。屬數：物種表 {species}、FishBase {fb}、NCBI {n}；同屬多科而取多數 {split}。": (
+        "The genus table lists NCBI fish genera ({ncbi}). Family, in order: majority of the "
+        "genus's valid-name rows in the species table → FishBase genus → NCBI. Genera: species "
+        "table {species}, FishBase {fb}, NCBI {n}; split across families, majority taken {split}."
+    ),
+    "屬表的科": "Genus table family",
+    "屬表：ECoF／FishBase 都沒有這個屬，科依 NCBI": (
+        "Genus table: neither ECoF nor FishBase has the genus; family from NCBI"
+    ),
+    "屬表：{genus}（{source}）": "Genus table: {genus} ({source})",
+    "屬表：同屬的有效名分屬多個科，取多數": (
+        "Genus table: the genus's valid names fall in several families; majority taken"
+    ),
+    "所有輸出的中文都經過用字更正：「鳚」統一為魚類名錄的「䲁」、簡體與日文字形換成繁體、{values} 筆逐一指定的錯字（scripts/update_ref.py 的 CN_VALUE_FIXES）。物種中文名更正 {rows} 列。": (
+        "All Chinese output is corrected: the blenny character is unified to the Fish Database of"
+        " Taiwan's form, simplified and Japanese forms become traditional, and {values} listed "
+        "typos are fixed (CN_VALUE_FIXES in scripts/update_ref.py). Species Chinese names "
+        "corrected: {rows} rows."
+    ),
+    "新增列 - 臺灣魚類資料庫：{count}": "Added rows - Fish Database of Taiwan: {count}",
+    "新增：臺灣魚類資料庫的物種，表裡沒有": "Added: species in the Fish Database of Taiwan missing from the table",
+    "日文字形「黒」改為「黑」": "Japanese form of 'black' changed to the traditional form",
+    "大陸與日文字形「黄」改為「黃」": "Mainland and Japanese form of 'yellow' changed to the traditional form",
+    "日文字形「緑」改為「綠」": "Japanese form of 'green' changed to the traditional form",
+    "日文字形「鋭」改為「銳」": "Japanese form of 'sharp' changed to the traditional form",
+    "日文字形「戸」改為「戶」": "Japanese form of 'door' changed to the traditional form",
+    "日文字形「頬」改為「頰」": "Japanese form of 'cheek' changed to the traditional form",
+    "日文字形「帯」改為「帶」": "Japanese form of 'band' changed to the traditional form",
+    "更新中文名對照表（不覆蓋舊檔，另存新版）。讀 FishBase 需要 pyarrow：uv run --group ref python scripts/update_ref.py": (
+        "Update the Chinese-name reference table (saved as a new file). Reading FishBase needs "
+        "pyarrow: uv run --group ref python scripts/update_ref.py"
+    ),
+    "有效名依 ECoF 判定的列：{count}": "Rows with the valid name decided by ECoF: {count}",
+    "有效名依 FishBase 判定的列：{count}": "Rows with the valid name decided by FishBase: {count}",
+    "有效名沿用原值的列（三個來源都沒有判定；review.csv）：{count}": (
+        "Rows keeping the existing valid name (no decision from any of the three sources; "
+        "review.csv): {count}"
+    ),
+    "有效名：ECoF、FishBase、WoRMS 都沒有判定，沿用原值": (
+        "Valid name: no decision from ECoF, FishBase or WoRMS; existing value kept"
+    ),
+    "查詢 ECoF 快取沒有的學名（預設只用既有快取）。2026-12-13 曾在約 1,000 個請求後被封鎖；先取得加州科學院的許可再使用": (
+        "Query ECoF for names not in its cache (by default only the existing cache is used). ECoF"
+        " blocked us on 2026-12-13 after about 1,000 requests; get permission from the California"
+        " Academy of Sciences first"
+    ),
+    "棲地由 ECoF 補上的列：{count}": "Rows with the habitat filled from ECoF: {count}",
+    "比對的值": "Compared value",
+    "沒有中文名的列：{count}": "Rows without a Chinese name: {count}",
+    "沒有查詢（快取沒有）": "not queried (not cached)",
+    "沒有查詢（離線，快取沒有）": "not queried (offline, not cached)",
+    "沒有科中文名的科（review.csv）：{count}": "Families without a Chinese name (review.csv): {count}",
+    "沒有科中文名的科：{families}": "Families without a Chinese name: {families}",
+    "沿用的有效名": "Valid name kept",
+    "沿用的科": "Family kept",
+    "漏了「竺」": "Missing character",
+    "物種表 {rows} 列、屬表 {genera} 列": "{rows} species rows, {genera} genus rows",
+    "物種表的有效名列": "species table valid-name rows",
+    "物種表與屬表的科不一致：{name} 是 {family}，屬表的 {genus} 是 {genus_family}": (
+        "Species and genus tables disagree: {name} is in {family}, genus {genus} is in "
+        "{genus_family}"
+    ),
+    "用字更正": "Character correction",
+    "用字更正清單沒有命中的條目：{entries}": "Correction entries that matched nothing: {entries}",
+    "異名：中文名取自有效名在臺灣魚類資料庫的中文名": (
+        "Synonym: Chinese name taken from the valid name's entry in the Fish Database of Taiwan"
+    ),
+    "目前的值": "Current value",
+    "科中文名依 TaiCOL 的科：{count}": "Families with the Chinese name from TaiCOL: {count}",
+    "科中文名依科的中文名對照": "Family Chinese name taken from the family mapping",
+    "科中文名依臺灣魚類資料庫的科：{count}": (
+        "Families with the Chinese name from the Fish Database of Taiwan: {count}"
+    ),
+    "科中文名依舊表的科：{count}": "Families with the Chinese name from the old table: {count}",
+    "科中文名有變動的列（含新增列）：{count}": "Rows whose family Chinese name changed (added rows included): {count}",
+    "科中文名：各來源都沒有": "Family Chinese name: no source has one",
+    "科依 ECoF 的列：{count}": "Rows with the family from ECoF: {count}",
+    "科依 FishBase 的列：{count}": "Rows with the family from FishBase: {count}",
+    "科依來源判定": "Family decided by the source",
+    "科依屬表的列：{count}": "Rows with the family from the genus table: {count}",
+    "科名含括號註記：{family}": "Family name has a bracketed note: {family}",
+    "科中文名含括號或問號（來源以拆字代替缺字）：{value}": (
+        "Family Chinese name contains brackets or a question mark "
+        "(the source spelled out a missing character): {value}"
+    ),
+    "TaiCOL 的主要名稱以拆開的兩個字代替「鿕」（其別名欄是「鿕科」）": (
+        "TaiCOL spells out a missing character in its primary name; its alternative name has the character"
+    ),
+    "TaiCOL 的主要名稱以拆開的兩個字代替「鿕」（其別名欄是「巽他鿕亞科」）": (
+        "TaiCOL spells out a missing character in its primary name; "
+        "its alternative name has the character (subfamily wording kept as in TaiCOL)"
+    ),
+    "科有變動的列（含新增列）：{count}": "Rows whose family changed (added rows included): {count}",
+    "科沿用原值的列（review.csv）：{count}": "Rows keeping the existing family (review.csv): {count}",
+    "科與 ECoF 不同的列（review.csv）：{count}": "Rows whose family differs from ECoF (review.csv): {count}",
+    "科／有效名去除前後空白或括號註記：{count}": (
+        "Family / valid name whitespace or bracketed notes removed: {count}"
+    ),
+    "科：ECoF 與 FishBase 不同": "Family: ECoF differs from FishBase",
+    "科：ECoF 覆蓋不完整，為了全表一致，科一律從 FishBase 起算（ECoF 只用在有效名與棲地分布）；ECoF 已知而與輸出不同的列在 review.csv。": (
+        "Family: ECoF coverage is incomplete, so for a consistent table every family starts from "
+        "FishBase (ECoF is used only for valid names, habitat and distribution); rows where ECoF "
+        "is known and differs from the output are in review.csv."
+    ),
+    "科：來源與屬表都沒有，沿用原值": (
+        "Family: neither the sources nor the genus table have it; existing value kept"
+    ),
+    "科：同屬的有效名分屬多個科，這一列是少數（屬表取多數）": (
+        "Family: the genus's valid names fall in several families and this row is in the minority"
+        " (the genus table takes the majority)"
+    ),
+    "科：每個二名法學名都有 ECoF 快取，科以 ECoF 為第一順位。": (
+        "Family: every binomial is in the ECoF cache, so ECoF comes first."
+    ),
+    "簡體字「鲃」改為繁體「䰾」（魚類名錄的寫法）": (
+        "Simplified character changed to the traditional form used by the Fish Database of Taiwan"
+    ),
+    "簡體字「鲆」改為繁體「鮃」": "Simplified character changed to the traditional form (flounder)",
+    "簡體字「鲉」改為繁體「鮋」": "Simplified character changed to the traditional form (scorpionfish)",
+    "簡體字「鳗」改為繁體「鰻」": "Simplified character changed to the traditional form (eel)",
+    "簡體字「鳞」改為繁體「鱗」": "Simplified character changed to the traditional form (scale)",
+    "簡體字「鲶」改為繁體「鯰」": "Simplified character changed to the traditional form (catfish)",
+    "簡體字「鳉」改為繁體「鱂」": "Simplified character changed to the traditional form (killifish)",
+    "簡體字「鲽」改為繁體「鰈」": "Simplified character changed to the traditional form (righteye flounder)",
+    "舊表": "old table",
+    "舊表有值的不動；空白的填入 ECoF 有效物種紀錄的值（棲地 {h} 列、分布 {d} 列）。": (
+        "Existing values are left as they are; empty cells are filled from the ECoF record of the"
+        " valid species (habitat {h} rows, distribution {d} rows)."
+    ),
+    "讀 FishBase 的 parquet 需要 pyarrow，它不在一般相依裡。請在 app/ 執行：uv run --group ref python scripts/update_ref.py": (
+        "Reading the FishBase parquet files needs pyarrow, which is not a regular dependency. Run"
+        " in app/: uv run --group ref python scripts/update_ref.py"
+    ),
+    "輸出前的檢查沒有通過（{count} 項，例：{first}）；沒有寫出對照表，明細見 {path}": (
+        "Pre-output checks failed ({count} issues, e.g. {first}); the table was not written. "
+        "Details: {path}"
+    ),
+    "輸出前的檢查沒有通過：{count} 項": "Pre-output checks failed: {count} issues",
+    "輸出的中文名": "Output Chinese name",
+    "輸出的基礎表列（全部保留，正規化後重複者除外）：{count}": (
+        "Base table rows written (all kept except duplicates after normalization): {count}"
+    ),
+    "輸出的科": "Output family",
+    "這次有查詢 ECoF（--fetch-ecof）。": "ECoF was queried in this run (--fetch-ecof).",
+    "這次沒有查詢 ECoF，只用既有快取。": "ECoF was not queried in this run; only the existing cache was used.",
+    "；": "; ",
 }

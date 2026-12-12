@@ -277,14 +277,34 @@ Sanger 只有四步：讀取 ab1 → 修剪 → BLAST → 整理成 Excel。
 | --- | --- |
 | `ref` | 學名 → 中文名、科、科中文名、現行有效名、棲地、分布 |
 | `genus` | 屬 → 科、科中文名；物種不在 `ref` 時用來補上科 |
-| `about` | 產生日期（`generated_at`）、來源版本、各欄的來源 |
+| `about` | 產生日期（`generated_at`）、各欄的來源順序、來源版本與各來源決定的列數 |
 
-| 欄位 | 來源 |
-| --- | --- |
-| 物種中文名、科、科中文名 | [臺灣物種名錄 TaiCOL](https://taicol.tw)（CC BY 4.0） |
-| 現行有效名 | [WoRMS](https://www.marinespecies.org)；查不到時用 [GBIF](https://www.gbif.org) |
-| NCBI 的舊學名、屬與科的對應 | [NCBI Taxonomy](https://www.ncbi.nlm.nih.gov/taxonomy) |
-| 棲地、分布 | 沿用 2024 年的舊表，不再更新；新增的物種這兩欄空白 |
+每一欄依下表的順序取第一個有結果的來源。來源與順序由實驗室指定（2026-12-13）。
+
+| 欄位 | 來源順序 | 都沒有時 |
+| --- | --- | --- |
+| 現行有效名 | ECoF → FishBase → WoRMS | 沿用原值，列入 `review.csv`。空白代表學名本身就是有效名 |
+| 科 | ECoF → FishBase → 屬表 | 沿用原值，列入 `review.csv` |
+| 屬表的科 | `ref` 裡同屬有效名的多數 → FishBase → NCBI | — |
+| 科中文名 | 臺灣魚類資料庫魚類名錄 → 舊表 → TaiCOL | 留空，不自行翻譯 |
+| 物種中文名 | 魚類名錄 → 異名取有效名在名錄的中文名 → 舊表 → TaiCOL | 留空 |
+| 棲地、分布 | 舊表 → ECoF | 留空 |
+
+- **ECoF 只查了一部分**：2026-12-13 依 ECoF 的速率規定查到約 1,000 個學名（字母序 A 到 Caranx）時被封鎖，之後不再查詢。
+  覆蓋不完整時，科一律依 FishBase，避免同一群魚在同一張表分到兩個科；ECoF 只用在已查到的有效名、棲地與分布。
+  實際覆蓋數寫在 `about` 工作表的 `ecof` 一列。
+- 所有中文都經過用字更正：「鳚」統一為魚類名錄的「䲁」，簡體與日文字形換成繁體，另有逐筆指定的錯字。
+- 同一個科在兩張工作表只有一個中文名；屬表的科與 `ref` 裡同屬有效名的科一致（例外列在 `review.csv`）。
+- 學名：實驗室原表的學名全部保留，再加上 TaiCOL 的有效名與同模異名、魚類名錄的物種、NCBI 的異名（BLAST 回傳的是 NCBI 的名稱）。
+
+| 來源 | 用在哪裡 | 授權 |
+| --- | --- | --- |
+| [Eschmeyer's Catalog of Fishes](https://researcharchive.calacademy.org/research/ichthyology/catalog/fishcatmain.asp)（ECoF，加州科學院） | 有效名、科、棲地與分布 | 依網站規定 |
+| [FishBase](https://www.fishbase.se)（Source Cooperative 的整包資料，版本寫在 `about`） | 有效名、科、屬表 | CC BY-NC |
+| [臺灣魚類資料庫](https://fishdb.sinica.edu.tw)魚類名錄（中研院） | 物種中文名、科中文名 | 依網站規定 |
+| [WoRMS](https://www.marinespecies.org) | 有效名 | CC BY 4.0 |
+| [臺灣物種名錄 TaiCOL](https://taicol.tw) | 新增的學名、中文名的最後順位 | CC BY 4.0 |
+| [NCBI Taxonomy](https://www.ncbi.nlm.nih.gov/taxonomy) | 屬表的範圍、NCBI 的異名 | 公開資料 |
 
 學名與中文名會隨分類修訂改變，BLAST 資料庫用的是 NCBI 當下的學名，對照表越舊，對不上的物種越多。
 超過一年沒有重新產生時，分析總結會提醒「中文名對照表產生於 …，已 N 天未更新」，更新方式見下方「更新對照表」。
@@ -308,24 +328,28 @@ Sanger 只有四步：讀取 ab1 → 修剪 → BLAST → 整理成 Excel。
 新版對照表會隨程式更新一起下載，平常不必處理。要自己更新時，在 `app/` 資料夾執行：
 
 ```bash
-uv run python scripts/update_ref.py
+uv run --group ref python scripts/update_ref.py --old 實驗室原表.xlsx
 ```
 
-它以目前的對照表為基礎，另存 `ref/ref_<今天日期>.xlsx`，下次分析就會使用。結束時印出摘要，例如：
+- `--group ref` 會另外安裝讀 FishBase 用的 pyarrow（約 28 MB）。一般啟動用不到，所以不在預設相依裡；沒裝時腳本會說明怎麼裝。
+- 以 `--old` 指定的表為基礎（預設是 `ref/` 裡最新的一份），另存 `ref/ref_<今天日期>.xlsx`，下次分析就會使用。結束時印出摘要。
+- 資料留在 `app/logs/ref_update/`，重跑只補缺的。加 `--offline` 只用已下載的資料；離線時快取沒有的學名或科不查詢，摘要寫出筆數。
 
-```text
-舊表列數：5641
-中文名採用 TaiCOL（與舊值不同）：145
-新增列 - NCBI 異名：1062
-新表物種列數：6703
-輸出：ref\ref_20261212.xlsx
-```
+| 來源 | 取得方式 | 第一次約需 |
+| --- | --- | --- |
+| 魚類名錄 | 約 142 頁，每頁間隔 11 秒（網站的 robots.txt 規定至少 10 秒）；90 天內不重抓 | 26 分鐘 |
+| ECoF | 逐一查學名，間隔 2.5 秒（網站規定每 2 秒最多 1 個）；全表約 6,700 個學名。**預設不查**，要加 `--fetch-ecof`；2026-12-13 曾在約 1,000 個請求後被封鎖，先取得加州科學院的許可再查 | 5 小時 |
+| FishBase | 四個 parquet 檔，約 11 MB | 1 分鐘 |
+| WoRMS | 只查 ECoF 與 FishBase 都沒有判定的學名，一次 50 個，間隔 1.2 秒 | 數分鐘 |
+| TaiCOL、NCBI | 約 95 MB；科中文名每個科一個請求，間隔 1.2 秒 | 數分鐘 |
 
-- 第一次要下載約 90 MB 的分類資料並查詢三個名錄，約 30 分鐘。
-  資料留在 `app/logs/ref_update/`，30 天內重跑不必重新下載。
-- 加 `--offline` 只用先前下載的資料。來源網站拒絕連線時腳本會停下，不會重試。
-- 紀錄在 `app/logs/ref_update/`：`changes.csv` 是每一筆改動，`skipped.csv` 是沒有採用的來源與原因，
-  `review.csv` 列出名錄查不到而沿用舊值、以及科與 NCBI 不同的列（只列出，不自動改）。
+- 來源網站拒絕連線（403／429）時腳本停下，不重試也不繞過。ECoF 例外：只停止 ECoF，其餘照常完成，摘要寫明。
+- 輸出前會檢查屬表與物種表的科一致、一科一個中文名、沒有「鳚」與簡體字。沒過就不寫出對照表，原因寫在 `summary.txt`。
+- 紀錄在 `app/logs/ref_update/`：
+  - `summary.txt`：各欄由哪個來源決定的列數、ECoF 的覆蓋數、`review.csv` 各分類的筆數。
+  - `changes.csv`：每一格的改動、原因與來源。
+  - `review.csv`：要人確認的列，依分類排序。例如科與 ECoF 不同、三個來源都查不到有效名、沒有中文名的科、屬表的科依 NCBI。
+  - `skipped.csv`：沒有採用的來源資料與原因。
 
 ### 建立 BLAST 資料庫
 
@@ -374,7 +398,7 @@ Lin, C.-H., & Chang, C.-C. (2026). *Trim2Sort* (version 5.0.0) [Computer softwar
 **資料來源**
 
 - 參考序列資料庫：依實際使用的來源引用（例如 MitoFish：Zhu et al. 2023；NCBI GenBank）。
-- 中文名對照表：TaiCOL、WoRMS、GBIF、NCBI Taxonomy（Schoch et al. 2020）。
+- 中文名對照表：Eschmeyer's Catalog of Fishes、FishBase（Froese & Pauly）、臺灣魚類資料庫、WoRMS、TaiCOL、NCBI Taxonomy（Schoch et al. 2020）。
 
 **文獻**
 

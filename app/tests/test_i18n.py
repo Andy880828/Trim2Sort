@@ -6,6 +6,7 @@
 
 import ast
 from collections.abc import Iterable
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -22,8 +23,32 @@ ROOT = get_app_root()
 CJK = re.compile(r"[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]")
 MARKERS = {"tr", "N_"}
 
+
+def _ref_fix_texts() -> set[str]:
+    """scripts/update_ref.py 用字更正對照表 (CN_CHAR_FIXES、CN_VALUE_FIXES) 的原值與更正值
+
+    直接從對照表取, 不在這裡再抄一份: 表改了這裡跟著變, 不會有兩份要同步。
+    """
+    spec = importlib.util.spec_from_file_location(
+        "update_ref_i18n_audit", ROOT / "scripts" / "update_ref.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    texts: set[str] = set()
+    for table in (module.CN_CHAR_FIXES, module.CN_VALUE_FIXES):
+        for old, (new, _reason) in table.items():
+            texts.update((old, new))
+    assert len(texts) > 20, "讀不到用字更正對照表：豁免會變成空的"
+    return texts
+
+
 # 不需要翻譯的中文字串: (檔案, 字串) → 理由。每一筆都必須真的存在於原始碼 (見 test_allowlist_has_no_dead_entries)。
 ALLOWLIST: dict[tuple[str, str], str] = {
+    **{
+        ("scripts/update_ref.py", text): "用字更正對照表的原值與更正值：魚名與單字是資料，不是介面文字"
+        for text in _ref_fix_texts()
+    },
     ("src/utils/i18n.py", "中文"): "語言切換按鈕上的語言名稱，兩種語言下都顯示原文",
     ("src/utils/i18n.py", "、"): "清單項目之間的分隔符號 (標點, 不是句子; 英文模式用逗號)",
     ("src/utils/path_utils.py", "execute(開啟請按我).bat"): "啟動檔的實際檔名 (給中文介面的訊息引用)",

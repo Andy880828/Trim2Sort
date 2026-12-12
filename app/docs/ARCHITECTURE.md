@@ -141,6 +141,6 @@ uv run python -m src.utils.tools                # 下載缺少的工具並列出
 uv run python -m src.utils.tools --check        # 只檢查，不下載
 uv run python scripts/ui_preview.py --help      # 列出可截圖的畫面狀態
 uv run python scripts/ui_preview.py --state results-ngs-partial --lang en --size 1040x660 --out shots
-uv run python scripts/update_ref.py             # 更新中文名對照表
+uv run --group ref python scripts/update_ref.py # 更新中文名對照表（pyarrow 在 ref 群組）
 uv run python scripts/make_blastndb_helper.py   # 建立 BLAST 資料庫
 ```

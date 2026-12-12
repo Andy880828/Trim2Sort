@@ -84,6 +84,11 @@ dev = [
     "ruff>=0.14.5",
     "ty>=1.4.0",
 ]
+# 只有維護者更新中文名對照表時才需要 (讀 FishBase 的 parquet); 不是預設群組,
+# 實驗室電腦啟動時的 uv sync 不會安裝。用法: uv run --group ref python scripts/update_ref.py
+ref = [
+    "pyarrow>=18.0.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

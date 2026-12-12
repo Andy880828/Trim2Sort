@@ -1,6 +1,7 @@
-"""中文名對照表更新腳本 (scripts/update_ref.py) 的合併規則測試
+"""中文名對照表更新腳本 (scripts/update_ref.py) 的規則測試
 
-只用很小的合成資料: 不連網、不讀真實名錄。每一條合併規則各有一個測試。
+只用很小的合成資料: 不連網 (對外請求一律換成假的 urlopen)、不讀真實名錄。
+R1-R8 (見 update_ref.py 檔頭) 每條規則都有正例與反例; 守門 (audit_output) 每一項都有會紅的例子。
 """
 
 from datetime import UTC, datetime, timedelta
@@ -23,7 +24,7 @@ assert _spec is not None and _spec.loader is not None
 ur = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ur)
 
-SRC = {"taicol_source": "T", "family_source": "F"}
+DATE = "2026-12-12"
 
 
 def old_row(name: str, **cells: str) -> dict[str, str]:
@@ -62,13 +63,99 @@ def lookup_of(*rows: dict[str, str]):
     return ur.build_taicol_lookup(rows)
 
 
-def merge(old: list[dict[str, str]], lookup, family_cn: dict[str, str] | None = None):
-    return ur.merge_reference(old, lookup, family_cn or {}, **SRC)
+def synonym_lookup():
+    return lookup_of(
+        dwca("1", "New name", cn="新名", family="FamB"),
+        dwca("2", "Old name", "homotypic synonym", accepted_id="1", accepted_name="New name"),
+    )
+
+
+def merge(old: list[dict[str, str]], lookup=None, **sources):
+    """沒給的來源一律不使用 (該步驟沒有判定)"""
+    if lookup is not None:
+        sources["lookup"] = lookup
+    return ur.merge_reference(old, ur.Sources(**sources))
 
 
 def cell(result, name: str, column: str) -> str:
     (row,) = [r for r in result.rows if r["Scientific_name"] == name]
     return row[column]
+
+
+def reviewed(result, kind: str) -> dict[str, ur.ReviewItem]:
+    return {r.name: r for r in result.review if r.kind == kind}
+
+
+def ecof_rec(
+    epithet: str,
+    genus: str,
+    status: str,
+    current: str,
+    family: str = "Ecofidae",
+    *,
+    habitat: str = "",
+    distribution: str = "",
+) -> dict[str, str]:
+    return {
+        "epithet": epithet,
+        "genus": genus,
+        "status": status,
+        "current": current,
+        "family": family,
+        "subfamily": "",
+        "habitat": habitat,
+        "distribution": distribution,
+    }
+
+
+def ecof_for(cache: dict[str, list[dict[str, str]]]):
+    """假的 ECoF 快取: 只回傳快取裡有的名稱 (與 ecof_records 相同)"""
+    return lambda names: {n: (DATE, cache[n]) for n in names if n in cache}
+
+
+def fishbase(
+    species: tuple[tuple[int, str, str], ...] = (),
+    synonyms: tuple[tuple[str, str, int], ...] = (),
+    genera: tuple[tuple[str, str, str], ...] = (),
+):
+    """species: (SpecCode, 學名, 科); synonyms: (學名, 狀態, SpecCode); genera: (屬, 科, GenStatus)"""
+    families = sorted({f for _, _, f in species} | {f for _, f, _ in genera})
+    code = {family: index for index, family in enumerate(families, 1)}
+    return ur.build_fishbase_index(
+        [
+            {"SpecCode": c, "Genus": n.split()[0], "Species": n.split()[1], "FamCode": code[f]}
+            for c, n, f in species
+        ],
+        [{"FamCode": i, "Family": f} for f, i in code.items()],
+        [
+            {"SynGenus": n.split()[0], "SynSpecies": n.split()[1], "SpecCode": c, "Status": s}
+            for n, s, c in synonyms
+        ],
+        [{"GenName": g, "FamCode": code[f], "GenStatus": s} for g, f, s in genera],
+    )
+
+
+def fb_species(*items: tuple[int, str, str]):
+    """每個物種都有一筆 accepted name 的 synonyms 紀錄 (FishBase 的實際格式)"""
+    return fishbase(items, tuple((n, "accepted name", c) for c, n, _ in items))
+
+
+def fishdb_of(*items: tuple[str, str, str, str]) -> dict[str, ur.FishdbEntry]:
+    """(學名, 中文名, 科, 科中文名)"""
+    return {name: ur.FishdbEntry(cn, family, family_cn) for name, cn, family, family_cn in items}
+
+
+def worms(verdicts: dict[str, ur.Verdict], asked: list[str] | None = None):
+    def lookup(names: list[str]) -> dict[str, ur.Verdict]:
+        if asked is not None:
+            asked.extend(names)
+        return {n: verdicts[n] for n in names if n in verdicts}
+
+    return lookup
+
+
+def worms_verdict(status: str, valid: str = "") -> ur.Verdict:
+    return ur.Verdict(status, valid, ur.SOURCE_WORMS, DATE)
 
 
 # --- 正規化 ---
@@ -98,196 +185,9 @@ def test_name_normalization_is_logged_and_applied() -> None:
     assert "\\u00a0" in change.old  # 報告裡看得見被換掉的字元
 
 
-# --- 物種中文名 ---
-
-
-def test_cn_same_is_untouched() -> None:
-    result = merge(
-        [old_row("A b", Scientific_name_cn="甲魚")], lookup_of(dwca("1", "A b", cn="甲魚"))
-    )
-    assert cell(result, "A b", "Scientific_name_cn") == "甲魚"
-    assert result.stats["cn_same"] == 1
-    assert not result.review
-    assert not [c for c in result.changes if c.column == "Scientific_name_cn"]
-
-
-def test_cn_empty_old_adopts_taicol() -> None:
-    result = merge([old_row("A b")], lookup_of(dwca("1", "A b", cn="甲魚")))
-    assert cell(result, "A b", "Scientific_name_cn") == "甲魚"
-    assert result.stats["cn_adopted_empty"] == 1
-
-
-def test_cn_different_is_replaced_by_taicol_and_old_value_is_logged() -> None:
-    result = merge(
-        [old_row("A b", Scientific_name_cn="舊名")], lookup_of(dwca("1", "A b", cn="乙鯨"))
-    )
-    assert cell(result, "A b", "Scientific_name_cn") == "乙鯨"
-    (change,) = [c for c in result.changes if c.column == "Scientific_name_cn"]
-    assert (change.old, change.new, change.reason, change.source) == (
-        "舊名",
-        "乙鯨",
-        ur.REASON_CN_TAICOL,
-        "T",
-    )
-    assert result.stats["cn_replaced"] == 1
-    assert not result.review
-
-
-def test_cn_with_private_use_char_is_replaced_by_taicol() -> None:
-    result = merge(
-        [old_row("A b", Scientific_name_cn="黑")], lookup_of(dwca("1", "A b", cn="黑鯛"))
-    )
-    assert cell(result, "A b", "Scientific_name_cn") == "黑鯛"
-    assert result.stats["cn_adopted_pua"] == 1
-    assert not result.review
-    assert any(c.reason == ur.REASON_CN_PUA for c in result.changes)
-
-
-def test_cn_private_use_without_taicol_value_is_kept() -> None:
-    result = merge([old_row("A b", Scientific_name_cn="黑")], lookup_of(dwca("1", "A b")))
-    assert cell(result, "A b", "Scientific_name_cn") == "黑"
-    assert result.stats["cn_taicol_missing"] == 1
-
-
-def test_cn_taicol_empty_never_blanks_old_value() -> None:
-    result = merge([old_row("A b", Scientific_name_cn="甲魚")], lookup_of(dwca("1", "A b")))
-    assert cell(result, "A b", "Scientific_name_cn") == "甲魚"
-
-
-# --- Valid_name ---
-
-
-def synonym_lookup():
-    return lookup_of(
-        dwca("1", "New name", cn="新名", family="FamB"),
-        dwca("2", "Old name", "homotypic synonym", accepted_id="1", accepted_name="New name"),
-    )
-
-
-def test_valid_name_filled_for_taicol_synonym() -> None:
-    result = merge([old_row("Old name")], synonym_lookup())
-    assert cell(result, "Old name", "Valid_name") == "New name"
-    assert result.stats["valid_src_taicol"] == 1
-
-
-def test_valid_name_differing_from_taicol_is_replaced_and_logged() -> None:
-    result = merge([old_row("Old name", Valid_name="Other name")], synonym_lookup())
-    assert cell(result, "Old name", "Valid_name") == "New name"
-    (change,) = [c for c in result.changes if c.column == "Valid_name"]
-    assert (change.old, change.new, change.reason) == (
-        "Other name",
-        "New name",
-        ur.REASON_VALID_UPDATE,
-    )
-
-
-def test_valid_name_equal_to_scientific_name_is_left_empty() -> None:
-    result = merge([old_row("A b", Valid_name="A b")], lookup_of(dwca("1", "A b")))
-    assert cell(result, "A b", "Valid_name") == ""
-    result = merge([old_row("Only old", Valid_name="Only old")], ur.Lookup())
-    assert cell(result, "Only old", "Valid_name") == ""
-
-
-def test_valid_name_old_value_is_kept_when_only_taicol_says_accepted() -> None:
-    """TaiCOL 視為有效名不代表舊表的有效名是錯的 (名錄是區域性的): 沒有國際名錄的判定就不動"""
-    result = merge([old_row("A b", Valid_name="C d")], lookup_of(dwca("1", "A b")))
-    assert cell(result, "A b", "Valid_name") == "C d"
-    assert result.stats["valid_src_kept"] == 1
-
-
-# --- Family / Family_cn ---
-
-
-def test_family_and_family_cn_adopt_taicol_and_log_changes() -> None:
-    result = merge(
-        [old_row("A b", Family="Old", Family_cn="舊科")],
-        lookup_of(dwca("1", "A b", family="New")),
-        {"New": "新科"},
-    )
-    assert (cell(result, "A b", "Family"), cell(result, "A b", "Family_cn")) == ("New", "新科")
-    columns = {c.column for c in result.changes}
-    assert {"Family", "Family_cn"} <= columns
-
-
-def test_family_kept_when_not_found_in_taicol() -> None:
-    result = merge([old_row("Only old", Family="Old", Family_cn="舊科")], ur.Lookup(), {"Old": "x"})
-    assert (cell(result, "Only old", "Family"), cell(result, "Only old", "Family_cn")) == (
-        "Old",
-        "舊科",
-    )
-    assert result.stats["not_in_source"] == 1
-
-
-def test_family_changed_without_family_cn_clears_stale_cn_but_unchanged_family_keeps_it() -> None:
-    changed = merge(
-        [old_row("A b", Family="Old", Family_cn="舊科")], lookup_of(dwca("1", "A b", family="New"))
-    )
-    assert (cell(changed, "A b", "Family"), cell(changed, "A b", "Family_cn")) == ("New", "")
-    same = merge(
-        [old_row("A b", Family="Fam", Family_cn="舊科")], lookup_of(dwca("1", "A b", family="Fam"))
-    )
-    assert cell(same, "A b", "Family_cn") == "舊科"
-
-
-def test_family_whitespace_is_stripped() -> None:
+def test_family_whitespace_and_notes_are_stripped() -> None:
     result = merge([old_row("Only old", Family="Chaetodontidae\t")], ur.Lookup())
     assert cell(result, "Only old", "Family") == "Chaetodontidae"
-
-
-# --- Habitat / Distribution / 新增列 / 排序 ---
-
-
-def test_habitat_and_distribution_keep_old_values_and_new_rows_leave_them_empty() -> None:
-    result = merge(
-        [old_row("A b", Habitat="marine", Distribution="Indo-Pacific")],
-        lookup_of(dwca("1", "A b", cn="甲"), dwca("2", "C d", cn="乙")),
-    )
-    assert cell(result, "A b", "Habitat") == "marine"
-    assert cell(result, "A b", "Distribution") == "Indo-Pacific"
-    assert cell(result, "C d", "Habitat") == cell(result, "C d", "Distribution") == ""
-
-
-def test_new_rows_for_accepted_and_synonym_use_valid_names_cn() -> None:
-    result = merge([], synonym_lookup(), {"FamB": "乙科"})
-    assert cell(result, "New name", "Valid_name") == ""
-    assert cell(result, "Old name", "Valid_name") == "New name"
-    assert cell(result, "Old name", "Scientific_name_cn") == "新名"
-    assert cell(result, "Old name", "Family_cn") == "乙科"
-    assert result.stats["added_accepted"] == result.stats["added_synonym"] == 1
-
-
-def test_homonym_synonym_is_not_added_and_is_reported() -> None:
-    lookup = lookup_of(
-        dwca("1", "A b", cn="甲"),
-        dwca("2", "C d", cn="乙"),
-        dwca("3", "A b", "homotypic synonym", accepted_id="2", accepted_name="C d"),
-    )
-    result = merge([], lookup)
-    assert cell(result, "A b", "Scientific_name_cn") == "甲"
-    assert cell(result, "A b", "Valid_name") == ""
-    assert result.stats["homonym_skipped"] == 1
-    assert any(s[1] == "A b" and s[2] == ur.SKIP_HOMONYM for s in result.skipped)
-
-
-def test_ambiguous_synonym_is_neither_added_nor_used_to_update_old_rows() -> None:
-    lookup = lookup_of(
-        dwca("1", "X y", cn="甲"),
-        dwca("2", "Z w", cn="乙"),
-        dwca("3", "Old name", "homotypic synonym", accepted_id="1", accepted_name="X y"),
-        dwca("4", "Old name", "homotypic synonym", accepted_id="2", accepted_name="Z w"),
-    )
-    result = merge([old_row("Old name", Valid_name="Keep")], lookup)
-    assert cell(result, "Old name", "Valid_name") == "Keep"
-    assert result.stats["ambiguous_old"] == 1
-    assert result.stats["ambiguous_skipped"] == 1
-
-
-def test_old_rows_missing_from_source_are_kept_as_is_and_counted() -> None:
-    row = old_row("Only old", Family="F", Scientific_name_cn="舊", Habitat="marine")
-    result = merge([row], lookup_of(dwca("1", "A b")))
-    assert cell(result, "Only old", "Scientific_name_cn") == "舊"
-    assert result.stats["not_in_source"] == 1
-    assert result.stats["kept_rows"] == 1
 
 
 def test_rows_sorted_by_family_then_name_and_merge_is_deterministic() -> None:
@@ -300,6 +200,728 @@ def test_rows_sorted_by_family_then_name_and_merge_is_deterministic() -> None:
     first, second = merge(old, lookup), merge(old, lookup)
     assert [r["Scientific_name"] for r in first.rows] == ["C c", "Z z", "A a", "B b"]
     assert first.rows == second.rows and first.changes == second.changes
+    assert first.review == second.review
+
+
+# --- R1 有效名: ECoF → FishBase → WoRMS → 保留原值 ---
+
+
+def test_r1_ecof_valid_as_itself_is_accepted_and_an_original_combination_is_a_synonym() -> None:
+    accepted = ur.interpret_ecof("Aa bb", [ecof_rec("bb", "Xx", "Valid as", "Aa bb")], DATE)
+    assert (accepted.status, accepted.valid_name, accepted.family) == (
+        ur.VERDICT_ACCEPTED,
+        "",
+        "Ecofidae",
+    )
+    # 「Valid as X」而 X 不是 N: N 是 X 的原始組合 (換了屬), 與「Synonym of X」同樣是異名
+    for status in ("Synonym of", "Valid as"):
+        records = [ecof_rec("bb", "Xx", status, "Aa bb", "Newidae")]
+        verdict = ur.interpret_ecof("Xx bb", records, DATE)
+        assert (verdict.status, verdict.valid_name, verdict.family) == (
+            ur.VERDICT_SYNONYM,
+            "Aa bb",
+            "Newidae",
+        )
+        assert (verdict.source, verdict.date) == (ur.SOURCE_ECOF, DATE)
+
+
+@pytest.mark.parametrize(
+    ("name", "records"),
+    [
+        ("Xx bb", [ecof_rec("bb", "Xx", "Uncertain as", "Aa bb")]),
+        ("Xx bb", [ecof_rec("bb", "Xx", "Uncertain. Acanthuridae. Habitat: marine.", "")]),
+        ("Xx bb", [ecof_rec("bb", "Xx", "Unknown. Atherinidae.", "")]),
+        # 雜交種之類的特殊處置: current 只有屬名
+        (
+            "Apolemichthys armitagei",
+            [ecof_rec("armitagei", "Apolemichthys", "Valid as", "Apolemichthys")],
+        ),
+        # 同名多筆而處置不同
+        (
+            "Xx bb",
+            [
+                ecof_rec("bb", "Xx", "Synonym of", "Aa bb"),
+                ecof_rec("bb", "Xx", "Synonym of", "Cc dd"),
+            ],
+        ),
+        # 只有別的原始組合 (查有效名時帶回的異名紀錄), 沒有 N 自己的
+        ("Xx bb", [ecof_rec("cc", "Yy", "Synonym of", "Aa bb")]),
+        ("Xx bb", []),
+    ],
+)
+def test_r1_ecof_has_no_verdict_for_uncertain_special_conflicting_or_missing_records(
+    name: str, records: list[dict[str, str]]
+) -> None:
+    verdict = ur.interpret_ecof(name, records, DATE)
+    assert verdict.status == ur.VERDICT_NONE and "ECoF" in verdict.note
+
+
+def test_r1_fishbase_accepted_synonym_and_undecidable_names() -> None:
+    fb = fishbase(
+        species=((1, "Aa bb", "Aidae"), (2, "Cc dd", "Cidae"), (3, "Ee ff", "Eidae")),
+        synonyms=(
+            ("Aa bb", "accepted name", 1),
+            ("Cc dd", "provisionally accepted name", 2),
+            ("Old aa", "synonym", 1),
+            ("Two way", "synonym", 1),
+            ("Two way", "ambiguous synonym", 2),
+            ("Mis app", "misapplied name", 3),
+            ("Mixed one", "misapplied name", 3),
+            ("Mixed one", "synonym", 1),
+            ("Lost xx", "synonym", 99),
+        ),
+    )
+
+    def v(name: str):
+        return ur.interpret_fishbase(name, fb)
+
+    assert (v("Aa bb").status, v("Aa bb").family) == (ur.VERDICT_ACCEPTED, "Aidae")
+    assert v("Cc dd").status == ur.VERDICT_ACCEPTED
+    assert (v("Old aa").status, v("Old aa").valid_name, v("Old aa").family) == (
+        ur.VERDICT_SYNONYM,
+        "Aa bb",
+        "Aidae",
+    )
+    assert v("Old aa").date == ur.FISHBASE_VERSION
+    assert v("Mixed one").valid_name == "Aa bb"  # 誤用名的紀錄不算
+    for name in (
+        "Two way",
+        "Mis app",
+        "Lost xx",
+        "Not there",
+    ):  # 多個物種、只有誤用名、資料不全、查無
+        assert v(name).status == ur.VERDICT_NONE and "FishBase" in v(name).note
+
+
+def test_r1_order_is_ecof_then_fishbase_then_worms_and_worms_gets_only_the_rest() -> None:
+    asked: list[str] = []
+    fb = fishbase(
+        species=((1, "Zz bb", "Fbidae"), (2, "Zz yy", "Fbidae")),
+        synonyms=(("Aa bb", "synonym", 1), ("Cc dd", "synonym", 2)),
+    )
+    result = merge(
+        [old_row(n) for n in ("Aa bb", "Cc dd", "Ee ff", "Gg hh")],
+        ecof_for=ecof_for({"Aa bb": [ecof_rec("bb", "Aa", "Valid as", "Aa bb")]}),
+        fishbase=fb,
+        worms_for=worms({"Ee ff": worms_verdict(ur.VERDICT_SYNONYM, "Ww vv")}, asked),
+    )
+    assert cell(result, "Aa bb", "Valid_name") == ""  # ECoF 有判定: FishBase 的異名判定不用
+    assert cell(result, "Cc dd", "Valid_name") == "Zz yy"
+    assert cell(result, "Ee ff", "Valid_name") == "Ww vv"
+    assert cell(result, "Gg hh", "Valid_name") == ""
+    assert asked == ["Ee ff", "Gg hh"]
+    stats = result.stats
+    assert (
+        stats["valid_src_ecof"],
+        stats["valid_src_fishbase"],
+        stats["valid_src_worms"],
+        stats["valid_src_kept"],
+    ) == (1, 1, 1, 1)
+    sources = {c.name: c.source for c in result.changes if c.column == "Valid_name"}
+    assert sources["Cc dd"] == f"FishBase {ur.FISHBASE_VERSION}"
+    assert "WoRMS" in sources["Ee ff"] and DATE in sources["Ee ff"]
+    assert set(reviewed(result, ur.DIFF_VALID_UNDECIDED)) == {"Gg hh"}
+
+
+def test_r1_without_any_verdict_keeps_the_old_value_and_reviews_with_each_sources_reason() -> None:
+    result = merge(
+        [old_row("Aa bb", Valid_name="Cc dd"), old_row("Ee ff", Valid_name="Ee ff")],
+        worms_for=worms({}),
+    )
+    assert cell(result, "Aa bb", "Valid_name") == "Cc dd"  # 查不到不等於有效名: 不清空
+    assert cell(result, "Ee ff", "Valid_name") == ""  # 與學名相同: 依舊表慣例留空
+    items = reviewed(result, ur.DIFF_VALID_UNDECIDED)
+    assert set(items) == {"Aa bb", "Ee ff"}
+    assert all(source in items["Aa bb"].note for source in ("ECoF", "FishBase", "WoRMS"))
+
+
+def test_gbif_is_no_longer_a_source() -> None:
+    assert not [name for name in dir(ur) if "gbif" in name.lower()]
+
+
+# --- R2 科: ECoF (覆蓋完整時) → FishBase → 屬表 → 保留原值 ---
+
+
+def test_family_mode_is_ecof_only_when_every_binomial_in_the_table_is_cached() -> None:
+    full = ur.choose_family_mode(["Aa bb", "Cc dd", "Aa sp.", "Ee ff gg"], ["Aa bb", "Cc dd"])
+    assert (full.ecof_first, full.binomials, full.covered) == (True, 2, 2)
+    partial = ur.choose_family_mode(["Aa bb", "Cc dd"], ["Aa bb"])
+    assert (partial.ecof_first, partial.binomials, partial.covered) == (False, 2, 1)
+    assert not ur.choose_family_mode([], []).ecof_first
+
+
+def test_family_comes_from_ecof_when_coverage_is_complete_and_from_fishbase_otherwise() -> None:
+    """ECoF 與 FishBase 的科差異是成批的 (例 Oxudercidae 對 Gobiidae): 覆蓋不完整時全表用 FishBase"""
+    ecof = {
+        "Aa bb": [ecof_rec("bb", "Aa", "Valid as", "Aa bb", "Oxudercidae")],
+        "Cc dd": [ecof_rec("dd", "Cc", "Valid as", "Cc dd", "Oxudercidae")],
+    }
+    fb = fb_species((1, "Aa bb", "Gobiidae"), (2, "Cc dd", "Gobiidae"))
+    old = [old_row("Aa bb"), old_row("Cc dd")]
+
+    complete = merge(old, ecof_for=ecof_for(ecof), fishbase=fb)
+    assert complete.mode.ecof_first
+    assert {r["Family"] for r in complete.rows} == {"Oxudercidae"}
+    assert complete.stats["family_src_ecof"] == 2
+    assert not reviewed(complete, ur.DIFF_FAMILY_ECOF)
+
+    partial = merge(old, ecof_for=ecof_for({"Aa bb": ecof["Aa bb"]}), fishbase=fb)
+    assert not partial.mode.ecof_first
+    assert {r["Family"] for r in partial.rows} == {"Gobiidae"}  # 不是一列 ECoF、一列 FishBase
+    assert partial.stats["family_src_fishbase"] == 2
+    item = reviewed(partial, ur.DIFF_FAMILY_ECOF)["Aa bb"]
+    assert (item.current, item.other) == ("Gobiidae", "Oxudercidae")
+    # 有效名是逐列的事: ECoF 有判定的列仍依 ECoF
+    assert partial.verdicts["Aa bb"].chosen.source == ur.SOURCE_ECOF
+
+
+def test_family_falls_back_to_the_genus_table_by_valid_name_then_keeps_the_old_value() -> None:
+    old = [
+        old_row("Aa bb", Family="Old1", Valid_name="Cc dd"),  # 有效名的屬 Cc 在屬表
+        old_row("Ee ff", Family="Old2"),  # 屬不在屬表
+    ]
+    result = merge(old, ncbi_genera=[{"Genus": "Cc", "Family": "Ncbiidae"}])
+    assert cell(result, "Aa bb", "Family") == "Ncbiidae"
+    assert cell(result, "Ee ff", "Family") == "Old2"
+    assert set(reviewed(result, ur.DIFF_FAMILY_UNDECIDED)) == {"Ee ff"}
+    assert (result.stats["family_src_genus"], result.stats["family_src_kept"]) == (1, 1)
+
+
+# --- R3 屬表: 物種表有效名列的多數 → FishBase 的屬 → NCBI ---
+
+
+def test_genus_table_takes_the_majority_of_valid_rows_then_fishbase_then_ncbi() -> None:
+    fb = fishbase(
+        species=(
+            (1, "Aa bb", "Fam1"),
+            (2, "Aa cc", "Fam1"),
+            (3, "Aa dd", "Fam2"),
+            (4, "Zz yy", "Fam3"),
+        ),
+        synonyms=(
+            ("Aa bb", "accepted name", 1),
+            ("Aa cc", "accepted name", 2),
+            ("Aa dd", "accepted name", 3),
+            ("Aa old", "synonym", 4),  # 異名列不投票
+        ),
+        genera=(("Bb", "FbGen", "valid"), ("Aa", "Fam9", "valid"), ("Inv", "Fam8", "synonym")),
+    )
+    ncbi = [{"Genus": g, "Family": "Ncbi"} for g in ("Aa", "Bb", "Cc", "Inv")]
+    result = merge(
+        [old_row(n) for n in ("Aa bb", "Aa cc", "Aa dd", "Aa old")], fishbase=fb, ncbi_genera=ncbi
+    )
+    genus = {g["Genus"]: g["Family"] for g in result.genus_rows}
+    assert genus == {"Aa": "Fam1", "Bb": "FbGen", "Cc": "Ncbi", "Inv": "Ncbi"}
+    assert set(reviewed(result, ur.DIFF_GENUS_SPLIT)) == {"Aa"}
+    assert set(reviewed(result, ur.DIFF_GENUS_MINORITY)) == {"Aa dd"}
+    assert set(reviewed(result, ur.DIFF_GENUS_NCBI)) == {"Cc", "Inv"}
+    assert cell(result, "Aa dd", "Family") == "Fam2"  # 少數列不改, 列入 review 並豁免守門
+    assert result.problems == []
+
+
+def test_ncbi_family_notes_are_stripped_from_every_family_name() -> None:
+    assert ur.clean_family("Cepolidae (in: ray-finned fishes)") == "Cepolidae"
+    result = merge(
+        [old_row("Aa bb", Family="Xidae (in: fishes) ")],
+        ncbi_genera=[{"Genus": "Cc", "Family": "Cepolidae (in: ray-finned fishes)"}],
+    )
+    assert cell(result, "Aa bb", "Family") == "Xidae"
+    assert result.genus_rows[0]["Family"] == "Cepolidae"
+
+
+# --- R4 科中文名: 魚類名錄 → 舊表最常見 → TaiCOL → 留空 ---
+
+
+def test_family_cn_order_is_fishdb_then_old_table_then_taicol_and_never_invented() -> None:
+    asked: list[str] = []
+
+    def taicol(families: list[str]) -> dict[str, str]:
+        asked.extend(families)
+        return {"Cidae": "丙科", "Didae": ""}
+
+    old = [
+        old_row("Aa bb", Family="Aidae", Family_cn="舊甲科"),
+        old_row("Bb cc", Family="Bidae", Family_cn="乙科"),
+        old_row("Bb dd", Family="Bidae", Family_cn="乙科"),
+        old_row("Bb ee", Family="Bidae", Family_cn="少數科"),
+        old_row("Cc dd", Family="Cidae"),
+        old_row("Dd ee", Family="Didae"),
+        old_row("Ee ff", Family="Weird name!"),
+    ]
+    result = merge(old, fishdb_family_cn={"Aidae": "甲科"}, taicol_family_cn_for=taicol)
+    got = {r["Scientific_name"]: r["Family_cn"] for r in result.rows}
+    assert got == {
+        "Aa bb": "甲科",
+        "Bb cc": "乙科",
+        "Bb dd": "乙科",
+        "Bb ee": "乙科",  # 同一個科只有一個中文名
+        "Cc dd": "丙科",
+        "Dd ee": "",
+        "Ee ff": "",
+    }
+    assert asked == ["Cidae", "Didae"]  # 前兩步有中文名的科不查; 科名格式不對的不送
+    assert set(reviewed(result, ur.DIFF_FAMILY_CN_MISSING)) == {"Didae", "Weird name!"}
+    assert result.family_cn.source_of == {
+        "Aidae": ur.FAMILY_CN_FROM_FISHDB,
+        "Bidae": ur.FAMILY_CN_FROM_OLD,
+        "Cidae": ur.FAMILY_CN_FROM_TAICOL,
+    }
+    assert result.stats["family_cn_missing_rows"] == 2
+
+
+def test_old_family_cn_also_comes_from_the_base_tables_genus_sheet() -> None:
+    """只出現在屬表的科: 以輸出為基礎表重跑時, 中文名要從基礎表的 genus 工作表找得到"""
+    sources = ur.Sources(ncbi_genera=[{"Genus": "Aa", "Family": "Aidae"}])
+    old_genus = [{"Genus": "Aa", "Family": "Aidae", "Family_cn": "甲科"}]
+    with_sheet = ur.merge_reference([], sources, old_genus=old_genus)
+    assert with_sheet.genus_rows == [{"Genus": "Aa", "Family": "Aidae", "Family_cn": "甲科"}]
+    assert ur.merge_reference([], sources).genus_rows[0]["Family_cn"] == ""
+
+
+# --- R5 物種中文名: 魚類名錄 → 名錄 (有效名) → 舊表 → TaiCOL → 空白 ---
+
+
+def test_species_cn_order_fishdb_then_valid_names_entry_then_old_then_taicol() -> None:
+    fishdb = fishdb_of(("Aa bb", "名錄甲", "Aidae", "甲科"), ("Vv ww", "名錄有效", "Aidae", "甲科"))
+    lookup = lookup_of(
+        dwca("1", "Aa bb", cn="臺甲"),
+        dwca("2", "Cc dd", cn="臺丙"),
+        dwca("3", "Ee ff", cn="臺戊"),
+        dwca("4", "Gg hh", cn=""),
+    )
+    old = [
+        old_row("Aa bb", Scientific_name_cn="舊甲"),
+        old_row("Syn xx", Scientific_name_cn="舊異", Valid_name="Vv ww"),
+        old_row("Cc dd", Scientific_name_cn="舊丙"),
+        old_row("Ee ff"),
+        old_row("Gg hh"),
+    ]
+    result = merge(old, lookup, fishdb=fishdb)
+    got = {r["Scientific_name"]: r["Scientific_name_cn"] for r in result.rows}
+    assert got == {
+        "Aa bb": "名錄甲",
+        "Syn xx": "名錄有效",
+        "Cc dd": "舊丙",
+        "Ee ff": "臺戊",
+        "Gg hh": "",
+        "Vv ww": "名錄有效",  # R8: 名錄有、表裡沒有的學名補成新列
+    }
+    # 舊表與 TaiCOL 不同而名錄沒有這個物種: 保留舊表, 列入 review; 名錄有的不列
+    items = reviewed(result, ur.DIFF_CN_OLD_VS_TAICOL)
+    assert set(items) == {"Cc dd"} and items["Cc dd"].other == "臺丙"
+    stats = result.stats
+    assert (stats["cn_src_fishdb_valid"], stats["cn_src_old"], stats["cn_src_taicol"]) == (1, 1, 1)
+    assert (stats["cn_src_fishdb"], stats["cn_src_none"]) == (2, 1)
+
+
+def test_private_use_values_are_skipped_and_characters_beyond_the_bmp_are_kept() -> None:
+    lookup = lookup_of(dwca("1", "Aa bb", cn="臺甲"), dwca("2", "Cc dd", cn=""))
+    fishdb = fishdb_of(("Gg hh", "\ue000", "Gidae", "庚科"))
+    old = [
+        old_row("Aa bb", Scientific_name_cn="壞\ue000字"),
+        old_row("Cc dd", Scientific_name_cn="壞\ue123"),
+        old_row("Ee ff", Scientific_name_cn="臺灣石𩼧"),
+        old_row("Gg hh", Scientific_name_cn="舊庚"),
+    ]
+    result = merge(old, lookup, fishdb=fishdb)
+    assert cell(result, "Aa bb", "Scientific_name_cn") == "臺甲"
+    assert cell(result, "Cc dd", "Scientific_name_cn") == ""  # 壞字不留, 也不編造
+    assert cell(result, "Ee ff", "Scientific_name_cn") == "臺灣石𩼧"
+    assert cell(result, "Gg hh", "Scientific_name_cn") == "舊庚"
+    (cleared,) = [
+        c for c in result.changes if c.name == "Cc dd" and c.column == "Scientific_name_cn"
+    ]
+    assert cleared.reason == ur.REASON_CN_CLEARED and "\\ue123" in cleared.old
+
+
+# --- R6 用字更正 ---
+
+
+def test_blenny_character_and_simplified_forms_are_fixed_in_every_chinese_column() -> None:
+    fishdb = fishdb_of(("Aa bb", "鳚魚", "Blenniidae", "鳚科"))
+    lookup = lookup_of(dwca("1", "Cc dd", cn="黒鳗"))
+    old = [old_row("Ee ff", Family="Tidae", Family_cn="鲉科", Scientific_name_cn=" 短額鲆 ")]
+    result = merge(
+        old,
+        lookup,
+        fishdb=fishdb,
+        fishdb_family_cn={"Blenniidae": "鳚科"},
+        ncbi_genera=[{"Genus": "Aa", "Family": "Blenniidae"}],
+    )
+    assert cell(result, "Aa bb", "Scientific_name_cn") == "䲁魚"
+    assert cell(result, "Aa bb", "Family_cn") == "䲁科"
+    assert cell(result, "Cc dd", "Scientific_name_cn") == "黑鰻"
+    assert cell(result, "Ee ff", "Family_cn") == "鮋科"
+    assert cell(result, "Ee ff", "Scientific_name_cn") == "短額鮃"
+    assert result.genus_rows == [{"Genus": "Aa", "Family": "Blenniidae", "Family_cn": "䲁科"}]
+    assert result.problems == []
+
+
+def test_typo_list_matches_whole_values_only_and_also_fixes_the_fish_database() -> None:
+    fishdb = fishdb_of(("Aa bb", "中間巨齒天鯛", "Apogonidae", "天竺鯛科"))
+    old = [
+        old_row("Cc dd", Scientific_name_cn="英式裸胸鯙"),
+        old_row("Ee ff", Scientific_name_cn="英式裸胸鯙乙"),
+    ]
+    result = merge(old, fishdb=fishdb)
+    assert cell(result, "Aa bb", "Scientific_name_cn") == "中間巨齒天竺鯛"
+    assert cell(result, "Cc dd", "Scientific_name_cn") == "英氏裸胸鯙"
+    assert cell(result, "Ee ff", "Scientific_name_cn") == "英式裸胸鯙乙"  # 不做模糊比對
+    (change,) = [
+        c for c in result.changes if c.name == "Cc dd" and c.column == "Scientific_name_cn"
+    ]
+    assert change.reason == ur.REASON_CN_FIXED and ur.tr(ur.REASON_TYPO_SHI) in change.source
+
+
+def test_fix_tables_are_consistent() -> None:
+    for key, (new, reason) in ur.CN_VALUE_FIXES.items():
+        assert not any(char in key for char in ur.CN_CHAR_FIXES)  # 鍵是字元更正之後的寫法
+        assert key != new and reason
+    for char, (new, reason) in ur.CN_CHAR_FIXES.items():
+        assert len(char) == 1 and new != char and reason
+        assert not ur.CN_FORBIDDEN.search(new)
+    assert ur.CN_CHAR_FIXES["鳚"][0] == "䲁"
+
+
+def test_dead_fix_entries_are_reported() -> None:
+    fixer = ur.CnFixer(values={**ur.CN_VALUE_FIXES, "不存在的錯字": ("不存在", "探針")})
+    fixer.fix("英式裸胸鯙")
+    fixer.fix("鳚科")
+    dead = fixer.dead_entries()
+    assert "不存在的錯字" in dead
+    assert "英式裸胸鯙" not in dead and "鳚" not in dead
+
+
+def test_a_typo_seen_in_any_source_of_a_row_counts_as_used() -> None:
+    """名錄的值優先而 TaiCOL 有同一個錯字: TaiCOL 的條目仍然有用, 不是死條目"""
+    fishdb = fishdb_of(("Mm xx", "黏皮鯔鰕虎", "Gobiidae", "鰕虎科"))
+    lookup = lookup_of(dwca("1", "Mm xx", cn="黏皮輜鰕虎"))
+    result = merge([old_row("Mm xx")], lookup, fishdb=fishdb)
+    assert cell(result, "Mm xx", "Scientific_name_cn") == "黏皮鯔鰕虎"
+    assert "黏皮輜鰕虎" not in result.fixer.dead_entries()
+
+
+# --- R7 棲地與分布 ---
+
+
+def test_habitat_and_distribution_are_filled_from_ecof_only_when_blank() -> None:
+    ecof = {
+        "Aa bb": [
+            ecof_rec("bb", "Aa", "Valid as", "Aa bb", habitat="marine", distribution="Taiwan.")
+        ],
+        "Old aa": [ecof_rec("aa", "Old", "Synonym of", "Aa bb")],
+    }
+    old = [
+        old_row("Aa bb", Habitat="brackish"),  # 有值的不動, 空白的分布填入
+        old_row("Old aa"),  # 異名: 用有效物種 Aa bb 的紀錄
+        old_row("Zz yy"),  # ECoF 沒有: 留空
+    ]
+    result = merge(old, ecof_for=ecof_for(ecof))
+    assert (cell(result, "Aa bb", "Habitat"), cell(result, "Aa bb", "Distribution")) == (
+        "brackish",
+        "Taiwan.",
+    )
+    assert (cell(result, "Old aa", "Habitat"), cell(result, "Old aa", "Distribution")) == (
+        "marine",
+        "Taiwan.",
+    )
+    assert cell(result, "Zz yy", "Habitat") == cell(result, "Zz yy", "Distribution") == ""
+    assert (result.stats["habitat_filled"], result.stats["distribution_filled"]) == (1, 2)
+    sources = {c.source for c in result.changes if c.column in ("Habitat", "Distribution")}
+    assert sources == {ur.tr("{source}（{date} 取得）", source="ECoF", date=DATE)}
+
+
+# --- R8 列的範圍 ---
+
+
+def test_base_rows_are_all_kept_and_fish_database_species_missing_from_the_table_are_added() -> (
+    None
+):
+    fishdb = fishdb_of(("Aa bb", "甲", "Aidae", "甲科"), ("Nn ew", "新", "Nidae", "新科"))
+    result = merge(
+        [old_row("Aa bb"), old_row("Only old", Habitat="marine")],
+        fishdb=fishdb,
+        fishdb_family_cn={"Nidae": "新科"},
+    )
+    assert {r["Scientific_name"] for r in result.rows} == {"Aa bb", "Only old", "Nn ew"}
+    assert result.stats["added_fishdb"] == 1
+    assert (
+        cell(result, "Nn ew", "Scientific_name_cn"),
+        cell(result, "Nn ew", "Family"),
+        cell(result, "Nn ew", "Family_cn"),
+    ) == ("新", "Nidae", "新科")
+    assert cell(result, "Only old", "Habitat") == "marine"
+    assert any(c.reason == ur.REASON_ADDED_FISHDB for c in result.changes)
+
+
+def test_taicol_rows_are_still_added_but_their_values_go_through_the_rules() -> None:
+    fb = fishbase(
+        ((1, "New name", "Fbidae"),), (("New name", "accepted name", 1), ("Old name", "synonym", 1))
+    )
+    result = merge([], synonym_lookup(), fishbase=fb)
+    assert cell(result, "New name", "Valid_name") == ""
+    assert cell(result, "Old name", "Valid_name") == "New name"
+    assert cell(result, "Old name", "Scientific_name_cn") == "新名"  # TaiCOL (有效名的中文名)
+    assert cell(result, "Old name", "Family") == "Fbidae"  # 科依 FishBase, 不是 TaiCOL 的 FamB
+    assert result.stats["added_accepted"] == result.stats["added_synonym"] == 1
+
+
+def test_merging_the_output_again_changes_nothing() -> None:
+    """以輸出為基礎表重跑, 輸出逐格相同 (含屬表)"""
+    sources = {
+        "lookup": synonym_lookup(),
+        "fishdb": fishdb_of(("New name", "新名魚", "Fbidae", "新科")),
+        "fishdb_family_cn": {"Fbidae": "新科"},
+        "fishbase": fishbase(
+            ((1, "New name", "Fbidae"), (2, "Ww vv", "Widae")),
+            (
+                ("New name", "accepted name", 1),
+                ("Old name", "synonym", 1),
+                ("Ww vv", "accepted name", 2),
+            ),
+        ),
+        "ncbi_genera": [
+            {"Genus": "New", "Family": "Fbidae"},
+            {"Genus": "Zz", "Family": "Zidae"},
+            {"Genus": "Yy", "Family": "Yidae"},
+        ],
+    }
+    old = [
+        old_row("Old name", Scientific_name_cn="英式裸胸鯙", Family="Xidae", Family_cn="鳚科"),
+        old_row("Zz yy", Family="Zidae", Family_cn="乙科", Scientific_name_cn="鲉魚"),
+        old_row("Ww vv", Family="Yidae", Family_cn="丙科"),  # 科改為 Widae, Yidae 只剩屬表有
+    ]
+    first = merge(old, **sources)
+    assert first.problems == []
+    assert {"Genus": "Yy", "Family": "Yidae", "Family_cn": "丙科"} in first.genus_rows
+    second = ur.merge_reference(
+        [dict(r) for r in first.rows], ur.Sources(**sources), old_genus=first.genus_rows
+    )
+    assert second.rows == first.rows
+    assert second.genus_rows == first.genus_rows
+
+
+# --- 守門 (audit_output) ---
+
+
+def audit_fixture():
+    rows = [
+        old_row("Aa bb", Family="Aidae", Family_cn="甲科", Scientific_name_cn="甲魚"),
+        old_row("Aa cc", Family="Bidae", Family_cn="乙科", Valid_name="Bb dd"),  # 異名列不比
+        old_row("Zz yy", Family="Bidae", Family_cn="乙科"),  # 屬不在屬表
+    ]
+    genus = [{"Genus": "Aa", "Family": "Aidae", "Family_cn": "甲科"}]
+    return rows, genus
+
+
+def test_audit_passes_consistent_output() -> None:
+    assert ur.audit_output(*audit_fixture(), set()) == []
+
+
+def test_audit_flags_a_valid_row_whose_family_differs_from_its_genus_unless_exempt() -> None:
+    rows, genus = audit_fixture()
+    rows[0]["Family"] = "Bidae"
+    rows[0]["Family_cn"] = "乙科"
+    (problem,) = ur.audit_output(rows, genus, set())
+    assert "Aa bb" in problem and "Aidae" in problem
+    assert ur.audit_output(rows, genus, {"Aa bb"}) == []
+
+
+def test_audit_flags_a_family_with_two_chinese_names_across_both_tables() -> None:
+    rows, genus = audit_fixture()
+    genus[0]["Family_cn"] = "別的甲科"
+    (problem,) = ur.audit_output(rows, genus, set())
+    assert "Aidae" in problem and "別的甲科" in problem
+
+
+@pytest.mark.parametrize("bad", ["鳚魚", "短額鲆", "壞\ue000字", "黄鯔", "\u9f99魚"])
+def test_audit_flags_forbidden_characters(bad: str) -> None:
+    rows, genus = audit_fixture()
+    rows[0]["Scientific_name_cn"] = bad
+    (problem,) = ur.audit_output(rows, genus, set())
+    assert ur.visible(bad) in problem
+
+
+def test_audit_flags_family_names_with_notes() -> None:
+    rows, genus = audit_fixture()
+    rows[2]["Family"] = "Bidae (in: fishes)"
+    problems = ur.audit_output(rows, genus, set())
+    assert any("Bidae (in: fishes)" in p for p in problems)
+
+
+@pytest.mark.parametrize("bad", ["(魚丹)科", "？科", "鰕虎科（暫）"])
+def test_audit_flags_family_chinese_names_with_placeholders(bad: str) -> None:
+    """來源缺字時用括號拆字或問號代替 (TaiCOL 的「(魚丹)科」): 不可原樣輸出"""
+    rows, genus = audit_fixture()
+    rows[1]["Family_cn"] = rows[2]["Family_cn"] = bad
+    problems = ur.audit_output(rows, genus, set())
+    assert problems and all(bad in p for p in problems)
+
+
+@pytest.mark.parametrize("good", ["白線光腭鱸", "馬康氏蝰魚", "臺灣石𩼧", "鰕虎科", "䲁科", "鿕科"])
+def test_audit_allows_traditional_characters_that_big5_lacks(good: str) -> None:
+    """Big5 沒有的正字 (魚字旁的罕用字、擴充區的字) 與確認過的異體不可被當成簡體"""
+    rows, genus = audit_fixture()
+    rows[0]["Scientific_name_cn"] = good
+    assert ur.audit_output(rows, genus, set()) == []
+
+
+def test_audit_allows_the_cf_marker_in_species_names() -> None:
+    rows, genus = audit_fixture()
+    rows[0]["Scientific_name_cn"] = "點斑鱷牛尾魚 (似)"
+    assert ur.audit_output(rows, genus, set()) == []
+
+
+# --- ECoF 的查詢控制 (預設不連線) ---
+
+
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    def urlopen(request, timeout=0):
+        raise AssertionError(f"不應該連網：{request.full_url}")
+
+    monkeypatch.setattr(ur.urllib.request, "urlopen", urlopen)
+
+
+def test_ecof_records_use_only_the_existing_cache_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    no_network(monkeypatch)
+    ur.NameCache(tmp_path / "ecof.jsonl").put(
+        "Aa bb", DATE, [ecof_rec("bb", "Aa", "Valid as", "Aa bb")]
+    )
+    state = ur.EcofState()
+    log = ur.RequestLog(tmp_path / "requests.log")
+    out = ur.ecof_records(["Aa bb", "Cc dd", "Aa sp."], tmp_path, log, state)
+    assert list(out) == ["Aa bb"]  # 沒有快取的名稱不在結果裡 (沒查過, 不是查無)
+    assert state.used == out and not state.stopped and not log.this_run
+    assert ur.parse_args([]).fetch_ecof is False
+
+
+def test_ecof_block_stops_only_ecof_and_keeps_what_was_already_fetched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def urlopen(request, timeout=0):
+        calls.append(request.full_url)
+        if len(calls) == 1:
+            return HtmlResponse(ECOF_PAGE)
+        raise urllib.error.HTTPError(request.full_url, 403, "No", Message(), io.BytesIO(b""))
+
+    monkeypatch.setattr(ur.urllib.request, "urlopen", urlopen)
+    log = ur.RequestLog(tmp_path / "requests.log")
+    state = ur.EcofState(fetch=True)
+    out = ur.ecof_records(["Aa bb", "Cc dd", "Ee ff"], tmp_path, log, state, sleep=lambda _s: None)
+    assert list(out) == ["Aa bb"] and "403" in state.stopped
+    assert len(calls) == 2  # 沒有重試
+    ur.ecof_records(["Gg hh"], tmp_path, log, state, sleep=lambda _s: None)
+    assert len(calls) == 2  # 停止後這次執行不再查
+
+
+def test_fetch_ecof_and_offline_cannot_be_combined(tmp_path: Path) -> None:
+    args = ur.parse_args(["--fetch-ecof", "--offline", "--work-dir", str(tmp_path / "w")])
+    with pytest.raises(ur.UpdateError):
+        ur.build_reference(args)
+    assert not (tmp_path / "w").exists()
+
+
+def test_fetch_ecof_help_warns_about_the_block(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        ur.parse_args(["--help"])
+    out = capsys.readouterr().out
+    assert "--fetch-ecof" in out and "2026-12-13" in out
+
+
+# --- FishBase 與魚類名錄的讀取 ---
+
+
+def test_fishbase_index_skips_unmatched_synonym_rows_and_invalid_or_ambiguous_genera() -> None:
+    fb = ur.build_fishbase_index(
+        [
+            {"SpecCode": 1, "Genus": "Aa", "Species": "bb", "FamCode": 1},
+            {"SpecCode": 2, "Genus": "Cc", "Species": float("nan"), "FamCode": 1},
+        ],
+        [{"FamCode": 1, "Family": "Aidae"}, {"FamCode": 2, "Family": "Bidae"}],
+        [
+            {"SynGenus": "Aa", "SynSpecies": "bb", "SpecCode": 1, "Status": "Accepted name"},
+            {"SynGenus": "Xx", "SynSpecies": "yy", "SpecCode": 0, "Status": "synonym"},
+        ],
+        [
+            {"GenName": "Aa", "FamCode": 1, "GenStatus": "valid"},
+            {"GenName": "Dup", "FamCode": 1, "GenStatus": "valid"},
+            {"GenName": "Dup", "FamCode": 2, "GenStatus": "valid"},
+            {"GenName": "Syn", "FamCode": 2, "GenStatus": "synonym"},
+        ],
+    )
+    assert fb.species == {1: ("Aa bb", "Aidae")}
+    assert fb.synonyms == {"Aa bb": frozenset({("accepted name", 1)})}
+    assert fb.genera == {"Aa": "Aidae"}
+
+
+def test_fishbase_needs_pyarrow_and_says_how_to_install_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ur.importlib.util, "find_spec", lambda _name: None)
+    with pytest.raises(ur.UpdateError, match="--group ref"):
+        ur.load_fishbase(tmp_path, ur.RequestLog(tmp_path / "requests.log"), True)
+
+
+def test_fish_database_names_drop_the_author_and_families_come_from_the_parent_column() -> None:
+    rows = [
+        {
+            "name": "Clarias fuscus (Lacepède, 1803)",
+            "cn": "塘虱魚",
+            "rank": "Species",
+            "parent": "Family:Clariidae 鬍鯰科",
+        },
+        {"name": "Aa bb Smith, 1900", "cn": "甲", "rank": "Species", "parent": "Family:Aidae 甲科"},
+        {"name": "Aa bb", "cn": "乙", "rank": "Species", "parent": "Family:Aidae 甲科"},
+        {"name": "Cc dd ee", "cn": "丙", "rank": "Subspecies", "parent": "Family:Cidae 丙科"},
+    ]
+    entries, families = ur.build_fishdb_index(rows)
+    # 同一個學名而中文名不同: 無法判定, 不收
+    assert entries == {"Clarias fuscus": ur.FishdbEntry("塘虱魚", "Clariidae", "鬍鯰科")}
+    assert families == {"Clariidae": "鬍鯰科", "Aidae": "甲科"}
+
+
+# --- about 與 summary ---
+
+
+def test_about_tells_the_truth_about_ecof_coverage_and_the_family_source() -> None:
+    result = merge(
+        [old_row("Aa bb"), old_row("Cc dd")],
+        ecof_for=ecof_for({"Aa bb": [ecof_rec("bb", "Aa", "Valid as", "Aa bb")]}),
+        fishbase=fb_species((1, "Aa bb", "Aidae"), (2, "Cc dd", "Cidae")),
+    )
+    about = dict(ur.about_rows(result, ur.RunInfo(fishbase="FishBase v26.06", ecof_fetched=DATE)))
+    assert ur.tr(ur.ECOF_COVERAGE, covered=1, total=2, dates=DATE) in about["ecof"]
+    assert ur.tr(ur.ECOF_NOT_FETCHED) in about["ecof"]
+    assert ur.tr(ur.FAMILY_MODE_FISHBASE) in about["ecof"]
+    assert about["source_Family"] == ur.tr(
+        ur.ABOUT_FAMILY_FISHBASE, ecof=0, fb=2, genus=0, kept=0, differs=1
+    )
+    assert {
+        "generated_at",
+        "source_Valid_name",
+        "source_Family",
+        "source_genus",
+        "source_Family_cn",
+        "source_Scientific_name_cn",
+        "source_cn_fixes",
+        "source_Habitat_Distribution",
+        "source_rows",
+        "license",
+    } <= set(about)
+    assert "CC BY-NC" in about["license"]
+
+
+def test_summary_lists_every_review_kind_even_when_empty() -> None:
+    lines = ur.review_counts([ur.ReviewItem(ur.DIFF_FAMILY_ECOF, "Aa bb")])
+    assert len(lines) == len(ur.REVIEW_KINDS)
+    assert lines[0] == ur.tr("  {kind}：{count}", kind=ur.tr(ur.DIFF_FAMILY_ECOF), count=1)
+    assert {kind for kind, _, _ in ur.REVIEW_KINDS} >= {
+        r.kind for r in merge([old_row("Aa bb")], worms_for=worms({})).review
+    }
 
 
 # --- TaiCOL 名錄判讀 ---
@@ -375,21 +997,15 @@ def genus_fixture():
     return parent, rank, names
 
 
-def test_genus_table_keeps_unique_family_drops_conflicts_and_non_fish() -> None:
+def test_genus_rows_keep_unique_ncbi_family_and_drop_conflicts_and_non_fish() -> None:
     parent, rank, names = genus_fixture()
-    rows, skipped, stats = ur.build_genus_rows(parent, rank, names, {10}, {"Fam1": "一科"})
-    assert rows == [{"Genus": "Bus", "Family": "Fam1", "Family_cn": "一科"}]
+    rows, skipped, stats = ur.build_genus_rows(parent, rank, names, {10})
+    assert rows == [{"Genus": "Bus", "Family": "Fam1"}]
     reasons = {(s[1], s[2]) for s in skipped}
     assert ("Aus", ur.SKIP_GENUS_CONFLICT) in reasons  # 一個屬名對到兩個科
     assert ("Dus", ur.SKIP_GENUS_NO_FAMILY) in reasons  # 魚類但沒有科階層
     assert all(s[1] != "Cus" for s in skipped)  # 非魚類直接忽略
-    assert stats["genus_conflict"] == 1 and stats["genus_rows"] == 1
-
-
-def test_genus_family_cn_blank_when_unknown() -> None:
-    parent, rank, names = genus_fixture()
-    rows, _, stats = ur.build_genus_rows(parent, rank, names, {10}, {})
-    assert rows[0]["Family_cn"] == "" and stats["genus_with_family_cn"] == 0
+    assert stats["genus_conflict"] == 1
 
 
 # --- 對外請求的保護 ---
@@ -576,27 +1192,7 @@ def test_invalid_names_are_never_treated_as_synonyms() -> None:
     }
 
 
-# =============================================================================
-# 國際名錄的有效名 / NCBI 異名補列 / 請求保護
-# =============================================================================
-
-NONE = ur.Verdict(ur.VERDICT_NONE)
-
-
-def verdict(status: str, valid: str = "", source: str = "WoRMS", date: str = "2026-12-12"):
-    return ur.Verdict(status, valid, source, date)
-
-
-def merge_with(old, lookup, verdicts: dict, family_cn=None, **kwargs):
-    """verdicts 沒列到的名稱視為「查無」"""
-    return ur.merge_reference(
-        old,
-        lookup,
-        family_cn or {},
-        verdicts_for=lambda names: {n: verdicts.get(n, NONE) for n in names},
-        **SRC,
-        **kwargs,
-    )
+# --- WoRMS: 判讀回應 ---
 
 
 def worms_rec(
@@ -619,141 +1215,6 @@ def worms_rec(
         "match_type": match,
         "rank": "Species",
     }
-
-
-def gbif_rec(name: str, status: str = "ACCEPTED", species: str = "", **fields: str) -> dict:
-    record = {
-        "matchType": "EXACT",
-        "status": status,
-        "rank": "SPECIES",
-        "canonicalName": name,
-        "phylum": "Chordata",
-        "species": species or name,
-    }
-    record.update(fields)
-    return record
-
-
-# --- Valid_name: 合併規則 ---
-
-
-def test_valid_name_accepted_by_international_checklist_is_left_empty_with_source_and_date() -> (
-    None
-):
-    result = merge_with(
-        [old_row("A b", Valid_name="C d")],
-        lookup_of(dwca("1", "A b")),
-        {"A b": verdict(ur.VERDICT_ACCEPTED)},
-    )
-    assert cell(result, "A b", "Valid_name") == ""
-    (change,) = [c for c in result.changes if c.column == "Valid_name"]
-    assert (change.old, change.new, change.reason) == ("C d", "", ur.REASON_VALID_INTL_ACCEPTED)
-    assert "WoRMS" in change.source and "2026-12-12" in change.source
-    assert result.stats["valid_src_worms"] == 1
-    assert not result.review
-
-
-def test_valid_name_synonym_in_international_checklist_is_filled_and_gbif_is_labelled() -> None:
-    result = merge_with(
-        [old_row("A b"), old_row("E f", Valid_name="Wrong x")],
-        lookup_of(),
-        {
-            "A b": verdict(ur.VERDICT_SYNONYM, "C d"),
-            "E f": verdict(ur.VERDICT_SYNONYM, "G h", "GBIF", "2026-12-11"),
-        },
-    )
-    assert cell(result, "A b", "Valid_name") == "C d"
-    assert cell(result, "E f", "Valid_name") == "G h"
-    sources = {c.name: c.source for c in result.changes if c.column == "Valid_name"}
-    assert "WoRMS" in sources["A b"] and "GBIF" in sources["E f"] and "2026-12-11" in sources["E f"]
-    assert result.stats["valid_src_worms"] == result.stats["valid_src_gbif"] == 1
-
-
-def test_international_checklist_overrides_taicol_when_they_disagree() -> None:
-    result = merge_with(
-        [old_row("Old name")], synonym_lookup(), {"Old name": verdict(ur.VERDICT_ACCEPTED)}
-    )
-    assert cell(result, "Old name", "Valid_name") == ""
-
-
-def test_not_found_internationally_falls_back_to_taicol_and_is_reviewed() -> None:
-    result = merge_with([old_row("Old name")], synonym_lookup(), {})
-    assert cell(result, "Old name", "Valid_name") == "New name"
-    assert result.stats["valid_src_taicol"] == 1
-    (item,) = [r for r in result.review if r.name == "Old name"]
-    assert item.kind == ur.DIFF_INTL_MISSING
-
-
-def test_not_found_anywhere_keeps_old_valid_name_and_is_reviewed_with_reason() -> None:
-    """查不到不等於被接受: 不可以因為查不到就清空舊值"""
-    unknown = ur.Verdict(ur.VERDICT_NONE, note="WoRMS: x; GBIF: y")
-    result = merge_with(
-        [old_row("Only old", Valid_name="Other name")], ur.Lookup(), {"Only old": unknown}
-    )
-    assert cell(result, "Only old", "Valid_name") == "Other name"
-    (item,) = result.review
-    assert item.kind == ur.DIFF_INTL_MISSING
-    assert "WoRMS: x; GBIF: y" in item.note and "Valid_name=Other name" in item.note
-    assert result.stats["valid_src_kept"] == 1
-
-
-def test_valid_name_equal_to_name_is_still_blanked_without_international_verdict() -> None:
-    result = merge_with([old_row("Only old", Valid_name="Only old")], ur.Lookup(), {})
-    assert cell(result, "Only old", "Valid_name") == ""
-
-
-def test_without_verdict_source_nothing_is_reviewed() -> None:
-    result = merge([old_row("Only old", Valid_name="X y")], ur.Lookup())
-    assert cell(result, "Only old", "Valid_name") == "X y" and not result.review
-
-
-def test_international_valid_name_never_lends_its_chinese_name_or_family() -> None:
-    """先前把誤用名當異名, 把隆頭魚套上鸚哥魚的名字: 有效名只顯示, 不借用中文名與科"""
-    lookup = lookup_of(
-        dwca("1", "Chlorurus sordidus", cn="藍頭綠鸚哥魚", family="Scaridae"),
-        dwca("2", "Thalassoma purpureum", cn="紫錦魚", family="Labridae"),
-    )
-    old = [
-        old_row("Mislabelled x", Family="Labridae", Family_cn="隆頭魚科", Scientific_name_cn="紫")
-    ]
-    result = merge_with(
-        old, lookup, {"Mislabelled x": verdict(ur.VERDICT_SYNONYM, "Chlorurus sordidus")}
-    )
-    row = {r["Scientific_name"]: r for r in result.rows}["Mislabelled x"]
-    assert row["Valid_name"] == "Chlorurus sordidus"
-    assert (row["Scientific_name_cn"], row["Family"], row["Family_cn"]) == (
-        "紫",
-        "Labridae",
-        "隆頭魚科",
-    )
-
-
-def test_old_valid_names_where_taicol_says_accepted_are_counted_by_outcome() -> None:
-    lookup = lookup_of(*(dwca(str(i), f"A{i} b") for i in range(5)))
-    old = [old_row(f"A{i} b", Valid_name=f"Old{i} x") for i in range(5)]
-    verdicts = {
-        "A0 b": verdict(ur.VERDICT_ACCEPTED),
-        "A1 b": verdict(ur.VERDICT_SYNONYM, "Old1 x"),
-        "A2 b": verdict(ur.VERDICT_SYNONYM, "Else y", "GBIF"),
-        "A3 b": verdict(ur.VERDICT_ACCEPTED, "", "GBIF"),
-    }
-    stats = merge_with(old, lookup, verdicts).stats
-    assert stats["old_valid_acc_total"] == 5
-    assert stats["old_valid_acc_worms_cleared"] == 1
-    assert stats["old_valid_acc_worms_confirmed"] == 1
-    assert stats["old_valid_acc_gbif_replaced"] == 1
-    assert stats["old_valid_acc_gbif_cleared"] == 1
-    assert stats["old_valid_acc_kept"] == 1
-
-
-def test_new_rows_get_their_valid_name_from_the_international_checklist() -> None:
-    result = merge_with(
-        [], lookup_of(dwca("1", "A b", cn="甲")), {"A b": verdict(ur.VERDICT_SYNONYM, "C d")}
-    )
-    assert cell(result, "A b", "Valid_name") == "C d"
-
-
-# --- Valid_name: 判讀 WoRMS / GBIF 的回應 ---
 
 
 def test_worms_accepted_and_synonym_are_decided() -> None:
@@ -814,43 +1275,15 @@ def test_worms_several_records_pointing_to_different_valid_names_are_undecidable
     )  # 完全一致就沒有矛盾
 
 
-def test_gbif_accepted_and_species_synonym_are_decided() -> None:
-    assert ur.interpret_gbif("A b", gbif_rec("A b")) == (ur.VERDICT_ACCEPTED, "", "")
-    synonym = gbif_rec("A b", "HETEROTYPIC_SYNONYM", "Cc dd")
-    assert ur.interpret_gbif("A b", synonym) == (ur.VERDICT_SYNONYM, "Cc dd", "")
-
-
-def test_gbif_requires_exact_match_and_fish() -> None:
-    assert ur.interpret_gbif("A b", {"matchType": "NONE"})[0] == ur.VERDICT_NONE
-    assert ur.interpret_gbif("A b", gbif_rec("A b", matchType="FUZZY"))[0] == ur.VERDICT_NONE
-    assert ur.interpret_gbif("A b", gbif_rec("A c"))[0] == ur.VERDICT_NONE
-    assert ur.interpret_gbif("A b", gbif_rec("A b", phylum="Mollusca"))[0] == ur.VERDICT_NONE
-    assert ur.interpret_gbif("A b", gbif_rec("A b", **{"class": "Aves"}))[0] == ur.VERDICT_NONE
-    # GBIF 對輻鰭魚常常沒有 class 欄: 沒有 class 不等於非魚類
-    assert ur.interpret_gbif("A b", gbif_rec("A b"))[0] == ur.VERDICT_ACCEPTED
-    assert ur.interpret_gbif("A b", gbif_rec("A b", **{"class": "Teleostei"}))[0] == (
-        ur.VERDICT_ACCEPTED
-    )
-
-
-def test_gbif_non_simple_status_and_subspecies_synonym_are_not_used() -> None:
-    for status in ("DOUBTFUL", "MISAPPLIED", "PROPARTE_SYNONYM"):
-        kind, _, note = ur.interpret_gbif("A b", gbif_rec("A b", status, "Cc dd"))
-        assert kind == ur.VERDICT_NONE and status in note
-    subspecies = gbif_rec("A b", "SYNONYM", "Cc dd", rank="SUBSPECIES")
-    assert ur.interpret_gbif("A b", subspecies)[0] == ur.VERDICT_NONE
-    assert ur.interpret_gbif("A b", gbif_rec("A b", "SYNONYM", ""))[0] == ur.VERDICT_NONE
-
-
-# --- 查詢: 快取、批次、429、上限 ---
+# --- WoRMS 查詢: 快取、批次、429、上限 ---
 
 
 class Net:
-    """假的 WoRMS / GBIF: 記錄每個請求, 依 worms / gbif 兩個字典回應"""
+    """假的 WoRMS: 記錄每個請求, 依 worms 字典回應"""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, worms: dict, gbif: dict) -> None:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, worms: dict) -> None:
         self.urls: list[str] = []
-        self.worms, self.gbif = worms, gbif
+        self.worms = worms
         monkeypatch.setattr(ur.urllib.request, "urlopen", self._urlopen)
 
     def _urlopen(self, request, timeout=0):
@@ -858,56 +1291,45 @@ class Net:
         self.urls.append(url)
         parts = urllib.parse.urlsplit(url)
         query = urllib.parse.parse_qs(parts.query)
-        if parts.hostname == ur.WORMS_HOST:
-            assert query["marine_only"] == ["false"]
-            return FakeResponse([self.worms.get(n, []) for n in query["scientificnames[]"]])
-        assert parts.hostname == ur.GBIF_HOST and query["strict"] == ["true"]
-        return FakeResponse(self.gbif.get(query["name"][0], {"matchType": "NONE"}))
+        assert parts.hostname == ur.WORMS_HOST and query["marine_only"] == ["false"]
+        return FakeResponse([self.worms.get(n, []) for n in query["scientificnames[]"]])
 
     def count(self, host: str) -> int:
         return sum(1 for u in self.urls if urllib.parse.urlsplit(u).hostname == host)
 
 
-def international(tmp_path: Path, names: list[str], *, offline: bool = False, now=None):
+def worms_lookup(tmp_path: Path, names: list[str], *, offline: bool = False, now=None):
     log = ur.RequestLog(tmp_path / "requests.log")
-    out = ur.lookup_international(
-        names, tmp_path / "cache", log, offline, sleep=lambda _s: None, now=now
-    )
+    out = ur.lookup_worms(names, tmp_path / "cache", log, offline, sleep=lambda _s: None, now=now)
     return out, log
 
 
-def test_worms_decides_first_and_gbif_is_asked_only_for_the_rest(
+def test_worms_lookup_decides_each_name_and_says_why_when_it_cannot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     net = Net(
         monkeypatch,
-        worms={
+        {
             "Aa bb": [worms_rec("Aa bb")],
             "Cc dd": [worms_rec("Cc dd", "unaccepted", "Ee ff")],
             "Gg hh": [worms_rec("Gg hh", "nomen dubium")],
         },
-        gbif={"Gg hh": gbif_rec("Gg hh"), "Ii jj": gbif_rec("Ii jj", "SYNONYM", "Kk ll")},
     )
-    out, log = international(tmp_path, ["Aa bb", "Cc dd", "Gg hh", "Ii jj", "Zz zz"])
+    out, log = worms_lookup(tmp_path, ["Aa bb", "Cc dd", "Gg hh", "Zz zz"])
     assert out["Aa bb"].status == ur.VERDICT_ACCEPTED and out["Aa bb"].source == "WoRMS"
     assert (out["Cc dd"].status, out["Cc dd"].valid_name) == (ur.VERDICT_SYNONYM, "Ee ff")
-    assert (out["Gg hh"].status, out["Gg hh"].source) == (ur.VERDICT_ACCEPTED, "GBIF")
-    assert (out["Ii jj"].valid_name, out["Ii jj"].source) == ("Kk ll", "GBIF")
-    assert out["Zz zz"].status == ur.VERDICT_NONE
-    assert "WoRMS" in out["Zz zz"].note and "GBIF" in out["Zz zz"].note
-    assert net.count(ur.WORMS_HOST) == 1  # 5 個名稱一批
-    assert net.count(ur.GBIF_HOST) == 3  # 只問 WoRMS 沒有判定的 3 個
-    assert log.this_run[ur.WORMS_HOST] == 1 and log.this_run[ur.GBIF_HOST] == 3
+    assert out["Gg hh"].status == ur.VERDICT_NONE and "nomen dubium" in out["Gg hh"].note
+    assert out["Zz zz"].status == ur.VERDICT_NONE and "WoRMS" in out["Zz zz"].note
+    assert net.count(ur.WORMS_HOST) == 1 and log.this_run[ur.WORMS_HOST] == 1  # 4 個名稱一批
 
 
 def test_worms_requests_are_batched_by_fifty_and_user_agent_is_generic(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    net = Net(monkeypatch, {}, {})
+    net = Net(monkeypatch, {})
     names = [f"Genus s{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(120)]
-    international(tmp_path, names)
+    worms_lookup(tmp_path, names)
     assert net.count(ur.WORMS_HOST) == 3  # 50 + 50 + 20
-    assert net.count(ur.GBIF_HOST) == 120  # 全部查無, 逐一問 GBIF
     assert "Mozilla" in ur.USER_AGENT and "Trim2Sort" not in ur.USER_AGENT
     assert not any("Andy" in u or "@" in u for u in net.urls)
 
@@ -915,48 +1337,54 @@ def test_worms_requests_are_batched_by_fifty_and_user_agent_is_generic(
 def test_not_found_results_are_cached_and_a_rerun_sends_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    net = Net(monkeypatch, {"Aa bb": [worms_rec("Aa bb")]}, {})
-    first, _ = international(tmp_path, ["Aa bb", "Zz zz"])
+    net = Net(monkeypatch, {"Aa bb": [worms_rec("Aa bb")]})
+    first, _ = worms_lookup(tmp_path, ["Aa bb", "Zz zz"])
     sent = len(net.urls)
-    second, log = international(tmp_path, ["Aa bb", "Zz zz"])
+    second, log = worms_lookup(tmp_path, ["Aa bb", "Zz zz"])
     assert len(net.urls) == sent and not log.this_run  # 「查無」也有快取
     assert second == first
-    offline, _ = international(tmp_path, ["Aa bb", "Zz zz"], offline=True)
+    offline, _ = worms_lookup(tmp_path, ["Aa bb", "Zz zz"], offline=True)
     assert offline == first
 
 
-def test_international_offline_with_missing_cache_fails_instead_of_degrading(
+def test_worms_offline_cache_gap_is_an_explicit_not_queried_verdict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    net = Net(monkeypatch, {}, {})
-    with pytest.raises(ur.UpdateError):
-        international(tmp_path, ["Aa bb"], offline=True)
-    assert not net.urls
+    """離線而快取沒有: 不連網、不當成查無, note 寫明是沒有查詢 (summary 會列出筆數)"""
+    net = Net(monkeypatch, {"Aa bb": [worms_rec("Aa bb")]})
+    worms_lookup(tmp_path, ["Aa bb"])
+    sent = len(net.urls)
+    out, log = worms_lookup(tmp_path, ["Aa bb", "Cc dd"], offline=True)
+    assert len(net.urls) == sent and not log.this_run
+    assert out["Aa bb"].status == ur.VERDICT_ACCEPTED
+    assert out["Cc dd"].status == ur.VERDICT_NONE
+    assert ur.tr(ur.DETAIL_OFFLINE_MISSING) in out["Cc dd"].note
+    assert ur.tr(ur.DETAIL_NOT_FOUND) not in out["Cc dd"].note
 
 
-def test_stale_international_cache_is_refetched_online_only(
+def test_stale_worms_cache_is_refetched_online_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    net = Net(monkeypatch, {"Aa bb": [worms_rec("Aa bb")]}, {})
-    international(tmp_path, ["Aa bb"])
+    net = Net(monkeypatch, {"Aa bb": [worms_rec("Aa bb")]})
+    worms_lookup(tmp_path, ["Aa bb"])
     later = datetime.now(UTC) + timedelta(days=ur.CACHE_MAX_AGE_DAYS + 1)
     sent = len(net.urls)
-    international(tmp_path, ["Aa bb"], offline=True, now=later)
+    worms_lookup(tmp_path, ["Aa bb"], offline=True, now=later)
     assert len(net.urls) == sent  # 離線不受期限影響
-    international(tmp_path, ["Aa bb"], now=later)
+    worms_lookup(tmp_path, ["Aa bb"], now=later)
     assert len(net.urls) == sent + 1
 
 
 def test_names_that_do_not_look_like_scientific_names_are_not_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    net = Net(monkeypatch, {}, {})
-    out, _ = international(tmp_path, ["Abudefduf sp.", "C:\\Users\\x y", "a@b.c"])
+    net = Net(monkeypatch, {})
+    out, _ = worms_lookup(tmp_path, ["Abudefduf sp.", "C:\\Users\\x y", "a@b.c"])
     assert not net.urls
     assert all(v.status == ur.VERDICT_NONE and v.note for v in out.values())
 
 
-def test_blocked_response_from_worms_or_gbif_stops_without_retry_or_cache(
+def test_blocked_response_from_worms_stops_without_retry_or_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[str] = []
@@ -967,55 +1395,27 @@ def test_blocked_response_from_worms_or_gbif_stops_without_retry_or_cache(
 
     monkeypatch.setattr(ur.urllib.request, "urlopen", blocked)
     with pytest.raises(ur.BlockedError):
-        international(tmp_path, ["Aa bb", "Cc dd"])
+        worms_lookup(tmp_path, ["Aa bb", "Cc dd"])
     assert len(calls) == 1
     assert not (tmp_path / "cache" / "worms.jsonl").exists()
 
 
-def test_gbif_blocked_keeps_what_worms_already_returned(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def urlopen(request, timeout=0):
-        if ur.GBIF_HOST in request.full_url:
-            raise urllib.error.HTTPError(request.full_url, 403, "No", Message(), io.BytesIO(b""))
-        return FakeResponse([[]])
-
-    monkeypatch.setattr(ur.urllib.request, "urlopen", urlopen)
-    with pytest.raises(ur.BlockedError):
-        international(tmp_path, ["Aa bb"])
-    assert "Aa bb" in (tmp_path / "cache" / "worms.jsonl").read_text(encoding="utf-8")
-
-
-def test_request_caps_are_per_host_and_per_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    net = Net(monkeypatch, {}, {})
+def test_request_caps_are_per_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    net = Net(monkeypatch, {})
     monkeypatch.setattr(
         ur, "WORMS_SPEC", ur.SourceSpec(**{**ur.WORMS_SPEC.__dict__, "max_requests": 2})
     )
     names = [f"Genus s{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(120)]
-    with pytest.raises(ur.UpdateError):
-        international(tmp_path, names)
-    assert net.count(ur.WORMS_HOST) == 2 and net.count(ur.GBIF_HOST) == 0
+    with pytest.raises(ur.UpdateError, match=ur.WORMS_HOST):
+        worms_lookup(tmp_path, names)
+    assert net.count(ur.WORMS_HOST) == 2
     # 先前執行的紀錄不算進這次的上限; 已查的兩批有快取, 重跑只補第三批
     (tmp_path / "requests.log").write_text(f"{ur.WORMS_HOST}\t200\tt\tu\n" * 50, encoding="utf-8")
     monkeypatch.setattr(
         ur, "WORMS_SPEC", ur.SourceSpec(**{**ur.WORMS_SPEC.__dict__, "max_requests": 1})
     )
-    international(tmp_path, names)
+    worms_lookup(tmp_path, names)
     assert net.count(ur.WORMS_HOST) == 3
-
-
-def test_gbif_cap_stops_the_run_with_a_clear_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    net = Net(monkeypatch, {}, {})
-    monkeypatch.setattr(
-        ur, "GBIF_SPEC", ur.SourceSpec(**{**ur.GBIF_SPEC.__dict__, "max_requests": 3})
-    )
-    with pytest.raises(ur.UpdateError, match=ur.GBIF_HOST):
-        international(tmp_path, [f"Genus s{chr(97 + i)}" for i in range(10)])
-    assert net.count(ur.GBIF_HOST) == 3
 
 
 def test_worms_no_content_response_means_nothing_found(
@@ -1025,15 +1425,12 @@ def test_worms_no_content_response_means_nothing_found(
         def __init__(self) -> None:
             super().__init__({}, 204)
 
-    def urlopen(request, timeout=0):
-        return (
-            NoContent()
-            if ur.WORMS_HOST in request.full_url
-            else FakeResponse({"matchType": "NONE"})
-        )
+    def urlopen(_request, timeout=0):
+        del timeout
+        return NoContent()
 
     monkeypatch.setattr(ur.urllib.request, "urlopen", urlopen)
-    out, _ = international(tmp_path, ["Aa bb"])
+    out, _ = worms_lookup(tmp_path, ["Aa bb"])
     assert out["Aa bb"].status == ur.VERDICT_NONE
 
 
@@ -1046,7 +1443,7 @@ def test_malformed_worms_response_is_an_error_and_not_cached(
 
     monkeypatch.setattr(ur.urllib.request, "urlopen", one_group)
     with pytest.raises(ur.UpdateError):
-        international(tmp_path, ["Aa bb", "Cc dd"])  # 兩個名稱只回一組
+        worms_lookup(tmp_path, ["Aa bb", "Cc dd"])  # 兩個名稱只回一組
     assert not (tmp_path / "cache" / "worms.jsonl").exists()
 
 
@@ -1089,9 +1486,7 @@ def ref_lookup():
 
 
 def merge_ncbi(*nodes):
-    return ur.merge_reference(
-        ref_rows(), ref_lookup(), {}, ncbi_nodes=nodes, ncbi_source="N", **SRC
-    )
+    return merge(ref_rows(), ref_lookup(), ncbi_nodes=nodes, labels=ur.SourceLabels(ncbi="N"))
 
 
 def test_ncbi_synonym_is_added_when_matched_rows_are_the_same_species() -> None:
@@ -1100,7 +1495,7 @@ def test_ncbi_synonym_is_added_when_matched_rows_are_the_same_species() -> None:
     row = {r["Scientific_name"]: r for r in result.rows}["Aus new"]
     assert (row["Scientific_name_cn"], row["Family"], row["Family_cn"]) == ("甲魚", "Fam", "甲科")
     assert row["Habitat"] == row["Distribution"] == "" and row["Valid_name"] == ""
-    (change,) = [c for c in result.changes if c.name == "Aus new"]
+    (change,) = [c for c in result.changes if c.name == "Aus new" and c.column == ur.COL_WHOLE_ROW]
     assert (change.reason, change.source) == (ur.REASON_ADDED_NCBI, "N")
     assert result.stats["added_ncbi"] == 1
 
@@ -1132,9 +1527,7 @@ def test_ncbi_matched_rows_without_cn_or_family_are_not_used() -> None:
         dwca("1", "Aus bus", cn="", family="Fam"), dwca("2", "Dus eus", cn="乙魚", family="")
     )
     for matched in ("Aus bus", "Dus eus"):
-        result = ur.merge_reference(
-            old, lookup, {}, ncbi_nodes=[node(1, sci(matched), syn("Aus new"))], **SRC
-        )
+        result = merge(old, lookup, ncbi_nodes=[node(1, sci(matched), syn("Aus new"))])
         assert added_names(result) == set()
         assert [s[2] for s in result.skipped] == [ur.SKIP_NCBI_NO_CN]
 
@@ -1213,22 +1606,16 @@ def test_ncbi_name_in_two_nodes_is_added_once_if_consistent_and_skipped_if_not()
 def test_ncbi_added_rows_are_not_matched_against_by_other_nodes_in_the_same_run_unfairly() -> None:
     """已在表裡 (含 TaiCOL 新增) 的名稱不重複新增"""
     lookup = lookup_of(dwca("1", "Aus new", cn="甲魚", family="Fam"))
-    result = ur.merge_reference(
-        ref_rows(), lookup, {}, ncbi_nodes=[node(1, sci("Aus bus"), syn("Aus new"))], **SRC
-    )
+    result = merge(ref_rows(), lookup, ncbi_nodes=[node(1, sci("Aus bus"), syn("Aus new"))])
     assert added_names(result) == set() and result.stats["added_accepted"] == 1
 
 
-def test_ncbi_synonym_row_is_checked_internationally_like_any_other_row() -> None:
-    result = ur.merge_reference(
+def test_ncbi_synonym_row_goes_through_the_valid_name_rule_like_any_other_row() -> None:
+    result = merge(
         ref_rows(),
         ref_lookup(),
-        {},
         ncbi_nodes=[node(1, sci("Aus bus"), syn("Aus new"))],
-        verdicts_for=lambda names: {
-            n: verdict(ur.VERDICT_SYNONYM, "Aus bus") if n == "Aus new" else NONE for n in names
-        },
-        **SRC,
+        worms_for=worms({"Aus new": worms_verdict(ur.VERDICT_SYNONYM, "Aus bus")}),
     )
     assert cell(result, "Aus new", "Valid_name") == "Aus bus"
 
@@ -1261,45 +1648,10 @@ def test_read_ncbi_names_keeps_every_name_of_the_requested_nodes(tmp_path: Path)
     ]
 
 
-# --- about 工作表 ---
-
-
-def test_about_notes_state_each_columns_source_and_that_habitat_is_not_updated() -> None:
-    archive = ur.TaicolArchive([], "1.2", "2026-01-01")
-    notes = dict(
-        ur._source_notes(
-            archive,
-            "2026-12-01",
-            "TaiCOL API",
-            {"a": verdict(ur.VERDICT_ACCEPTED), "b": verdict(ur.VERDICT_NONE)},
-        )
-    )
-    assert {
-        "source_Scientific_name_cn",
-        "source_Family",
-        "source_Valid_name",
-        "source_Habitat_Distribution",
-    } <= set(notes)
-    assert "v1.2" in notes["source_Scientific_name_cn"]
-    assert "WoRMS" in notes["source_Valid_name"] and "2026-12-12" in notes["source_Valid_name"]
-    assert "2024" in notes["source_Habitat_Distribution"]
-
-
-def test_merge_with_international_verdicts_is_deterministic() -> None:
-    lookup = synonym_lookup()
-    old = [old_row("Old name", Valid_name="Zed y"), old_row("Only old", Valid_name="Q r")]
-    verdicts = {"Old name": verdict(ur.VERDICT_SYNONYM, "New name")}
-    first, second = merge_with(old, lookup, verdicts), merge_with(old, lookup, verdicts)
-    assert first.rows == second.rows and first.changes == second.changes
-    assert first.review == second.review
-
-
 def test_ncbi_synonym_is_not_added_when_the_matched_row_is_only_in_the_old_table() -> None:
     """舊表獨有的列科可能是錯的 (例: 把比目魚放進舌鰨科): 不能拿來複製"""
     old = [old_row("Aus bus", Scientific_name_cn="甲魚", Family="Wrong")]
-    result = ur.merge_reference(
-        old, ur.Lookup(), {}, ncbi_nodes=[node(1, sci("Aus bus"), syn("Aus new"))], **SRC
-    )
+    result = merge(old, ur.Lookup(), ncbi_nodes=[node(1, sci("Aus bus"), syn("Aus new"))])
     assert added_names(result) == set() and result.stats["added_ncbi"] == 0
     (item,) = result.skipped
     assert (item[1], item[2]) == ("Aus new", ur.SKIP_NCBI_NOT_IN_TAICOL)
@@ -1313,59 +1665,11 @@ def test_ncbi_synonym_is_not_added_if_any_matched_row_is_only_in_the_old_table()
         old_row("Aus old", Scientific_name_cn="甲魚", Family="Fam"),
     ]
     lookup = lookup_of(dwca("1", "Aus bus", cn="甲魚", family="Fam"))
-    result = ur.merge_reference(
-        old,
-        lookup,
-        {},
-        ncbi_nodes=[node(1, sci("Aus bus"), syn("Aus old"), syn("Aus new"))],
-        **SRC,
+    result = merge(
+        old, lookup, ncbi_nodes=[node(1, sci("Aus bus"), syn("Aus old"), syn("Aus new"))]
     )
     assert added_names(result) == set()
     assert [s[2] for s in result.skipped] == [ur.SKIP_NCBI_NOT_IN_TAICOL]
-
-
-# --- 科與 NCBI 不同 (只列出) ---
-
-
-def family_review(result) -> dict[str, ur.ReviewItem]:
-    return {r.name: r for r in result.review if r.kind == ur.DIFF_FAMILY_NCBI}
-
-
-def test_family_differing_from_ncbi_is_listed_with_both_families_and_not_changed() -> None:
-    old = [
-        old_row("Aus bus", Family="Fam", Scientific_name_cn="甲"),
-        old_row("Aus same", Family="FamN"),
-        old_row("Aus two", Family="Fam"),
-        old_row("Old only", Family="Wrong"),
-        old_row("Nogenus x", Family="Fam"),
-    ]
-    lookup = lookup_of(
-        dwca("1", "Aus bus", cn="甲", family="Fam"), dwca("2", "Aus two", cn="乙", family="Fam")
-    )
-    result = ur.merge_reference(old, lookup, {}, genus_family={"Aus": "FamN", "Old": "FamO"}, **SRC)
-    items = family_review(result)
-    assert set(items) == {"Aus bus", "Aus two", "Old only"}  # 同科的與 NCBI 查無該屬的不列
-    assert items["Aus bus"].note == "Family=Fam; NCBI=FamN"
-    assert items["Old only"].note == "Family=Wrong; NCBI=FamO"
-    assert cell(result, "Aus bus", "Family") == "Fam"  # 不自動改
-    assert cell(result, "Old only", "Family") == "Wrong"
-    stats = result.stats
-    assert stats["family_ncbi_diff"] == 3
-    assert (stats["family_ncbi_diff_taicol"], stats["family_ncbi_diff_source_missing"]) == (2, 1)
-
-
-def test_family_vs_ncbi_is_not_checked_without_a_genus_table() -> None:
-    result = merge([old_row("Aus bus", Family="Fam")], ur.Lookup())
-    assert not family_review(result) and result.stats["family_ncbi_diff"] == 0
-
-
-def test_family_ncbi_difference_counts_appear_in_the_summary() -> None:
-    keys = {key for key, _ in ur.SUMMARY_LINES}
-    assert {
-        "family_ncbi_diff",
-        "family_ncbi_diff_taicol",
-        "family_ncbi_diff_source_missing",
-    } <= keys
 
 
 def test_ncbi_synonym_is_not_added_when_the_ncbi_family_differs_from_the_matched_rows() -> None:
@@ -1376,10 +1680,9 @@ def test_ncbi_synonym_is_not_added_when_the_ncbi_family_differs_from_the_matched
     ]
     lookup = lookup_of(dwca("1", "Pleuronectes bilineatus", cn="雙線鬚鰨", family="Cynoglossidae"))
     for ncbi_family in ("Pleuronectidae", ""):  # 科不同; 節點找不到科
-        result = ur.merge_reference(
+        result = merge(
             old,
             lookup,
-            {},
             ncbi_nodes=[
                 node(
                     1,
@@ -1388,12 +1691,10 @@ def test_ncbi_synonym_is_not_added_when_the_ncbi_family_differs_from_the_matched
                     family=ncbi_family,
                 )
             ],
-            **SRC,
         )
         assert "Lepidopsetta bilineata" not in {r["Scientific_name"] for r in result.rows}
         (item,) = result.skipped
         assert (item[1], item[2]) == ("Lepidopsetta bilineata", ur.SKIP_NCBI_FAMILY)
-        assert item[2] == ur.DIFF_FAMILY_NCBI
         assert f"Family=Cynoglossidae; NCBI={ncbi_family}" in item[3]
         assert result.stats["ncbi_skipped_family"] == 1 == result.stats["ncbi_skipped"]
 
