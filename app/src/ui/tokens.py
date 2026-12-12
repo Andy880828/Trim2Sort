@@ -182,3 +182,151 @@ ANALYSIS_MOTION_MS = {
 BREATHE_MIN_OPACITY = 0.65  # 呼吸時最低不透明度
 PROGRESS_STEPS = 1000  # 進度條內部刻度 (比例乘上它)
 STEP_NOW_EDGE_WARN = WARNING  # 取消等待時, 目前步驟的外框色
+
+# =====================================================================
+# 第二版介面 (規格 §4): 元件只用下面的語意名稱; 不假設背景是淺色 (側邊欄可能是深色)。
+# 與上方舊 token 並存; 舊介面移除後再清掉舊的。
+# =====================================================================
+TEXT_FAINT = "#686D77"  # 群組標題、表頭、提示回饋、未到步驟; 白 5.2:1
+SEPARATOR = "#E3E4E8"  # 列分隔、里程碑未完成軌道、每樣本未到格 (裝飾)
+CONTROL_EDGE = "#C4C7CE"  # 小按鈕框、未到里程碑框、捲軸 (裝飾; 按鈕靠文字辨識)
+INPUT_EDGE = "#8C94A3"  # 可編輯欄位 hover 框; 白 3.05:1 (非文字 3:1)
+SEG_TRACK = "#E4E5E9"  # 分段控制底、模式膠囊底; INK 14.2:1
+SEG_HOVER = "#EAEBEE"  # 分段控制未選項 hover 底
+HOVER = "#F0F1F3"  # 次要鈕、ghost、選單項、結果列 hover 底
+PRESS = "#E6E7EB"  # 同上 pressed 底
+DISABLED_FILL = "#E8E9EC"  # 主要按鈕停用底
+BUBBLE = "#FFF3BF"  # 對話泡泡、目前里程碑光暈; INK 16.1:1
+CARD_BG = SURFACE  # 卡片、底部列、選單、Log 的底
+EDGE_LINE = "#DADBE0"  # 頂端列、底部列、Log 面板的 1px 邊線 (裝飾)
+MENU_EDGE = SEPARATOR  # 選單外框
+
+# 小魚專用顏色 (只在 paint.py 的預設向量小魚內使用)
+FISH_LINE = "#1D1E22"  # 外框線與瞳孔
+FISH_BODY = "#FFD60A"  # 身體
+FISH_BELLY = "#FFF1A8"  # 肚子
+FISH_FIN = "#F5B700"  # 鰭
+FISH_BLUSH = "#FF9E8A"  # 腮紅 (繪製時 43% 不透明)
+FISH_BUBBLE = "#7FB8A8"  # 吐出的泡泡
+
+
+class Shadow(NamedTuple):
+    """靜態柔和陰影 (paint.soft_shadow): 層數、往下偏移、疊起來的總不透明度 (0-255)"""
+
+    layers: int
+    dy: float
+    alpha: int
+
+
+SHADOW_RGB = (21, 23, 28)  # 陰影色 = INK
+SHADOW = {
+    "card": Shadow(8, 1, 18),  # 分組卡片、進度卡、結果卡
+    "seg": Shadow(4, 1, 34),  # 分段控制選取塊
+    "menu": Shadow(14, 4, 46),  # 選單
+    "dialog": Shadow(20, 8, 60),  # 對話框
+}
+
+TYPE.update(
+    {
+        "caption": TypeStyle(12, 600, 16),  # 群組標題
+        "label": TypeStyle(13, 600, 20),  # 列標題
+        "small_btn": TypeStyle(12, 600, 16),  # 小按鈕
+        "primary": TypeStyle(14, 700, 20),  # 主要按鈕
+        "title": TypeStyle(17, 700, 24),  # 進度卡步驟名
+        "bubble": TypeStyle(13, 600, 20),  # 泡泡
+        "step_label": TypeStyle(11, 400, 16),  # 里程碑標籤 (目前步驟 700)
+        "menu_title": TypeStyle(13, 600, 18),  # 選單項標題
+        "menu_sub": TypeStyle(12, 400, 16),  # 選單項副標
+    }
+)
+
+RADIUS.update(
+    {
+        "card": 12,  # 卡片
+        "dialog": 14,  # 對話框
+        "menu": 10,  # 選單
+        "banner": 10,  # 橫幅
+        "button": 8,  # 主要、次要、ghost、圖示鈕
+        "small": 7,  # 小按鈕、欄位
+        "seg": 8,  # 分段控制外框
+        "seg_block": 6,  # 分段控制選取塊
+        "bubble": 12,  # 泡泡
+        "pill": 12,  # 模式膠囊
+        "path": 6,  # 路徑欄 hover 框
+        "menu_item": 6,  # 選單項 hover 底
+    }
+)
+
+SIZE.update(
+    {
+        "btn_h": 36,  # 主要、次要、ghost 按鈕高
+        "btn_secondary_min_w": 96,  # 次要按鈕最小寬
+        "btn_small_h": 28,  # 小按鈕高
+        "btn_pad": 16,  # 次要按鈕左右內距 (寬 = 文字 + 2 倍)
+        "btn_primary_pad": 20,  # 主要按鈕左右內距
+        "btn_small_pad": 12,  # 小按鈕左右內距
+        "ghost_pad": 10,  # ghost 按鈕左右內距
+        "ghost_gap": 6,  # ghost 圖示與文字間距
+        "icon_btn": 32,  # 頂端列圖示鈕邊長
+        "seg_track_h": 30,  # 分段控制高
+        "seg_pad": 2,  # 分段控制選取塊內縮
+        "seg_min_w": 200,  # 分段控制最小寬
+        "seg_extra_w": 48,  # 分段控制寬 = 項數 * 最長標籤 + 這個值
+        "bubble_pad_x": 12,  # 泡泡左右內距
+        "bubble_pad_y": 8,  # 泡泡上下內距
+        "bubble_tail": 7,  # 泡泡尾巴長
+        "bubble_max_lines": 2,  # 泡泡最多行數
+        "menu_pad": 6,  # 選單內縮 (項目與外框間)
+        "menu_item_h": 32,  # 單行選單項高
+        "menu_item_h2": 46,  # 兩行選單項高
+        "menu_text_x": 36,  # 選單項文字左內距 (勾在 x 12)
+        "menu_check_x": 12,  # 選單勾的 x
+        "menu_min_w": 160,  # 選單最小寬
+        "menu_sep_h": 9,  # 選單分隔線占高
+        "menu_note_h": 22,  # 選單底部說明一行高
+        "path_min_w": 110,  # 路徑值最小寬
+        "path_h": 28,  # 路徑欄高
+        "fish_hero": 84,  # 空白狀態大插圖
+        "fish_card": 64,  # 進度卡
+        "fish_card_compact": 56,  # 進度卡 (緊湊)
+        "fish_row": 56,  # 小魚列、結果摘要
+        "fish_row_compact": 44,  # 小魚列 (緊湊)
+        "fish_gap": 18,  # 小魚右緣到泡泡
+        "fish_no_extras_below": 40,  # 小魚寬低於此值不畫泡泡與星星
+        "banner_h": 44,  # 橫幅單行高
+        "badge_d": 20,  # 步驟編號圓直徑
+        "cell_h": 8,  # 每樣本格高
+        "cell_gap": 4,  # 每樣本格間距
+        "cell_max": 24,  # 超過此樣本數改成連續進度條
+        "scrollbar_w2": 6,  # 第二版捲軸寬
+        "row_text_x": 48,  # 卡片內標題左緣 (卡片左緣 + 此值); 列分隔線也從這裡畫起
+    }
+)
+
+BADGE_FONT_RATIO = 0.55  # 編號圓數字字級 = 直徑 * 此值
+
+# 里程碑 (規格 §5)
+MILESTONE = {
+    "done_r": 13,  # 完成: 實心半徑
+    "now_r": 15,  # 目前: 黃圓半徑
+    "halo_r": 21,  # 目前: 光暈半徑 (也是首尾圓心內縮)
+    "todo_r": 12.5,  # 未到: 半徑
+    "track": 4,  # 軌道粗
+    "label_gap": 22,  # 標籤到圓心
+    "height": 64,  # 區塊高
+}
+
+MOTION_MS.update(
+    {
+        "bubble": 200,  # 泡泡換句 (淡出 + 淡入)
+        "fish": 160,  # 小魚換神情
+        "segment": 180,  # 分段控制選取塊滑動
+        "menu_in": 120,  # 選單出現
+        "menu_out": 80,  # 選單關閉
+        "tick_forward": 160,  # 步驟前進: 勾放大
+        "track_fill": 240,  # 步驟前進: 軌道填滿、總進度線、每樣本格換色
+        "halo": 1600,  # 光暈呼吸一個來回
+    }
+)
+MENU_SCALE_FROM = 0.97  # 選單出現的起始縮放
+HALO_MIN_OPACITY = 0.4  # 光暈呼吸最低不透明度

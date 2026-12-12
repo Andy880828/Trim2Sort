@@ -32,6 +32,9 @@ def bezier(x1: float, y1: float, x2: float, y2: float) -> QEasingCurve:
 EASE_OUT = bezier(0.23, 1, 0.32, 1)  # 出現與進度: 快速到位
 EASE_IN_OUT = bezier(0.77, 0, 0.175, 1)  # 呼吸
 EASE = bezier(0.25, 0.1, 0.25, 1)  # 顏色插值
+OUT_CUBIC = QEasingCurve(QEasingCurve.Type.OutCubic)  # 第二版: 換句、換神情、選取塊、選單
+IN_OUT_SINE = QEasingCurve(QEasingCurve.Type.InOutSine)  # 第二版: 光暈呼吸
+LINEAR = QEasingCurve(QEasingCurve.Type.Linear)  # 第二版: 主要按鈕 hover 換色
 
 # SystemParametersInfoW 的 SPI_GETCLIENTAREAANIMATION
 _SPI_GETCLIENTAREAANIMATION = 0x1042
@@ -71,6 +74,15 @@ def font(role: str) -> QFont:
     result.setPixelSize(style.px)
     # 600 字重: 實測自繪 (QPainter) 與 QSS 的筆畫墨量相同 (中英文都是, 見 tests/test_ui_shell.py), 不需特別處理
     result.setWeight(QFont.Weight(style.weight))
+    return result
+
+
+def font_px(px: int, weight: int = 400, mono: bool = False) -> QFont:
+    """依像素大小與粗細建立字型 (自繪元件、paint.py 用); mono=True 用等寬字型"""
+    result = QFont()
+    result.setFamilies(MONO_FAMILIES if mono else UI_FAMILIES)
+    result.setPixelSize(px)
+    result.setWeight(QFont.Weight(weight))
     return result
 
 
@@ -221,6 +233,13 @@ QLineEdit:hover, QComboBox:hover {{ border-color: {t.INK}; }}
 QLineEdit:focus, QComboBox:focus {{ border: {focus}px solid {t.FOCUS}; padding: 0 {t.SPACE["md"] - 2 - focus}px; }}
 QLineEdit[error="true"], QComboBox[error="true"] {{ border-color: {t.ERROR}; }}
 QLineEdit[error="true"]:focus, QComboBox[error="true"]:focus {{ border-color: {t.ERROR}; }}
+/* path field (PathField): painted by hand unless focused; QSS only styles the focused edit */
+QLineEdit[role="path"] {{ background: transparent; color: {t.TEXT_MUTED}; border: {border}px solid transparent;
+    border-radius: {RADIUS["path"]}px; padding: 0 {t.SPACE["xs"]}px; {_font("small")} }}
+QLineEdit[role="path"]:hover {{ border-color: transparent; }}
+QLineEdit[role="path"]:focus {{ background: {t.SURFACE}; color: {t.INK}; border: {focus}px solid {t.FOCUS};
+    padding: 0 {t.SPACE["xs"] - 1}px; }}
+QLineEdit[role="path"][error="true"]:focus {{ border-color: {t.ERROR}; }}
 QLineEdit:disabled, QComboBox:disabled {{ background: {t.BG}; color: {t.TEXT_MUTED}; border-color: {t.BORDER_SUBTLE}; }}
 QLineEdit:read-only {{ background: {t.BG}; color: {t.TEXT_MUTED}; border-color: {t.BORDER_SUBTLE}; }}
 QComboBox::drop-down {{ border: none; width: {SIZE["field_h"] - 8}px; }}
@@ -230,12 +249,12 @@ QComboBox QAbstractItemView {{ background: {t.SURFACE}; border: {border}px solid
     selection-background-color: {t.SELECTION_BG}; selection-color: {t.INK}; }}
 
 /* banner */
-QFrame#Banner {{ border: {border}px solid {t.BORDER_SUBTLE}; border-radius: {r}px; background: {t.SURFACE}; }}
+QFrame#Banner {{ border: {border}px solid {t.BORDER_SUBTLE}; border-radius: {RADIUS["banner"]}px; background: {t.SURFACE}; }}
 QFrame#Banner[kind="warning"] {{ background: {t.WARNING_BG}; border-color: {t.WARNING_EDGE}; }}
 QFrame#Banner[kind="error"] {{ background: {t.ERROR_BG}; border-color: {t.ERROR_EDGE}; }}
 QFrame#Banner QLabel {{ background: transparent; }}
-QFrame#Banner[kind="warning"] QLabel[role="title"] {{ color: {t.WARNING}; {_font("section")} }}
-QFrame#Banner[kind="error"] QLabel[role="title"] {{ color: {t.ERROR}; {_font("section")} }}
+QFrame#Banner[kind="warning"] QLabel[role="title"] {{ color: {t.WARNING}; {_font("section")} font-weight: 700; }}
+QFrame#Banner[kind="error"] QLabel[role="title"] {{ color: {t.ERROR}; {_font("section")} font-weight: 700; }}
 QFrame#Banner QPushButton[role="text"] {{ min-height: {SIZE["banner_link_h"]}px; }}
 QFrame#Banner QPlainTextEdit {{ background: {t.SURFACE}; border: {border}px solid {t.BORDER_SUBTLE}; }}
 
