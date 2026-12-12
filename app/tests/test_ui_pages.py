@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from src.ngs import AnalysisReport, NGSRequest, Sample, SampleOutcome, SampleStatus
 from src.sanger import SangerReport
-from src.ui import analysis, ngs_page, sanger_page
+from src.ui import analysis, main_window, ngs_page, sanger_page
 from src.ui.analysis import (
     ActionBar,
     BarMode,
@@ -1406,6 +1406,214 @@ def test_dropped_folder_fills_the_row_and_validates(
     assert not reject.isAccepted()
     assert ngs.samples_row.feedback_text == "找到 3 個樣本"
     assert all(row.acceptDrops() for row in ngs.rows().values())
+
+
+# --- 蝦虎的句子與底部列同步 (任何方式改欄位都一樣) ---
+
+
+def assert_say_matches_bar(page: NgsPage, said: list[Say]) -> None:
+    """底部列是「可以開始」時蝦虎說 ready-1; 發過的 say_changed 最後一次要等於現在的句子"""
+    assert page.action.mode is BarMode.READY
+    assert page.say().line_id == "ready-1"
+    assert said and said[-1] == page.say(), "欄位改了但 say_changed 沒有把新句子發出去"
+
+
+def watch_say(page: NgsPage) -> list[Say]:
+    said: list[Say] = []
+    page.say_changed.connect(lambda: said.append(page.say()))
+    return said
+
+
+def drop_folder(row: StepRow, folder: Path) -> None:
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(folder))])
+    row.dropEvent(
+        QDropEvent(
+            QPointF(10, 10),
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+    )
+
+
+def test_say_follows_state_restored_from_ui_state(
+    app: QApplication, state_file: Path, shell: FakeShell, folders: dict[str, str]
+) -> None:
+    Path(folders["outputs"]).mkdir(parents=True)
+    ui_state.save_state(
+        "ngs",
+        {
+            "database_path": folders["database_dir"],
+            "database_selector": folders["database"],
+            "samples_path": folders["samples"],
+            "outputs_path": folders["outputs"],
+        },
+    )
+    page = NgsPage(shell)  # type: ignore[arg-type]
+    page.show()
+    try:
+        assert page.action.mode is BarMode.READY
+        assert page.say().line_id == "ready-1"
+    finally:
+        page.close()
+
+
+def test_say_follows_committed_path_field(ngs: NgsPage, folders: dict[str, str]) -> None:
+    ngs.fill(
+        samples=folders["samples"],
+        database_dir=folders["database_dir"],
+        database=folders["database"],
+    )
+    Path(folders["outputs"]).mkdir(parents=True)
+    assert ngs.say().line_id == "half-4"
+    said = watch_say(ngs)
+    field_ = ngs.outputs_row.path_field
+    assert field_ is not None
+    field_.setText(folders["outputs"])
+    QTest.keyClick(field_, Qt.Key.Key_Return)  # Enter: 發 committed
+    assert_say_matches_bar(ngs, said)
+    # 改成不存在的資料夾: 不再是「可以開始」, 句子要跟著離開 ready-1
+    field_.setText(str(Path(folders["outputs"]).parent / "nope" / "x"))
+    QTest.keyClick(field_, Qt.Key.Key_Return)
+    assert ngs.action.mode is not BarMode.READY
+    assert ngs.say().line_id != "ready-1" and said[-1] == ngs.say()
+
+
+def test_say_follows_browse_button(
+    ngs: NgsPage, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ngs.fill(
+        samples=folders["samples"],
+        database_dir=folders["database_dir"],
+        database=folders["database"],
+    )
+    Path(folders["outputs"]).mkdir(parents=True)
+    said = watch_say(ngs)
+    monkeypatch.setattr(StepRow, "browse_folder", lambda _self, _title: folders["outputs"])
+    button = ngs.outputs_row.browse_button
+    assert button is not None
+    button.click()
+    assert_say_matches_bar(ngs, said)
+
+
+def test_say_follows_dropped_folder(ngs: NgsPage, folders: dict[str, str]) -> None:
+    ngs.fill(
+        samples=folders["samples"],
+        database_dir=folders["database_dir"],
+        database=folders["database"],
+    )
+    Path(folders["outputs"]).mkdir(parents=True)
+    said = watch_say(ngs)
+    drop_folder(ngs.outputs_row, Path(folders["outputs"]))
+    assert_say_matches_bar(ngs, said)
+
+
+def test_rail_say_matches_page_after_startup_restore(
+    app: QApplication,
+    state_file: Path,
+    folders: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """主視窗在頁面還原欄位之後才接上訊號: 側邊欄的句子仍要是 ready-1, 不停在空白狀態的句子"""
+    Path(folders["outputs"]).mkdir(parents=True)
+    ui_state.save_state(
+        "ngs",
+        {
+            "database_path": folders["database_dir"],
+            "database_selector": folders["database"],
+            "samples_path": folders["samples"],
+            "outputs_path": folders["outputs"],
+        },
+    )
+    monkeypatch.setattr(main_window, "find_latest_ref_file", lambda: "")
+    window = main_window.MainWindow()
+    window.setGeometry(20, 20, 1040, 660)
+    window.show()
+    try:
+        page = window.pages["ngs"]
+        assert isinstance(page, NgsPage) and page.action.mode is BarMode.READY
+        say = window.rail.companion.say
+        assert say is not None and say.text == page.say().text
+        assert page.say().line_id == "ready-1"
+    finally:
+        window._rebuilding = True
+        window.close()
+
+
+# --- 內容欄: 頁面、標頭、底部列同一組左右緣 ---
+
+
+def column_edges(window: main_window.MainWindow) -> dict[str, tuple[int, int]]:
+    """頁面、標頭、底部列在主視窗座標的 (左緣, 寬)"""
+    page = window.page
+    origin = window.work.mapTo(window, window.work.rect().topLeft()).x()
+    margins = window.bottom._layout.contentsMargins()
+    return {
+        "page": (page.mapTo(window, page.rect().topLeft()).x(), page.width()),
+        "header": (origin + window.header._x0, window.header._width),
+        "bottom": (
+            origin + margins.left(),
+            window.bottom.width() - margins.left() - margins.right(),
+        ),
+    }
+
+
+@pytest.fixture
+def real_window(
+    app: QApplication, state_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[main_window.MainWindow]:
+    monkeypatch.setattr(main_window, "find_latest_ref_file", lambda: "")
+    window = main_window.MainWindow()
+    window.setGeometry(20, 20, 1040, 660)
+    window.show()
+    yield window
+    window._rebuilding = True
+    window.close()
+
+
+def test_column_is_the_same_for_page_header_and_bar_in_every_state(
+    real_window: main_window.MainWindow, folders: dict[str, str], tmp_path: Path
+) -> None:
+    """欄位填好、路徑很長、換頁、結果分頁: 內容欄都是 min(欄寬, 工作區 - 48) 且三者左右緣相同
+
+    不處理事件就直接量 (和直接截圖一樣): 欄寬要在排版時現算, 不能靠還沒送達的 resize 事件。
+    """
+    window = real_window
+    work = window.work.width()
+    expect = {"analysis": min(SIZE["col_form"], work - 2 * SIZE["col_margin"])}
+    expect["results"] = min(SIZE["col_wide"], work - 2 * SIZE["col_margin"])
+
+    def check(tab: str) -> None:
+        edges = column_edges(window)
+        assert len({*edges.values()}) == 1, edges
+        assert edges["page"][1] == expect[tab], (tab, edges)
+
+    ngs = window.pages["ngs"]
+    assert isinstance(ngs, NgsPage)
+    check("analysis")  # 空白
+    long_dir = tmp_path / ("a_very_long_folder_name_" * 8) / "out"
+    long_dir.mkdir(parents=True)
+    ngs.fill(**{**folders, "outputs": str(long_dir)})
+    window.grab()
+    check("analysis")  # 填好、輸出路徑很長 (只能被中段省略, 不可撐開欄)
+    assert ngs.outputs_row.path_field is not None and ngs.outputs_row.path_field.is_elided()
+    ngs.results.show_ngs_report(fake_report(tmp_path), 5.0)
+    ngs.set_current_tab(TAB_RESULTS)
+    window.grab()
+    check("results")
+    ngs.set_current_tab(TAB_ANALYSIS)
+    window.select_mode("sanger")
+    window.grab()
+    check("analysis")
+    sanger = window.pages["sanger"]
+    assert isinstance(sanger, SangerPage)
+    sanger.results.show_sanger_report(SangerReport(2, 2, (), tmp_path / "a.xlsx", None, ()), 3.0)
+    sanger.set_current_tab(TAB_RESULTS)
+    window.grab()
+    check("results")
 
 
 ALLOWED_TOOLTIP_OWNERS = (PathField, RefRow)

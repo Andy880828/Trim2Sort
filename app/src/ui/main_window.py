@@ -41,6 +41,8 @@ from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QHBoxLayout,
+    QLayout,
+    QLayoutItem,
     QMainWindow,
     QMessageBox,
     QScrollArea,
@@ -81,6 +83,7 @@ from src.utils.tools import (
     format_outdated_warning,
     format_problems,
     get_app_version,
+    get_version_number,
     get_window_title,
     load_registry,
 )
@@ -365,20 +368,56 @@ class BottomBar(QWidget):
             )
 
 
-class ColumnHost(QWidget):
-    """捲動內容的容器: 頁面寬 = 內容欄寬、水平置中、頂端對齊
+class _ColumnLayout(QLayout):
+    """單一子元件的版面: 寬 = 內容欄寬、水平置中、高度填滿
 
-    用左右邊距把頁面擠成內容欄寬 (邊距隨容器寬度改變), 不用固定寬: 固定寬會把容器的最小寬撐住,
-    視窗縮小時容器縮不回來。
+    欄寬在每次排版時依「拿到的矩形寬」現算, 不靠 resize 事件先去改邊距: 事件還沒送達
+    (剛建立、尚未進事件迴圈就截圖) 時, 用事件算的邊距會是舊的, 欄位會比標頭與底部列寬。
+    最小寬只算子元件自己的最小寬, 不讓路徑之類的長內容撐住容器。
     """
+
+    def __init__(self, host: "ColumnHost") -> None:
+        super().__init__(host)
+        self._host = host
+        self._item: QLayoutItem | None = None
+
+    def addItem(self, item: QLayoutItem) -> None:
+        self._item = item
+
+    def count(self) -> int:
+        return 0 if self._item is None else 1
+
+    def itemAt(self, index: int) -> QLayoutItem | None:
+        return self._item if index == 0 else None
+
+    def takeAt(self, index: int) -> QLayoutItem | None:
+        item, self._item = (self._item, None) if index == 0 else (None, self._item)
+        return item
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSize() if self._item is None else self._item.sizeHint()
+
+    def minimumSize(self) -> QSize:
+        return QSize(0, 0) if self._item is None else self._item.minimumSize()
+
+    def setGeometry(self, rect: QRect) -> None:
+        super().setGeometry(rect)
+        if self._item is None:
+            return
+        width = self._host.column_width(rect.width())
+        self._item.setGeometry(
+            QRect(rect.x() + (rect.width() - width) // 2, rect.y(), width, rect.height())
+        )
+
+
+class ColumnHost(QWidget):
+    """捲動內容的容器: 頁面寬 = 內容欄寬、水平置中、頂端對齊 (排版見 _ColumnLayout)"""
 
     def __init__(self, page: AnalysisPageBase) -> None:
         super().__init__()
         self.page = page
-        self._row = QHBoxLayout(self)
-        self._row.setSpacing(0)
-        self._row.addWidget(page)
-        self.refit()
+        self._layout = _ColumnLayout(self)
+        self._layout.addWidget(page)
 
     def column_width(self, available: int | None = None) -> int:
         """內容欄寬: min(頁面要的寬, 可用寬 - 2 * 欄邊距)"""
@@ -386,15 +425,8 @@ class ColumnHost(QWidget):
         return max(0, min(self.page.content_width(), width - 2 * SIZE["col_margin"]))
 
     def refit(self) -> None:
-        """容器寬或頁面要的寬改變時, 重算左右邊距"""
-        margin = (
-            (self.width() - self.column_width()) // 2 if self.width() > 0 else SIZE["col_margin"]
-        )
-        self._row.setContentsMargins(margin, 0, margin, 0)
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self.refit()
+        """頁面要的寬改變時 (分頁切換) 重新排版"""
+        self._layout.invalidate()
 
 
 class PageScroll(QScrollArea):
@@ -793,8 +825,9 @@ class MainWindow(QMainWindow):
         return self._startup is None or all(s.ok for s in self._startup.tool_statuses)
 
     def _refresh_footer(self) -> None:
-        version = self._startup.app_version.version if self._startup else None
-        text = f"v{version}" if version else "Trim2Sort"
+        # 版本號直接讀 pyproject.toml: 啟動檢查還沒跑完 (_startup 是 None) 時也要顯示版本
+        version = get_version_number()
+        text = f"v{version}" if version else tr("版本號查不到")
         self.rail.set_version(text, tokens.SUCCESS if self._tools_ok() else tokens.ERROR)
 
     def _show_menu(self, menu: PopupMenu, anchor: QWidget, align: str) -> None:

@@ -931,12 +931,12 @@ def get_version_label() -> str:
 
 def get_window_title(name: str) -> str:
     """視窗標題: 名稱加上版本號 (只有 vX.Y.Z, 不含 commit); 讀不到版本號時只回傳名稱"""
-    version = _get_version_number()
+    version = get_version_number()
     return f"{name} v{version}" if version else name
 
 
 @lru_cache(maxsize=1)
-def _get_version_number() -> str | None:
+def get_version_number() -> str | None:
     """pyproject.toml 的版本號 (執行期間不會變, 只讀一次)"""
     return read_project_version()
 

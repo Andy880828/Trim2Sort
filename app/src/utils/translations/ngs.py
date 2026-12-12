@@ -28,7 +28,6 @@ NGS: dict[str, str] = {
     ", 另有 {extra} 個問題": ", plus {extra} more problems",
     "無法讀取樣本資料夾: {error}": "Cannot read the samples folder: {error}",
     # 開始 / 取消 / 結束分析
-    "取消中: 本步驟結束後停止": "Cancelling: stops after this step",
     "資料夾不存在": "Folder not found",
     "樣本檔案無法配對": "Sample files cannot be paired",
     "工具檢查失敗": "Tool check failed",
@@ -44,11 +43,6 @@ NGS: dict[str, str] = {
     "資料庫": "Database",
     "中文名對照表 (ref)": "Chinese name table (ref)",
     "未設定": "Not set",
-    "開始分析 {count} 個樣本": "Analyzing {count} samples",
-    "分析失敗": "Analysis failed",
-    "已取消。輸出資料夾內是未完成的中間檔, 請勿使用。": (
-        "Cancelled. Output files are incomplete; do not use them."
-    ),
     # 樣本配對
     "資料夾內沒有序列檔 (支援的副檔名: {suffixes})。": (
         "No sequence files in the folder (supported extensions: {suffixes})."

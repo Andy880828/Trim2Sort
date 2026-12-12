@@ -1,4 +1,5 @@
 """英文翻譯: 結果分頁 (src/ui/results_view.py)"""
+# ruff: noqa: RUF001
 
 RESULTS: dict[str, str] = {
     "{total} 個樣本": "{total} samples",

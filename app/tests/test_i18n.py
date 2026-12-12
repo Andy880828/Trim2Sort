@@ -23,7 +23,14 @@ MARKERS = {"tr", "N_"}
 # 不需要翻譯的中文字串: (檔案, 字串) → 理由。每一筆都必須真的存在於原始碼 (見 test_allowlist_has_no_dead_entries)。
 ALLOWLIST: dict[tuple[str, str], str] = {
     ("src/utils/i18n.py", "中文"): "語言切換按鈕上的語言名稱, 兩種語言下都顯示原文",
-}
+    **{
+        ("scripts/ui_preview.py", name): "截圖用的示意資料: 魚種中文名 (資料, 不是介面文字)"
+        for name in (
+            "長鰭鰤", "大鱗鮻", "眼眶魚", "褐臭肚魚", "渡瀨眶燈魚", "杜氏鰤", "壯體美銀漢魚",
+            "大斑裸胸鯙", "厚唇光唇魚", "何氏棘䰾", "高身白甲魚",
+        )
+    },
+}  # fmt: skip
 
 
 def _source_files() -> list[Path]:
@@ -194,12 +201,11 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QComboBox, QGroupBox, QLabel, QLineEdit,
-    QPlainTextEdit, QStatusBar, QTabBar, QTextBrowser, QTextEdit, QWidget,
+    QPlainTextEdit, QTabBar, QTextBrowser, QTextEdit, QWidget,
 )
 
-from src.ui.analysis import PipelineStrip
+from src.ui import paint
 from src.ui.doc_viewer import DocViewer
-from src.ui.rail import ModeItem
 from src.ui.theme import apply_theme
 from src.utils import i18n, ui_state
 
@@ -217,6 +223,19 @@ class _MissingCollector(logging.Handler):
 
 
 logging.getLogger().addHandler(_MissingCollector())
+
+# 自繪的元件 (側邊欄項目、步驟列、進度面板、底部列、結果表...) 的字都經 paint.draw_text:
+# 攔下它就能掃到畫在畫面上、但不是 QLabel / QAbstractButton 文字的內容
+painted = []
+_draw_text = paint.draw_text
+
+
+def _spy_draw_text(painter, x, y, text, *args, **kwargs):
+    painted.append(text)
+    return _draw_text(painter, x, y, text, *args, **kwargs)
+
+
+paint.draw_text = _spy_draw_text
 ui_state.STATE_FILE = Path(sys.argv[2]) / "ui_state.json"
 i18n.set_language("en")
 app = QApplication([])
@@ -245,19 +264,10 @@ def texts(widget):
             for i in range(w.count()):
                 yield w.tabText(i)
                 yield w.tabToolTip(i)
-        if isinstance(w, QStatusBar):
-            yield w.currentMessage()
         if isinstance(w, QTextEdit | QPlainTextEdit) and not (
             isinstance(w, QTextBrowser) and isinstance(w.window(), DocViewer)
         ):
             yield w.toPlainText()  # 說明視窗的本文是 README / CHANGELOG 原文 (不翻譯), 不掃
-        if isinstance(w, ModeItem):
-            yield w._title
-            yield w._subtitle
-        if isinstance(w, PipelineStrip):
-            for letter, tip in w._steps:
-                yield letter
-                yield tip
         if isinstance(w, QAbstractItemView) and w.model() is not None:
             model = w.model()
             for column in range(model.columnCount()):
@@ -272,17 +282,25 @@ def texts(widget):
 
 
 seen = 0
+painted_total = 0
 offending = []
 for name in sorted(ui_preview.STATES):
     window, target = ui_preview.open_state(name)
     ui_preview.settle(60)
-    for top in QApplication.topLevelWidgets():
-        for text in texts(top):
-            if not isinstance(text, str) or not text:
-                continue
-            seen += 1
-            if CJK.search(text) and text != "中文":  # 語言切換鈕上的「中文」是兩種語言下都顯示的原文
-                offending.append(f"{name}: {text[:60]!r}")
+    painted.clear()
+    shown = [top for top in QApplication.topLevelWidgets() if top.isVisible()]  # 前一個畫面關掉的視窗不算
+    for top in shown:
+        top.grab()  # 逼出所有自繪的字
+    painted_total += len(painted)
+    found = [*painted]
+    for top in shown:
+        found.extend(texts(top))
+    for text in found:
+        if not isinstance(text, str) or not text:
+            continue
+        seen += 1
+        if CJK.search(text) and text != "中文":  # 語言切換鈕上的「中文」是兩種語言下都顯示的原文
+            offending.append(f"{name}: {text[:60]!r}")
     for top in QApplication.topLevelWidgets():
         if top is window:
             window._rebuilding = True  # 收尾: 不跳確認框
@@ -290,6 +308,7 @@ for name in sorted(ui_preview.STATES):
     QCoreApplication.processEvents()
 print(f"STATES={len(ui_preview.STATES)}")
 print(f"WIDGET_TEXTS={seen}")
+print(f"PAINTED_TEXTS={painted_total}")
 print(f"OFFENDING={sorted(set(offending))}")
 print(f"MISSING={sorted(set(missing_warnings))}")
 """
@@ -318,7 +337,7 @@ def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
 
     畫面: 主視窗、兩個分析頁 (空白、回饋、錯誤、執行中、取消後)、設定對話框 (含驗證錯誤)、
     結果分頁 (NGS 與 Sanger 的各種報告與流程錯誤)、說明視窗、橫幅、Log 面板。
-    掃描: 標題、tooltip、按鈕、欄位文字與 placeholder、下拉、分頁、表頭與表格內容、Log 面板、狀態列。
+    掃描: 標題、tooltip、按鈕、欄位文字與 placeholder、下拉、分頁、表頭與表格內容、Log 面板。
     排除: 語言切換鈕上的「中文」; 說明視窗的本文 (README / CHANGELOG 原文, 不翻譯)。
     使用者資料 (路徑、樣本名) 不需要排除: 假資料都是 ASCII, 所以出現中文一定是漏翻的介面文字。
 
@@ -327,7 +346,8 @@ def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
     """
     lines = _run_widget_scan(tmp_path)
     assert int(lines["STATES"]) >= 25, "掃到的畫面狀態太少: 稽核可能沒有真的在掃"
-    assert int(lines["WIDGET_TEXTS"]) > 2000, "掃到的元件文字太少: 稽核可能沒有真的在掃"
+    assert int(lines["WIDGET_TEXTS"]) > 1000, "掃到的元件文字太少: 稽核可能沒有真的在掃"
+    assert int(lines["PAINTED_TEXTS"]) > 1000, "掃到的自繪文字太少: draw_text 的攔截可能沒有生效"
     assert lines["OFFENDING"] == "[]", lines["OFFENDING"]
     # 擺過所有畫面後 log 裡不可有「missing English translation」警告 (純格式字串不可經過 tr())
     assert lines["MISSING"] == "[]", lines["MISSING"]

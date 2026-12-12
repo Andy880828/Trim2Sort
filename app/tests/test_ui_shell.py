@@ -1,7 +1,7 @@
 """新介面外殼 (src/ui) 的測試: 深色 tokens、側邊欄、工作區骨架、蝦虎陪伴區、選單、背景工作、log handler、ui_state
 
 不需要人操作: 用 offscreen 平台建立 QApplication (沒有系統字型, 版面數值照樣有效)。
-外殼的頁面用 page_base.PlaceholderPage, 所以這裡測的是外殼與頁面之間的介面, 不是分析流程。
+外殼的頁面用 placeholder_page.PlaceholderPage (測試替身), 所以這裡測的是外殼與頁面之間的介面, 不是分析流程。
 """
 
 import ast
@@ -20,6 +20,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from placeholder_page import PlaceholderPage
 from PySide6.QtCore import QCoreApplication, QPoint, QRect, Qt
 from PySide6.QtGui import QCloseEvent, QColor
 from PySide6.QtTest import QTest
@@ -39,7 +40,6 @@ from src.ui.page_base import (
     TAB_ANALYSIS,
     TAB_RESULTS,
     AnalysisPageBase,
-    PlaceholderPage,
     RefState,
     Shell,
     classify_ref,
@@ -52,7 +52,7 @@ from src.utils import i18n, ui_state
 from src.utils.background import TaskCancelled
 from src.utils.excel_utils import REF_STALE_AFTER_DAYS
 from src.utils.path_utils import get_app_root
-from src.utils.tools import AppVersion, ToolStatus
+from src.utils.tools import AppVersion, ToolStatus, read_project_version
 
 
 @pytest.fixture(scope="session")
@@ -1093,7 +1093,9 @@ def test_page_toast_is_shown_by_the_page(window: MainWindow) -> None:
 
 def test_footer_version_dot_and_icon_buttons(window: MainWindow) -> None:
     footer = window.rail.footer
-    assert footer.version_button.text() == "v4.5.0"
+    assert (
+        footer.version_button.text() == f"v{read_project_version()}"
+    )  # pyproject 的版本, 不是假的啟動資訊
     assert footer.height() == tokens.SIZE["footer_h"]
     assert (footer.help_button.width(), footer.help_button.height()) == (28, 28)
     assert footer.help_button.toolTip() == footer.help_button.accessibleName() == "使用說明"
@@ -1105,6 +1107,31 @@ def test_footer_version_dot_and_icon_buttons(window: MainWindow) -> None:
     image = footer.version_button.grab().toImage()
     dots = {image.pixelColor(x, image.height() // 2).name().upper() for x in range(image.width())}
     assert tokens.SUCCESS in dots
+
+
+def test_footer_shows_version_before_the_startup_check_finishes(
+    app: QApplication, state_file: Path, patched_ref: Path
+) -> None:
+    """啟動檢查還沒跑完 (startup 是 None) 時也要顯示版本號, 不可退回顯示程式名稱"""
+    win = MainWindow(None)
+    win.show()
+    try:
+        assert win._startup is None
+        assert win.rail.footer.version_button.text() == f"v{read_project_version()}"
+    finally:
+        close_all()
+
+
+def test_footer_says_version_unknown_when_pyproject_is_unreadable(
+    app: QApplication, state_file: Path, patched_ref: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(main_window, "get_version_number", lambda: None)
+    win = MainWindow(fake_info())
+    win.show()
+    try:
+        assert win.rail.footer.version_button.text() == "版本號查不到"
+    finally:
+        close_all()
 
 
 def test_footer_dot_turns_red_when_a_tool_fails(
@@ -1366,6 +1393,6 @@ def test_open_supplement_creates_and_notifies(
 
 
 def test_sidebar_does_not_need_to_collapse_at_the_minimum_width() -> None:
-    """規格 §1: 最小視窗寬 < 860 時側邊欄要縮成 56 寬圖示條 (尚未實作); 守住最小寬不低於它"""
-    assert tokens.SIZE["window_min_w"] >= tokens.SIZE["sidebar_collapse_below"]
+    """最小視窗寬 < 860 時側邊欄就得縮成圖示條 (沒有實作); 守住最小寬不低於 860"""
+    assert tokens.SIZE["window_min_w"] >= 860
     assert tokens.SIZE["sidebar_w"] == 200

@@ -29,7 +29,6 @@ UI: dict[str, str] = {
     "介面語言已切換為 {language}": "Interface language switched to {language}",
     # --- 共用的按鈕與提示 ---
     "選擇": "Select",
-    "設定": "Settings",
     "開始分析": "Analyze",
     "取消": "Cancel",
     "確定": "OK",

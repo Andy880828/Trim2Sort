@@ -1,4 +1,4 @@
-"""英文翻譯: src/ui/ 外殼 (主視窗、左欄、共用元件、Log 面板、背景工作)
+"""英文翻譯: src/ui/ 外殼 (主視窗、側邊欄、共用元件、Log 面板、背景工作)
 
 同一個中文鍵只能出現在一個翻譯檔 (tests/test_i18n.py 會檢查)。
 """
@@ -46,5 +46,4 @@ APP: dict[str, str] = {
     "工具正常: {names}": "Tools OK: {names}",
     "Trim2Sort {label}": "Trim2Sort {label}",
     "顯示 Log": "Show Log",
-    "{mode} 分析": "{mode} analysis",
 }

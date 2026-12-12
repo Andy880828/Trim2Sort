@@ -2,7 +2,7 @@
 
 Icons stored as SVG paths and rendered in the requested color at the screen's pixel density.
 
-不使用 Unicode 符號當圖示。新介面用到的圖示 (規格 §2-§10) 與舊名稱並存; 舊名稱隨舊介面移除時再刪。
+不使用 Unicode 符號當圖示。每個名稱都要有使用者 (清單裡沒有人用的圖示不留)。
 """
 
 from functools import lru_cache
@@ -15,15 +15,9 @@ from src.ui import tokens
 
 # 圖示名稱 → SVG path (viewBox 0 0 16 16)
 ICON_PATHS: dict[str, str] = {
-    "ngs": "M2 5.5h9M5 10.5h9M11 5.5l-1.5-1.5M5 10.5l1.5 1.5",  # 左欄 NGS (兩條配對讀序)
-    "sanger": "M1.5 12c1.5 0 1.5-7 3-7s1.5 7 3 7 1.5-4 3-4 1.5 4 3 4",  # 左欄 Sanger (層析峰)
-    "file": "M4 2h5l3 3v9H4zM9 2v3h3",  # 開啟檔案
     "check": "M3.5 8.5l3 3 6-7",  # 回饋 OK
-    "cross": "M4 4l8 8M12 4l-8 8",  # 回饋錯誤、關閉橫幅
     "alert": "M8 2.5l6 11H2zM8 7v3M8 11.8v.2",  # 警告
-    "chevron": "M6 4l4 4-4 4",  # 展開 (朝右; 已展開時旋轉 90 度)
     "log": "M3 4h10M3 8h10M3 12h6",  # Log 開關、列按鈕
-    # --- 第二版圖示 (規格 §2-§10) ---
     "folder": "M1.75 3.5H6l1.5 1.5h6.75v7.75H1.75z",  # 資料夾、結果路徑
     "sliders": (
         "M2 5h6.1M11.9 5H14M2 11h2.1M7.9 11H14"
@@ -42,13 +36,10 @@ ICON_PATHS: dict[str, str] = {
         "M14.5 8a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0z"
         "M10.7 8a2.7 6.5 0 1 1-5.4 0a2.7 6.5 0 1 1 5.4 0zM1.5 8h13"
     ),  # 語言
-    "more": "",  # 更多 (三點, 只有 dots)
     "warn": "M8 2l6.6 11.6H1.4zM8 6.3v3.1",  # 警告 (另有一點)
     "x": "M4 4l8 8M12 4l-8 8",  # 關閉
     "xcircle": "M14.5 8a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0zM5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6",  # 錯誤
-    "minuscircle": "M14.5 8a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0zM5.2 8h5.6",  # 沒有結果
     "info": "M14.5 8a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0zM8 7.3v3.9",  # 資訊 (另有一點)
-    "clock": "M14.5 8a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0zM8 4.6V8l2.4 1.6",  # 已執行時間
     "chev_r": "M6 3.5l4.5 4.5L6 12.5",  # 右箭頭
     "chev_d": "M3.5 6L8 10.5L12.5 6",  # 下箭頭
     "chev_u": "M3.5 10L8 5.5L12.5 10",  # 上箭頭
@@ -70,7 +61,6 @@ ICON_DOTS: dict[str, tuple[tuple[float, float, float], ...]] = {
     "help": ((8, 11.4, 0.85),),
     "warn": ((8, 11.5, 0.85),),
     "info": ((8, 5.0, 0.85),),
-    "more": ((3.5, 8, 1.25), (8, 8, 1.25), (12.5, 8, 1.25)),
 }
 
 _VIEWBOX = 16  # SVG 的 viewBox 邊長

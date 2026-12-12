@@ -73,7 +73,6 @@ class TypeStyle(NamedTuple):
 # 層次靠字級 (14/13/12) 與顏色; 粗體只給目前頁、面板標題、主要按鈕、強調。字級由設計微調, 只從這裡取用。
 TYPE: dict[str, TypeStyle] = {
     "body": TypeStyle(13, 400, 18),  # 正文、值
-    "row_title": TypeStyle(14, 400, 20),  # 步驟列與設定列標題
     "feedback": TypeStyle(
         13, 400, 18
     ),  # 回饋行、提示、狀態說明、表格內文 (需要被讀懂的句子一律 13)
@@ -124,7 +123,6 @@ SIZE = {
     "window_default_h": 660,
     "window_min_w": 900,  # 低於 860 就要做「側邊欄縮成 56 寬圖示條」(規格 §1), 目前不需要
     "window_min_h": 540,
-    "sidebar_collapse_below": 860,  # 視窗最小寬低於此值才需要圖示條 (test_ui_shell 守住)
     "screen_fraction_pct": 96,  # 螢幕可用區較小時, 視窗取可用區的百分比
     # 側邊欄
     "sidebar_w": 200,
@@ -276,7 +274,6 @@ SIZE = {
     "dialog_top_pad": 8,  # 標題列到第一個區段標題
     "dialog_group_gap": 16,  # 兩個區段之間
     "dialog_number_w": 64,
-    "dialog_combo_w": 374,
     "dialog_max_h": 545,  # 舊螢幕的可用高度: 對話框不可更高
 }
 
@@ -372,7 +369,6 @@ MOTION_MS = {
     "bubble": 200,  # 蝦虎換神情、泡泡換句 (交叉淡化)
     "menu_in": 120,
     "menu_out": 80,
-    "tick_forward": 160,  # 步驟前進: 勾放大
     "track_fill": 240,  # 步驟前進: 軌道填滿、總進度線、樣本格換色
     "halo": 1600,  # 光暈呼吸一個來回
 }

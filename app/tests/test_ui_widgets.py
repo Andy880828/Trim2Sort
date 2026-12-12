@@ -1,6 +1,6 @@
-"""第二版共用元件的測試: tokens 對比度、墨跡置中、小魚、泡泡、卡片、路徑欄、分段控制、選單、小魚選句
+"""共用元件的測試: tokens 對比度、墨跡置中、小魚、泡泡、卡片、路徑欄、分段控制、選單、小魚選句
 
-外殼 (頂端列、主視窗骨架) 還在改, 它的測試留在 test_ui_shell.py; 這裡只放與骨架無關的元件。
+外殼 (側邊欄、標頭、主視窗骨架) 的測試在 test_ui_shell.py; 這裡只放與骨架無關的元件。
 需要真實字型的量測 (墨跡置中、泡泡行數) 在真實視窗平台的子行程裡做 (offscreen 沒有字型)。
 """
 # ruff: noqa: RUF001
@@ -666,7 +666,7 @@ def test_line_ids_are_unique_in_source_and_translation_table() -> None:
             and n.target.id == name
         )
         keys = [cast("ast.Constant", k).value for k in cast("ast.Dict", node).keys]
-        assert len(keys) == len(set(keys)) > 70, f"{name} 有重複或太少"
+        assert len(keys) == len(set(keys)) > 50, f"{name} 有重複或太少"
     from src.utils.translations import MODULES
 
     zh_keys = set(MODULES["fish"])

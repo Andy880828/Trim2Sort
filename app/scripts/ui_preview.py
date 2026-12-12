@@ -6,7 +6,7 @@ Developer tool: build the main window in a given state and save a screenshot.
 --help 會列出全部狀態。狀態寫在 STATES 對照表, 新增畫面狀態時加一列即可。
 介面記錄 (ui_state) 指到暫存檔, 不會動到 logs/ui_state.json。
 分析頁的狀態用暫存資料夾裡的假檔案與直接設定頁面元件來擺 (不呼叫 prepare_*_run、不開始分析、不預讀資料庫);
-結果分頁由 results_view 負責, 尚未補狀態。
+結果分頁的狀態直接把假的報告交給頁面 (deliver_report), 和真的分析結束走同一條路。
 
 tests/test_i18n.py 的英文模式稽核也用 STATES 逐一擺出畫面 (open_state), 所以這裡的狀態就是稽核的範圍。
 """
@@ -31,11 +31,14 @@ from PySide6.QtCore import QCoreApplication, QPoint
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
+from src.ngs import AnalysisReport, SampleOutcome, SampleStatus, SpeciesShare
+from src.sanger import SangerReport
 from src.ui import fish_lines, main_window, ngs_page
 from src.ui.analysis import AnalysisPage, _RunInfo
 from src.ui.fish_lines import Say
 from src.ui.main_window import BannerSpec, MainWindow, StartupInfo
 from src.ui.ngs_page import NgsPage
+from src.ui.page_base import TAB_RESULTS
 from src.ui.sanger_page import SangerPage
 from src.ui.theme import apply_theme
 from src.utils import ui_state
@@ -158,7 +161,7 @@ def _show_paths(page: AnalysisPage, shown: dict[str, str]) -> None:
     """把路徑欄的顯示換成像真的路徑 (只改畫面文字, 不重新驗證)"""
     for key, text in shown.items():
         field = page.rows()[key].path_field
-        if field is not None:
+        if field is not None and field.text():  # 沒填的欄位維持空白 (不假裝有路徑)
             field.setText(text)
     page.params_row.update()
     page.update()
@@ -263,6 +266,7 @@ def _enter_running(
     page._running = True
     if warming and isinstance(page, NgsPage):
         page._warm_state = ngs_page.WarmState.WARMING
+        page._warm_key = None  # 填欄位時啟動的假預讀執行緒回報完成時不要把狀態改回 DONE
     items, short = page.run_summary_items()
     page.run_summary.set_items(items, short)
     page.on_running_ui(True)
@@ -334,6 +338,142 @@ def _dialog_pixmap(window: MainWindow, errors: bool) -> QPixmap:
     return shot
 
 
+# --- 結果分頁: 假的報告 (樣本名與物種是示意用, 物種用學名對應中文名) ---
+
+SCI = {
+    "長鰭鰤": "Seriola rivoliana", "大鱗鮻": "Planiliza macrolepis", "眼眶魚": "Mene maculata",
+    "褐臭肚魚": "Siganus fuscescens", "渡瀨眶燈魚": "Diaphus watasei", "杜氏鰤": "Seriola dumerili",
+    "壯體美銀漢魚": "Atherinomorus pinguis", "大斑裸胸鯙": "Gymnothorax favagineus",
+    "厚唇光唇魚": "Acrossocheilus wuyiensis", "何氏棘䰾": "Spinibarbus hollandi",
+    "高身白甲魚": "Onychostoma alticorpus",
+}  # fmt: skip
+# (樣本, 讀數, OTU 數, 物種數, [(中文名, 佔讀數 %)], NO HIT %)
+RESULT_ROWS = [
+    ("SXT-3aL-1", 48210, 69, 39, [("大鱗鮻", 41), ("褐臭肚魚", 18), ("壯體美銀漢魚", 9)], 6),
+    ("SXT-3aL-2", 39876, 58, 33, [("大鱗鮻", 36), ("眼眶魚", 14), ("褐臭肚魚", 11)], 7),
+    ("SXT-3aU-1", 31220, 40, 26, [("長鰭鰤", 27), ("杜氏鰤", 19), ("大鱗鮻", 12)], 9),
+    ("SXT-3aU-2", 22001, 47, 30, [("褐臭肚魚", 33), ("大斑裸胸鯙", 15), ("壯體美銀漢魚", 10)], 5),
+    ("SXT-3bL-1", 18604, 33, 21, [("渡瀨眶燈魚", 22), ("眼眶魚", 17), ("長鰭鰤", 8)], 31),
+    ("SXT-3bU-1", 51340, 72, 41, [("杜氏鰤", 30), ("長鰭鰤", 21), ("褐臭肚魚", 9)], 4),
+    ("ZB-3aU-1", 120345, 64, 18, [("厚唇光唇魚", 46), ("高身白甲魚", 22), ("何氏棘䰾", 13)], 3),
+    ("ZB-3aU-2", 98760, 51, 15, [("厚唇光唇魚", 39), ("何氏棘䰾", 25), ("高身白甲魚", 11)], 4),
+    ("ZB-3aL-1", 10442, 22, 9, [("高身白甲魚", 34), ("厚唇光唇魚", 28), ("大鱗鮻", 6)], 8),
+    ("ZB-3bU-1", 4410, 9, 4, [("何氏棘䰾", 41), ("厚唇光唇魚", 30)], 2),
+]  # fmt: skip
+OTHER_BATCH = "_BXB77001-0108_L2"
+RESULT_OUT = Path(SHOWN_PATHS["outputs"]) / "I_sorted_blasts"
+RESULT_ERROR = (
+    "BLAST Database error: No alias or index file found for nucleotide database\n"
+    "[12S_fish_v3] in search path [D:\\eDNA_Data\\db\\12S::]\n"
+    "Command: blastn -query site1_ZOTU.fasta -db 12S_fish_v3 -outfmt 6 -max_target_seqs 3\n"
+    "Exit code: 2"
+)
+
+
+def _ok(row: tuple, suffix: str = "", summary: bool = True, zh_names: bool = True) -> SampleOutcome:
+    name, reads, otus, species, top, nohit = row
+    shares = tuple(
+        SpeciesShare(SCI[n], n if zh_names else None, round(reads * pct / 100)) for n, pct in top
+    )
+    return SampleOutcome(
+        name + suffix, SampleStatus.OK, "", otus, species, reads,
+        RESULT_OUT / f"{name}{suffix}.xlsx",
+        round(reads * nohit / 100) if summary else None, shares if summary else None,
+    )  # fmt: skip
+
+
+def _failed(name: str, suffix: str = LONG_SUFFIX) -> SampleOutcome:
+    reason = tr("步驟「{label}」: {error}", label="H · BLAST", error="blastn exit code 2")
+    return SampleOutcome(name + suffix, SampleStatus.FAILED, reason)
+
+
+def _ngs_report(
+    outcomes: list[SampleOutcome], warnings: tuple[str, ...] = (), notes: tuple[str, ...] = ()
+) -> AnalysisReport:
+    return AnalysisReport(tuple(outcomes), warnings, RESULT_OUT, notes)
+
+
+def _ngs_report_of(kind: str) -> AnalysisReport:
+    rows = RESULT_ROWS
+    if kind == "all-ok":
+        return _ngs_report([_ok(r) for r in rows])
+    if kind == "long":
+        return _ngs_report([_ok(r, LONG_SUFFIX) for r in rows])
+    if kind == "partial":
+        kept = [r for r in rows if r[0] not in ("ZB-3bU-1", "SXT-3bL-1")]
+        bad = [
+            _failed("ZB-3bU-1"),
+            SampleOutcome(
+                "SXT-3bL-1" + LONG_SUFFIX,
+                SampleStatus.EMPTY,
+                tr("修剪後沒有任何 read: 找不到 Primer, 請確認 Primer 設定與樣本是否相符"),
+            ),
+        ]
+        return _ngs_report(
+            bad + [_ok(r, LONG_SUFFIX) for r in kept], notes=(tr("補充表套用 {count} 筆", count=3),)
+        )
+    if kind == "no-summary":
+        return _ngs_report([_ok(r, LONG_SUFFIX, summary=False) for r in rows[:6]])
+    if kind == "mixed-batches":
+        mixed = [_ok(r, LONG_SUFFIX, zh_names=False) for r in rows[:5]]
+        mixed += [_ok(r, OTHER_BATCH, zh_names=False) for r in rows[5:]]  # 沒有對照表: 只有學名
+        return _ngs_report(
+            mixed, warnings=(tr("沒有設定中文名對照表 (ref), 這次不會產生含中文名的版本"),)
+        )
+    assert kind == "all-failed", kind
+    return _ngs_report([_failed(r[0]) for r in rows[:4]])
+
+
+def _sanger_report_of(kind: str) -> SangerReport:
+    unmatched = ("SXT-3aL-1_F", "SXT-3aL-1_R", "ZB-3aU-2_F") if kind == "partial" else ()
+    total = 12
+    return SangerReport(
+        total, total - len(unmatched), unmatched, Path(SANGER_SHOWN_PATHS["outputs"]) / "12.12_N=12.xlsx",
+        Path(SANGER_SHOWN_PATHS["outputs"]) / "12.12_N=12_zh.xlsx", (),
+    )  # fmt: skip
+
+
+def _show_results(window: MainWindow, page: AnalysisPage) -> None:
+    """切到結果分頁 (和真的分析結束一樣: 分頁換成結果、側邊欄項目啟用並顯示樣本數)"""
+    page._tab = TAB_RESULTS
+    page._finish(False)
+    window._relayout_chrome()
+
+
+def _results_ngs(kind: str) -> Callable[[MainWindow], None]:
+    def apply(window: MainWindow) -> None:
+        page = _fill_ngs(window)
+        page.deliver_report(_ngs_report_of(kind), 1112.0)
+        _show_results(window, page)
+
+    return apply
+
+
+def _results_sanger(kind: str) -> Callable[[MainWindow], None]:
+    def apply(window: MainWindow) -> None:
+        _sanger_ready(window)
+        page = _page(window)
+        page.deliver_report(_sanger_report_of(kind), 61.0)
+        _show_results(window, page)
+
+    return apply
+
+
+def _results_error(window: MainWindow) -> None:
+    page = _fill_ngs(window)
+    page._flow_failed = True
+    page.results.show_error(RESULT_ERROR, page._step_title(7))  # 第 8 步 H: BLAST 比對
+    _show_results(window, page)
+
+
+def _doc_pixmap(window: MainWindow, name: str) -> QPixmap:
+    """說明視窗 (使用說明或更新日誌, 獨立視窗)"""
+    getattr(window, f"open_{name}")()
+    viewer = next(iter(window._viewers.values()))
+    settle(300)
+    return viewer.grab()
+
+
 def _results_tab(window: MainWindow) -> None:
     """結果分頁 (沒有內容時分頁停用, 這個狀態只是確認停用的樣子)"""
     window.page.set_current_tab("results")
@@ -376,12 +516,20 @@ def _log_open(window: MainWindow) -> None:
 
 
 def _menu_pixmap(window: MainWindow, open_menu: Callable[[], None]) -> QPixmap:
-    """打開選單後從螢幕截下整個視窗 (選單是獨立的彈出視窗, widget.grab 看不到)"""
+    """打開選單後合成: 主視窗截圖加上選單截圖 (選單是獨立的彈出視窗)
+
+    不從螢幕擷取: 螢幕上被其他視窗蓋住或視窗不在前景時, 擷取到的是別人的畫面。
+    """
     open_menu()
     settle(300)
-    screen = window.screen()
-    origin = window.mapToGlobal(QPoint(0, 0))
-    return screen.grabWindow(0, origin.x(), origin.y(), window.width(), window.height())
+    menu = window._menus[-1]
+    shot = window.grab()
+    offset = menu.mapToGlobal(QPoint(0, 0)) - window.mapToGlobal(QPoint(0, 0))
+    painter = QPainter(shot)
+    painter.drawPixmap(offset, menu.grab())
+    painter.end()
+    menu.close()
+    return shot
 
 
 class _NoEgg:
@@ -451,6 +599,17 @@ STATES: dict[str, State] = {
     "ngs-cancelled": State(apply=_ngs_cancelled),
     "sanger-ready": State(apply=_sanger_ready),
     "sanger-running": State(apply=_sanger_running),
+    "results-ngs-all-ok": State(apply=_results_ngs("all-ok")),
+    "results-ngs-long": State(apply=_results_ngs("long")),
+    "results-ngs-partial": State(apply=_results_ngs("partial")),
+    "results-ngs-no-summary": State(apply=_results_ngs("no-summary")),
+    "results-ngs-mixed-batches": State(apply=_results_ngs("mixed-batches")),
+    "results-ngs-all-failed": State(apply=_results_ngs("all-failed")),
+    "results-sanger-partial": State(apply=_results_sanger("partial")),
+    "results-sanger-all-matched": State(apply=_results_sanger("all-matched")),
+    "results-error": State(apply=_results_error),
+    "guide": State(render=lambda w: _doc_pixmap(w, "guide")),
+    "changelog": State(render=lambda w: _doc_pixmap(w, "changelog")),
     "settings": State(render=lambda w: _dialog_pixmap(w, errors=False)),
     "settings-error": State(render=lambda w: _dialog_pixmap(w, errors=True)),
 }

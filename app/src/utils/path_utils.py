@@ -45,9 +45,9 @@ def get_log_file() -> Path:
 
 
 def get_logo_path() -> Path:
-    """取得左欄字標 (SVG) 路徑
+    """取得側邊欄字標 (SVG) 路徑
 
-    Get the wordmark (SVG) path shown in the left rail.
+    Get the wordmark (SVG) path shown in the sidebar.
 
     Returns:
         Path: 字標路徑 / Wordmark path.

@@ -186,17 +186,6 @@ QPushButton:pressed {{ background: {t.CONTROL_PRESS}; }}
 QPushButton:default:pressed {{ background: {t.YELLOW_PRESS}; }}
 QPushButton:focus {{ border: {focus}px solid {t.INK}; padding: 0 {SIZE["btn_pad"] - focus}px; }}
 QPushButton:disabled {{ background: {t.RAISED}; border-color: {t.CONTROL_EDGE}; color: {t.TEXT_DISABLED}; }}
-QPushButton[role="primary"] {{ background: {t.BRAND_YELLOW}; border-color: {t.BRAND_YELLOW}; color: {t.ON_YELLOW};
-    min-width: {SIZE["primary_min_w"] - 2 * SIZE["btn_primary_pad"]}px; {_font("button_primary")} }}
-QPushButton[role="primary"]:hover {{ background: {t.YELLOW_HOVER}; }}
-QPushButton[role="primary"]:pressed {{ background: {t.YELLOW_PRESS}; }}
-QPushButton[role="primary"]:disabled {{ background: {t.RAISED}; border-color: {t.RAISED}; color: {t.TEXT_DISABLED}; }}
-QPushButton[role="text"] {{ background: transparent; border: {border}px solid transparent; min-width: 0;
-    border-radius: {RADIUS["small"]}px; padding: 0 {t.SPACE["xs"]}px; min-height: {SIZE["link_h"]}px;
-    text-decoration: underline; }}
-QPushButton[role="text"]:hover {{ background: {t.CONTROL_HOVER}; }}
-QPushButton[role="text"]:pressed {{ background: {t.CONTROL_PRESS}; }}
-QPushButton[role="text"]:disabled {{ background: transparent; border-color: transparent; color: {t.TEXT_DISABLED}; }}
 
 /* fields and combo boxes */
 QLineEdit, QComboBox {{ background: {t.PANEL}; color: {t.INK}; border: {border}px solid {t.CONTROL_EDGE};

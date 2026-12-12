@@ -1,4 +1,4 @@
-"""共用元件: 按鈕 (舊 QSS 版與自繪版)、圖示鈕、路徑欄、橫幅、面板、彈出選單、短暫提示
+"""共用元件: 自繪按鈕、圖示鈕、路徑欄、橫幅、面板、彈出選單、短暫提示
 
 Shared widgets. Look and feel comes from theme.py's QSS through dynamic properties
 (role / kind / error); this file only sets the properties and the behavior.
@@ -29,7 +29,6 @@ from PySide6.QtGui import (
     QFocusEvent,
     QFontMetrics,
     QFontMetricsF,
-    QIcon,
     QKeyEvent,
     QMouseEvent,
     QPainter,
@@ -46,7 +45,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
-    QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -92,70 +90,11 @@ def divider() -> QFrame:
     return line
 
 
-# --- 按鈕 ---
-
-ICON_TEXT_GAP = 4  # 舊按鈕: 圖示右側補的留白 (QSS 無法設定圖示與文字的間距)
-
-
-def _padded_icon(name: str, color: str) -> QIcon:
-    """圖示右側補透明留白 (圖示與文字的間距 QSS 無法設定, 只能放在圖示本身)"""
-    gap = ICON_TEXT_GAP
-    result = QIcon()
-    for mode, tint in ((QIcon.Mode.Normal, color), (QIcon.Mode.Disabled, tokens.TEXT_DISABLED)):
-        source = icons.pixmap(name, tint)
-        ratio = source.devicePixelRatio()
-        canvas = QPixmap(round(source.width() + gap * ratio), source.height())
-        canvas.setDevicePixelRatio(ratio)
-        canvas.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(canvas)
-        painter.drawPixmap(0, 0, source)
-        painter.end()
-        result.addPixmap(canvas, mode)
-    return result
-
-
-def make_button(
-    text: str,
-    role: str = "secondary",
-    icon_name: str | None = None,
-    icon_color: str = tokens.INK,
-    tooltip: str = "",
-    parent: QWidget | None = None,
-) -> QPushButton:
-    """建立按鈕 (舊 QSS 版, 等頁面改寫後移除); role: primary / secondary / text (text 已翻譯)"""
-    button = QPushButton(text, parent)
-    button.setProperty("role", role)
-    if icon_name:
-        button.setIcon(_padded_icon(icon_name, icon_color))
-        button.setIconSize(QSize(SIZE["icon"] + ICON_TEXT_GAP, SIZE["icon"]))
-    if tooltip:
-        button.setToolTip(tooltip)
-    button.setCursor(Qt.CursorShape.PointingHandCursor)
-    # 只有鍵盤 Tab 會停在按鈕上: 滑鼠點過不留焦點框 (程式主動 setFocus 仍會顯示)
-    button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-    return button
-
-
-def primary_button(text: str, tooltip: str = "") -> QPushButton:
-    """主要按鈕 (開始分析)"""
-    return make_button(text, "primary", tooltip=tooltip)
-
-
-def secondary_button(text: str, icon_name: str | None = None, tooltip: str = "") -> QPushButton:
-    """次要按鈕 (選擇、設定、取消、開啟)"""
-    return make_button(text, "secondary", icon_name, tooltip=tooltip)
-
-
-def text_button(text: str, icon_name: str | None = None, tooltip: str = "") -> QPushButton:
-    """文字按鈕 (查看清單、詳細、複製路徑)"""
-    return make_button(text, "text", icon_name, tooltip=tooltip)
-
-
-# --- 第二版按鈕 (自繪) ---
+# --- 按鈕 (自繪) ---
 
 
 class ButtonKind(StrEnum):
-    """第二版按鈕種類 (規格 §4 元件狀態)"""
+    """按鈕種類 (規格 §4 元件狀態)"""
 
     PRIMARY = "primary"  # 黃底, 高 30, 寬 >= 112
     SECONDARY = "secondary"  # RAISED 底、框, 高 30
@@ -182,7 +121,7 @@ def _focus_ring(painter: QPainter, rect: QRectF, radius: float) -> None:
 
 
 class Button(QAbstractButton):
-    """第二版按鈕: 主要 / 次要 / 小 / ghost / 連結; 外觀全部自繪, 顏色只讀 tokens
+    """按鈕: 主要 / 次要 / 小 / ghost / 連結; 外觀全部自繪, 顏色只讀 tokens
 
     主要按鈕 hover 換色用 100ms 線性插值; 其餘狀態直接切換。
     只有鍵盤 Tab 會停在按鈕上 (滑鼠點過不留焦點框)。

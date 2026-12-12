@@ -1,16 +1,16 @@
 """測試共用設定
 
 外殼測試 (test_ui_shell.py) 測的是外殼與頁面之間的介面, 不是分析流程, 所以它的主視窗用
-page_base.PlaceholderPage 當頁面; 真正的分析頁由 test_ui_pages.py 測。這裡只替外殼測試換掉頁面類別。
+placeholder_page.PlaceholderPage 當頁面; 真正的分析頁由 test_ui_pages.py 測。這裡只替外殼測試換掉頁面類別。
 """
 
 from collections.abc import Iterator
 from typing import ClassVar
 
+from placeholder_page import PlaceholderPage
 import pytest
 
 from src.ui import main_window
-from src.ui.page_base import PlaceholderPage
 
 
 class PlaceholderNgs(PlaceholderPage):
