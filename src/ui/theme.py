@@ -105,6 +105,21 @@ def _arrow_files() -> tuple[str, str]:
     return paths[0], paths[1]
 
 
+def _sort_arrow_files() -> tuple[str, str]:
+    """表頭排序箭頭圖檔 (上, 下): 由 chevron 圖示旋轉而來, 存到暫存資料夾"""
+    folder = Path(tempfile.gettempdir()) / "trim2sort_ui"
+    folder.mkdir(parents=True, exist_ok=True)
+    paths: list[str] = []
+    for suffix, angle in (("up", 270), ("down", 90)):
+        target = folder / f"sort_{suffix}.png"
+        pm = icons.pixmap("chevron", tokens.TEXT_MUTED, SIZE["icon"]).transformed(
+            QTransform().rotate(angle), Qt.TransformationMode.SmoothTransformation
+        )
+        pm.save(str(target), "PNG")
+        paths.append(target.as_posix())
+    return paths[0], paths[1]
+
+
 def build_qss() -> str:
     """整個應用程式的樣式表 (元件狀態見規格 §5.1)"""
     t = tokens
@@ -112,6 +127,7 @@ def build_qss() -> str:
     focus = SIZE["focus_border"]
     r = RADIUS["control"]
     arrow, arrow_disabled = _arrow_files()
+    sort_up, sort_down = _sort_arrow_files()
     return f"""
 QWidget {{ color: {t.INK}; }}
 QMainWindow, QDialog, QMessageBox {{ background: {t.BG}; }}
@@ -127,6 +143,10 @@ QLabel[role="small"] {{ color: {t.TEXT_MUTED}; {_font("small")} }}
 QLabel[role="ok"] {{ color: {t.SUCCESS}; {_font("small")} }}
 QLabel[role="warning"] {{ color: {t.WARNING}; {_font("small")} }}
 QLabel[role="error"] {{ color: {t.ERROR}; {_font("small")} }}
+QLabel[tone="ok"] {{ color: {t.SUCCESS}; }}
+QLabel[tone="warning"] {{ color: {t.WARNING}; }}
+QLabel[tone="error"] {{ color: {t.ERROR}; }}
+QLabel[tone="muted"] {{ color: {t.TEXT_MUTED}; }}
 
 /* buttons: no role means secondary (dialog buttons) */
 QPushButton {{ background: {t.SURFACE}; color: {t.INK}; border: {border}px solid {t.BORDER_INPUT};
@@ -198,6 +218,7 @@ QLineEdit:focus, QComboBox:focus {{ border: {focus}px solid {t.FOCUS}; padding: 
 QLineEdit[error="true"], QComboBox[error="true"] {{ border-color: {t.ERROR}; }}
 QLineEdit[error="true"]:focus, QComboBox[error="true"]:focus {{ border-color: {t.ERROR}; }}
 QLineEdit:disabled, QComboBox:disabled {{ background: {t.BG}; color: {t.TEXT_MUTED}; border-color: {t.BORDER_SUBTLE}; }}
+QLineEdit:read-only {{ background: {t.BG}; color: {t.TEXT_MUTED}; border-color: {t.BORDER_SUBTLE}; }}
 QComboBox::drop-down {{ border: none; width: {SIZE["field_h"] - 8}px; }}
 QComboBox::down-arrow {{ image: url({arrow}); width: {SIZE["icon"]}px; height: {SIZE["icon"]}px; }}
 QComboBox::down-arrow:disabled {{ image: url({arrow_disabled}); }}
@@ -246,8 +267,12 @@ QTableView {{ background: {t.SURFACE}; border: {border}px solid {t.BORDER_SUBTLE
 QTableView::item {{ padding: 0 {t.SPACE["sm"]}px; }}
 QTableView::item:hover {{ background: {t.SURFACE_HOVER}; }}
 QTableView::item:selected {{ background: {t.SELECTION_BG}; color: {t.INK}; }}
+QTableView[role="results"]::item {{ border-bottom: {border}px solid {t.BORDER_SUBTLE}; }}
 QHeaderView::section {{ background: {t.BG}; color: {t.TEXT_MUTED}; border: none;
     border-bottom: {border}px solid {t.BORDER_SUBTLE}; padding: 0 {t.SPACE["sm"]}px; min-height: {SIZE["table_row_h"]}px; {_font("section")} }}
+QHeaderView::section:hover {{ color: {t.INK}; }}
+QHeaderView::up-arrow {{ image: url({sort_up}); width: {SIZE["icon"]}px; height: {SIZE["icon"]}px; }}
+QHeaderView::down-arrow {{ image: url({sort_down}); width: {SIZE["icon"]}px; height: {SIZE["icon"]}px; }}
 
 /* tab bar */
 QTabBar {{ background: transparent; }}

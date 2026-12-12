@@ -124,6 +124,10 @@ SIZE = {
     "scrollbar_min_h": 24,  # 捲軸把手最短長度
     "seg_h": 24,  # 語言切換按鈕高
     "running_dot": 8,  # 左欄「執行中」圓點直徑
+    "row_button_h": 22,  # 結果表列尾按鈕高 (列高 28 內置中)
+    "row_button_min_w": 56,  # 結果表列尾按鈕最小寬
+    "error_icon": 32,  # 結果分頁流程錯誤狀態的圖示邊長
+    "error_text_min_h": 120,  # 結果分頁錯誤原文框最小高
 }
 
 # --- 動效時間 (毫秒); easing 曲線在 theme.py ---
@@ -143,3 +147,33 @@ RAIL_PAD_TOP = 20  # 左欄上內距
 # 工作區左右內距、上內距
 WORK_PAD_X = 24
 WORK_PAD_TOP = 16
+
+# --- 分析頁 (NGS / Sanger 共用) ---
+# 尺寸 (邏輯像素)
+ANALYSIS_SIZE = {
+    "step_gutter": 28,  # 步驟編號圓所在的溝槽寬 (欄位左緣對齊標籤左緣)
+    "label_gap": 6,  # 步驟標籤到欄位
+    "feedback_h": 20,  # 回饋行最小高
+    "combo_w": 360,  # 資料庫下拉寬
+    "combo_label_w": 56,  # 「資料庫」小標籤寬 (中英文都放得下)
+    "list_max_rows": 8,  # 展開清單最多顯示的列數 (其餘捲動)
+    "detail_lines": 6,  # 動作列「詳細」展開的文字行數
+    "dialog_w": 600,  # 設定對話框寬
+    "dialog_label_w": 168,  # 設定對話框的欄位標籤寬
+    "number_field_w": 96,  # 設定對話框門檻欄寬
+    "tab_gap": 4,  # 分頁列與表單的間距
+    "elapsed_min_w": 120,  # 經過時間標籤最小寬 (英文 "Elapsed 00:00:00" 放得下)
+    "status_min_w": 96,  # 動作列狀態文字最小寬
+}
+# 動效時間 (毫秒) 與數值
+ANALYSIS_MOTION_MS = {
+    "progress": 240,  # 進度條數值
+    "step_color": 160,  # 步驟色塊換色
+    "breathe": 1600,  # 目前步驟呼吸一個來回
+    "tick": 1000,  # 經過時間更新間隔
+    "poll": 200,  # 等上一個分析收尾的輪詢間隔
+}
+BREATHE_MIN_OPACITY = 0.65  # 呼吸時最低不透明度
+PROGRESS_STEPS = 1000  # 進度條內部刻度 (比例乘上它)
+STEP_NOW_EDGE_WARN = WARNING  # 取消等待時, 目前步驟的外框色
+SUMMARY_SEPARATOR = " · "  # 摘要與計數的分隔

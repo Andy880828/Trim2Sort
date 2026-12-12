@@ -1,3 +1,29 @@
-"""英文翻譯: 結果分頁 (由結果頁工程師填入)"""
+"""英文翻譯: 結果分頁 (src/ui/results_view.py)"""
 
-RESULTS: dict[str, str] = {}
+RESULTS: dict[str, str] = {
+    "{total} 個樣本": "{total} samples",
+    "完成 {done} · 沒有結果 {empty} · 失敗 {failed}": "Done {done} · No result {empty} · Failed {failed}",
+    "有比對結果 {matched} · 沒有結果 {unmatched}": "{matched} with matches · {unmatched} without results",
+    "開啟結果資料夾": "Open results folder",
+    "沒有產生任何結果": "No results were produced",
+    "開啟結果檔": "Open result file",
+    "開啟資料夾": "Open folder",
+    "狀態": "Status",
+    "樣本": "Sample",
+    "OTU": "OTUs",
+    "物種": "Species",
+    "讀數": "Reads",
+    "原因": "Reason",
+    "開啟": "Open",
+    "log": "Log",
+    "開啟 {file}": "Open {file}",
+    "修剪後沒有剩下序列, 或 BLAST 沒有比對": "No sequence left after trimming, or no BLAST match",
+    "每個樣本都有比對結果": "Every sample has a match",
+    "複製路徑": "Copy path",
+    "已複製": "Copied",
+    "失敗的詳細原因: 開啟 log": "Failure details: open the log",
+    "開啟 log": "Open log",
+    "檔案或資料夾不存在": "The file or folder does not exist",
+    "無法開啟檔案": "Cannot open file",
+    "無法開啟:\n{path}\n\n{error}": "Cannot open:\n{path}\n\n{error}",
+}
