@@ -366,13 +366,6 @@ CORE: dict[str, str] = {
     "NCBI 的這個屬沒有 family 階層的祖先, 不收錄進 genus 表": (
         "This NCBI genus has no family-rank ancestor; excluded from the genus sheet"
     ),
-    "僅異體字或簡繁差異": "Only variant characters or simplified/traditional differences",
-    "僅差一字": "Differs by one character",
-    "部分字相同": "Some characters in common",
-    "完全不同": "Completely different",
-    "有效名不一致 (TaiCOL 視為有效名, 保留舊表的有效名)": (
-        "Valid name mismatch (TaiCOL treats it as valid; the old table's valid name is kept)"
-    ),
     "TaiCOL 名錄": "TaiCOL checklist",
     "NCBI 分類": "NCBI taxonomy",
     "TaiCOL 名錄 v{version} ({released})": "TaiCOL checklist v{version} ({released})",
@@ -384,20 +377,8 @@ CORE: dict[str, str] = {
     "學名正規化後重複而捨棄的列: {count}": "Rows dropped as duplicates after normalization: {count}",
     "學名經過正規化的列: {count}": "Rows whose scientific name was normalized: {count}",
     "中文名與 TaiCOL 相同 (不動): {count}": "Chinese name same as TaiCOL (unchanged): {count}",
-    "採用 TaiCOL 中文名 (舊表空白): {count}": "TaiCOL Chinese name adopted (old was empty): {count}",
-    "採用 TaiCOL 中文名 (舊表含私用區壞字): {count}": (
-        "TaiCOL Chinese name adopted (old had private-use characters): {count}"
-    ),
-    "中文名不一致, 保留舊值並列入待確認 (review.csv): {count}": (
-        "Chinese name differs; old value kept and listed for review (review.csv): {count}"
-    ),
     "TaiCOL 查得到但沒有中文名 (中文名不動): {count}": (
         "Found in TaiCOL but without a Chinese name (name unchanged): {count}"
-    ),
-    "填入有效名 (舊表空白): {count}": "Valid name filled in (old was empty): {count}",
-    "更新有效名 (舊表與 TaiCOL 不同): {count}": "Valid name updated (old differed from TaiCOL): {count}",
-    "舊表有效名與 TaiCOL 判定不同, 保留舊值並列入待確認: {count}": (
-        "Old valid name conflicts with TaiCOL; old value kept and listed for review: {count}"
     ),
     "有效名與學名相同而清空: {count}": "Valid name cleared because it equals the scientific name: {count}",
     "更新科 (Family): {count}": "Family updated: {count}",
@@ -461,7 +442,6 @@ CORE: dict[str, str] = {
     "原因": "Reason",
     "來源": "Source",
     "現行有效名": "Current valid name",
-    "舊中文名": "Old Chinese name",
     "TaiCOL 中文名": "TaiCOL Chinese name",
     "差異類型": "Difference type",
     "備註": "Note",
@@ -511,4 +491,97 @@ CORE: dict[str, str] = {
     "下載中斷: {url} (已保留 {size} 位元組, 重跑會接著下載; 原因: {error})": (
         "Download interrupted: {url} ({size} bytes kept, rerun to resume; cause: {error})"
     ),
+    "對到的列來源查無": "Matched row is not in the source",
+    "科與 NCBI 不同": "Family differs from NCBI",
+    "科與 NCBI 不同 (只列出, 不改; review.csv): {count}": (
+        "Family differs from NCBI (listed only, not changed; review.csv): {count}"
+    ),
+    "  其中 TaiCOL 查得到: {count}": "  of which found in TaiCOL: {count}",
+    "  其中來源查無: {count}": "  of which not in the source: {count}",
+    "中文名採用 TaiCOL": "Chinese name taken from TaiCOL",
+    "有效名依國際名錄": "Valid name taken from an international checklist",
+    "國際名錄視為有效名, 有效名留空": "Accepted in an international checklist; valid name left empty",
+    "新增列 - NCBI 異名": "Added row - NCBI synonym",
+    "同一個 NCBI 物種對到的列, 中文名或科不一致, 不新增": (
+        "Rows matching this NCBI taxon differ in Chinese name or family; not added"
+    ),
+    "同一個 NCBI 物種對到的列沒有中文名或科, 不新增": (
+        "Rows matching this NCBI taxon have no Chinese name or family; not added"
+    ),
+    "此名稱屬於多個 NCBI 物種, 對到的內容不同, 不新增": (
+        "This name belongs to several NCBI taxa that match different content; not added"
+    ),
+    "國際名錄查無": "Not in the international checklists",
+    "查無": "not found",
+    "沒有完全比對的紀錄": "no exact match",
+    "只有非魚類的紀錄": "only non-fish records",
+    "同名多筆, 有效名不一致": "several records with inconsistent valid names",
+    "狀態為 {status}": "status is {status}",
+    "是異名但沒有可用的有效名": "synonym without a usable valid name",
+    "非物種階層的異名, 無法取得有效名": "synonym below species rank; valid name unavailable",
+    "名稱格式不送出查詢": "name format not sent",
+    "TaiCOL 視為有效名, 保留舊有效名": "TaiCOL treats it as valid; old valid name kept",
+    "中文名採用 TaiCOL (舊表空白): {count}": "Chinese name from TaiCOL (old was empty): {count}",
+    "中文名採用 TaiCOL (舊表含私用區壞字): {count}": (
+        "Chinese name from TaiCOL (old had private-use characters): {count}"
+    ),
+    "中文名採用 TaiCOL (與舊值不同): {count}": "Chinese name from TaiCOL (differed from old): {count}",
+    "有效名依 WoRMS 判定的列: {count}": "Rows with valid name decided by WoRMS: {count}",
+    "有效名依 GBIF 判定的列: {count}": "Rows with valid name decided by GBIF: {count}",
+    "有效名依 TaiCOL 判定的列: {count}": "Rows with valid name decided by TaiCOL: {count}",
+    "有效名沿用舊值的列 (國際名錄與 TaiCOL 都沒有判定): {count}": (
+        "Rows with the old valid name kept (no decision from the international checklists or TaiCOL): {count}"
+    ),
+    "有效名有變動的列: {count}": "Rows with a changed valid name: {count}",
+    "舊表有有效名而 TaiCOL 視為有效名: {count}": (
+        "Old valid name set while TaiCOL treats the name as valid: {count}"
+    ),
+    "  其中 WoRMS 視為有效名, 有效名清空: {count}": "  of which WoRMS accepts the name; cleared: {count}",
+    "  其中 WoRMS 判定為異名, 有效名與舊值相同: {count}": (
+        "  of which WoRMS says synonym; same as old: {count}"
+    ),
+    "  其中 WoRMS 判定為異名, 有效名與舊值不同: {count}": (
+        "  of which WoRMS says synonym; differs from old: {count}"
+    ),
+    "  其中 GBIF 視為有效名, 有效名清空: {count}": "  of which GBIF accepts the name; cleared: {count}",
+    "  其中 GBIF 判定為異名, 有效名與舊值相同: {count}": (
+        "  of which GBIF says synonym; same as old: {count}"
+    ),
+    "  其中 GBIF 判定為異名, 有效名與舊值不同: {count}": (
+        "  of which GBIF says synonym; differs from old: {count}"
+    ),
+    "  其中國際名錄查無, 保留舊值: {count}": "  of which not in the checklists; old value kept: {count}",
+    "新增列 - NCBI 異名: {count}": "Added rows - NCBI synonyms: {count}",
+    "NCBI 異名未新增 (見 skipped.csv): {count}": "NCBI synonyms not added (see skipped.csv): {count}",
+    "  其中科與 NCBI 不同: {count}": "  of which family differs from NCBI: {count}",
+    "待確認 (review.csv): {count}": "Items to review (review.csv): {count}",
+    "{source}: 快取 {cached} 個, 需查詢 {todo} 個": "{source}: {cached} cached, {todo} to query",
+    "NCBI 魚類物種與亞種節點: {count} 個": "NCBI fish species and subspecies nodes: {count}",
+    "{source} ({date} 取得)": "{source} (fetched {date})",
+    "{source} 回應的格式不符預期 (請求 {count} 個名稱)": (
+        "Unexpected response format from {source} ({count} names requested)"
+    ),
+    "離線模式但 {source} 的快取缺 {count} 個名稱 (例: {name})": (
+        "Offline mode but {count} names are missing from the {source} cache (e.g. {name})"
+    ),
+    "{source}: {count} 個名稱查詢失敗 (例: {name}); 已查的結果有保留, 重跑會接著查": (
+        "{source}: {count} name lookups failed (e.g. {name}); finished results are kept, rerun to continue"
+    ),
+    "中文名": "Chinese name",
+    "{taicol}。與舊表不同時採用 TaiCOL, TaiCOL 沒有時沿用舊表。": (
+        "{taicol}. TaiCOL wins when it differs from the old table; the old value is kept when TaiCOL has none."
+    ),
+    "{taicol} 的科。科中文名取自 {family}。NCBI 異名列複製自對應物種的列。": (
+        "Family from {taicol}. Family Chinese name from {family}. NCBI synonym rows copy the matching species' row."
+    ),
+    "依 WoRMS ({worms} 取得); 查不到再依 GBIF ({gbif} 取得); 都沒有判定依 TaiCOL, 再沒有則沿用舊表。": (
+        "WoRMS (fetched {worms}); GBIF (fetched {gbif}) when WoRMS has none; "
+        "then TaiCOL; otherwise the old table's value."
+    ),
+    "NCBI taxdump ({date}) 的魚類異名。": "Fish synonyms from the NCBI taxdump ({date}).",
+    "沿用 2024 年的舊表, 不會更新。新增列留空。": (
+        "Carried over from the 2024 table; not updated. Left empty for added rows."
+    ),
+    "快取有 {count} 行讀不了, 略過: {path}": "{count} unreadable cache lines skipped: {path}",
+    "{source} 進度: {done} / {total}": "{source} progress: {done} / {total}",
 }

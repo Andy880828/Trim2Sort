@@ -4,38 +4,22 @@
 
 ## §0 接手速覽（交接於 2026-12-12）
 
-**中斷點（2026-12-12 凌晨，用量上限，三個子 agent 被主線中途停止）**
-
-分支 `feat/ref-layers`，最後一筆 commit 是「新增使用者補充表, 版本 4.5.0」。**工作樹裡有三包做到一半、未驗收、未提交的改動，接手時逐包判斷要續做還是 `git checkout` 還原：**
-
-1. 對照表規則（`scripts/update_ref.py`、`tests/test_update_ref.py`、`translations/core.py`、可能含 `docs/ref_20261212.xlsx`）：
-   使用者決定「中文名一律以 TaiCOL 為準；有效名以國際名錄為準（WoRMS，查不到用 GBIF）」，另加 NCBI 異名補列、`about` 寫各欄來源。
-   停止時子 agent 正在等自己的背景工作（應是對 WoRMS／GBIF 的查詢），**結果沒有回報、沒有驗收**。快取在 `logs/ref_update/`。
-   驗收方法照第五輪：舊學名 0 遺失、`Habitat`／`Distribution` 0 改動、重跑輸出相同、以資料庫學名算涵蓋率、抽查。
-2. 流程與介面分離（`src/ngs.py`、`src/sanger.py`、`src/utils/background.py`、`excel_utils.py` 與三個測試檔）：剛開工就被停，可能只改了一部分。
-   目標 API（`prepare_ngs_run`、`prepare_sanger_run`、`PreflightError`、`NGS_STEPS`、Sanger 可取消、`SampleOutcome` 的 otus／species／reads）寫在當時的派工內容裡，
-   重點是 `NGSContentFrame.analyse()` 與 `SangerContentFrame.analysis()` 裡的檢查要搬成不依賴 GUI 的函式，分析結果不可改變（基準：3CH 樣本的 xlsx）。
-3. 新介面地基（`src/ui/`、`src/main.py`、`ui_state.py`、`translations/app.py` 等、`pyproject.toml` 可能已加 `pyside6-essentials`）：剛開工就被停。
-
-**新介面的設計規格已定案**：`docs/ui_design_spec.md`（設計總監以 Emil 與 Impeccable 兩個技能產出；單一主視窗、左側深色品牌欄、三步驟表單、A–I 步驟色塊、結果分頁）。
-使用者要求：兼顧舊習慣、高 scent、流程順、用字精簡專業不要 AI 腔；過程中的決定照建議走，使用者驗收。介面完成並抽出理由後這份規格要 `git rm`。
-施工順序：先完成 2 與 3（可平行，檔案不重疊）→ 分析頁（StepRow、ActionBar、PipelineStrip、NGS 頁、設定）與結果頁＋Sanger 頁（可平行）→
-以 `scripts/ui_preview.py` 截圖交給設計審查 → 改寫 `tests/test_ui.py` 與 `test_i18n` 的執行期稽核、移除 customtkinter 與 `ui_helpers.py`／`ui_config.py`。
+**進行中：新介面（PySide6）**，分支 `feat/qt-ui`。設計規格：`docs/ui_design_spec.md`（設計總監以 Emil 與 Impeccable 兩個技能產出；
+單一主視窗、左側深色品牌欄、三步驟表單、A–I 步驟色塊、結果分頁）。使用者要求：兼顧舊習慣、高 scent、流程順、用字精簡專業不要 AI 腔。
+施工順序：① 流程與介面分離（`prepare_ngs_run`、`prepare_sanger_run`、`PreflightError`、`NGS_STEPS`）② 外殼（`src/ui/`）
+③ 分析頁與結果頁 ④ 以 `scripts/ui_preview.py` 截圖做設計審查 ⑤ 改寫介面測試、移除 customtkinter。介面完成後這份規格要 `git rm`，理由抽進程式註解。
 
 **現在的狀態**
 
-- 版本 4.4.0（中文名對照表更新）。`main` 在本機領先 `origin/main`，標籤 `v4.3.0`、`v4.4.0` 都只在本機；**尚未 push**。
-  push 之後實驗室電腦下次執行 `.bat` 就會更新、刪掉舊的執行檔並重新下載工具（BLAST+ 約 140 MB）。
+- 版本 4.5.0（對照表規則與補充表），已 push 到 `origin/main`，標籤 `v4.3.0`–`v4.5.0`。
 - 驗證基準：`uv run pytest` 202 passed；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過。
 - 五輪工作（工具管理與 VSEARCH、分析正確性、效能與版本號、介面與語言、中文名對照表）都已完成，明細在下方「進度」。
 
 **接下來要做的事（依序）**
 
-1. **對照表的待確認清單**（等使用者）：`logs/ref_update/review.csv` 有 145 筆中文名與 TaiCOL 不一致、433 筆有效名判定不同，
-   目前都保留舊值。使用者決定後直接改對照表那一格，或告訴我規則（例如「中文名一律採用 TaiCOL」）再批次處理。
-2. **對照表的設計思路**（使用者說還沒想好）：可討論的方向寫在「中文名對照表」一節的結尾。
-3. **前端框架改用 PySide6**（使用者已決定）：調查結論、授權注意事項與派工單見「前端框架轉移」，從 F1（實機試驗）開始。
-4. **Sanger 以實驗室 ab1 驗證**：開發機沒有 ab1 與 `db-12S`／`db-CO1`。拿到資料後跑一次，重點看「沒有結果」的比例與修剪後長度。
+1. **新介面**：見上方「進行中」。
+2. **對照表的清單**（給使用者看，不急）：`logs/ref_update/review.csv` 有「國際名錄查無、沿用舊值」與「科與 NCBI 不同」（只列出、不改）。
+3. **Sanger 以實驗室 ab1 驗證**：開發機沒有 ab1 與 `db-12S`／`db-CO1`。拿到資料後跑一次，重點看「沒有結果」的比例與修剪後長度。
 
 **動手前一定要知道的事**
 
@@ -114,6 +98,18 @@
 | ✅ 完成並驗證 | 新版對照表 | `docs/ref_20261212.xlsx`（`ref` 5,641 列、`genus` 5,426 列、`about`）；舊檔已移除 | 舊表學名 0 筆遺失；`Habitat` 0 筆改動；無私用區字元；無重複學名 |
 | ✅ 完成並驗證 | 屬名後備與過期提醒 | `excel_utils.Reference`：物種查不到時以屬補科；超過 365 天或沒有日期時在總結提醒（不算警告） | `pytest tests/test_ngs_flow.py`；探針 3 項；3CH 樣本以新舊表各跑一次完整流程：不含中文名的結果檔相同；73 個物種中有中文名 53→54、只有科 0→11、全空白 20→8（剩下的是人、牛、鴨等非魚類）；舊表原有的中文名 0 筆被改 |
 | ✅ 完成並驗證 | 使用說明 | README「中文名對照表」：三種結果、會過期、更新指令與範例、來源 | `pytest tests/test_release.py`（只追蹤一份、須為新格式；探針 2 項） |
+
+### 第六輪（2026-12-12，對照表規則與補充表，v4.5.0）
+
+| 狀態 | 項目 | 範圍 | 驗收 |
+| --- | --- | --- | --- |
+| ✅ 完成並驗證 | 規則變更 | 中文名一律採用 TaiCOL（145 筆改動）；有效名依 WoRMS、查不到用 GBIF；`about` 寫各欄來源 | `pytest tests/test_update_ref.py` 109 passed；重跑輸出相同；原有列的科、棲地、分布 0 改動、學名 0 遺失 |
+| ✅ 完成並驗證 | NCBI 異名補列 | 新增 1,062 列；條件：對到的列全是 TaiCOL 查得到的、彼此一致、且科與 NCBI 該物種的科相同 | 資料庫有物種中文名的學名 2,627 → 2,745；同名異物實例（`Pleuronectes bilineatus`）有測試 |
+| ✅ 完成並驗證 | 補充表 | `docs/custom_ref.xlsx`（不進 git）：有填的格子蓋過內建值；讀不到或格式不對會警告 | `pytest tests/test_ngs_flow.py`；探針 4 項 |
+| ✅ 完成並驗證 | 使用說明 | 對照表各欄來源、補充表用法、更新方式；新增「引用」章節 | 文獻條目未逐筆上網核對，見「已知未覆蓋」 |
+
+NCBI 異名補列的兩次修正（都是主線抽查發現）：先是複製到舊表裡來源不明的列（科本來就錯），再是同名異物（同一個名稱在 NCBI 與 TaiCOL 指不同的魚）。
+所以條件一路收緊到「科也要相同」；TaiCOL 與 NCBI 分科不同的類群（例如 Serranidae／Anthiadidae）因此少補 85 個名稱，是刻意的代價。
 
 ## 中文名對照表（2026-12-12 更新完成）
 
@@ -231,6 +227,8 @@ usearch v12.0-beta1 vs vsearch v2.32.0，資料庫 Mix_Osteichthyes_12S，修剪
 - **英文翻譯**由程式產生後人工抽看, 沒有請英文母語者或領域專家校對；在程式內顯示的使用說明與更新日誌只有中文。
 - **沒有 Git 的引導**只驗證到 `-WhatIf`：真的用 winget 安裝 Git、以及在沒有 winget 的電腦上開啟瀏覽器，沒有實際執行過。
 - **Sanger 視窗**的進度條與成功後的流程只用公開範例與合成資料驗證。
+- **README 的引用文獻**：依記憶撰寫，卷期頁碼與 DOI 沒有逐筆上網核對；去嵌合體引用 UCHIME2 是依對 VSEARCH 手冊的理解。
+- **有效名（WoRMS／GBIF）**：只抽查，沒有逐筆核對；WoRMS 的 `superseded combination` 等狀態視同異名是子 agent 的判斷（常數 `WORMS_SYNONYM_STATUSES`）。
 - **對照表的內容**：只驗證了「舊資料沒有被弄丟或改錯」與規則有照著執行；新增的 1,922 列與科的更新沒有逐筆人工核對，正確性取決於 TaiCOL。
   屬→科只抽查 10 筆。Sanger 的中文名版本只有單元測試，沒有用真實樣本跑過。
 - **更新腳本的連網路徑**：下載與查詢各實際跑過一次（304 個請求，沒有被擋）；「快取過期後重新下載」只有單元測試，沒有真的等 30 天。

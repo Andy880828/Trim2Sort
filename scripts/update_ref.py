@@ -5,14 +5,20 @@ Rebuild the Chinese-name reference table (ref) from TaiCOL and NCBI Taxonomy.
 為什麼需要更新: 學名、歸屬的科與中文名會隨分類修訂而過時, 而 BLAST 資料庫回傳的是 NCBI 的名稱。
 這支腳本由維護者或使用者定期執行 (建議一年一次), 以目前的對照表為基礎產生新版, 另存成新檔。
 
-資料來源 (只連這三個網域, 其他網站一律不連):
+資料來源 (只連這五個網域, 其他網站一律不連):
     - TaiCOL 臺灣物種名錄 DwC-A (ipt.taibif.tw, CC BY 4.0): 魚類學名、有效名 / 異名、有效名的中文名、科
     - TaiCOL API (api.taicol.tw): 科的中文名 (DwC-A 沒有); 每次請求間隔 >= 1 秒, 單次執行上限 600
-    - NCBI Taxonomy taxdump (ftp.ncbi.nlm.nih.gov): 屬 -> 科 (BLAST 回傳的是 NCBI 的名稱); 單一連線、可續傳
+    - NCBI Taxonomy taxdump (ftp.ncbi.nlm.nih.gov): 屬 -> 科、各物種的異名 (BLAST 回傳的是 NCBI 的名稱);
+      單一連線、可續傳
+    - WoRMS (www.marinespecies.org): 現行有效名; 一次 50 個名稱, 間隔 >= 1 秒, 單次執行上限 300
+    - GBIF Backbone (api.gbif.org): WoRMS 查不到時的有效名; 一次一個, 間隔 >= 0.5 秒, 單次執行上限 3000
 
 合併規則 (build_reference 與其下的純函式, tests/test_update_ref.py 逐條測試):
     - 舊表每一列都保留; 新的學名 (有效名與異名各一列) 只新增不覆蓋
-    - 中文名只有「舊值空白」或「舊值含私用區壞字」時才採用 TaiCOL; 兩者不同一律保留舊值並列入 review.csv
+    - 物種中文名以 TaiCOL 為準: 與舊值不同就採用 TaiCOL (舊值記在 changes.csv); TaiCOL 沒有時保留舊值
+    - Valid_name 依序採用 WoRMS、GBIF、TaiCOL (同模異名), 都沒有判定就保留舊值 (列入 review.csv)。
+      中文名與科不經由國際名錄的有效名借用
+    - NCBI 的異名若對得上的列都是同一個物種, 就為其餘名稱新增列
     - Habitat / Distribution 沿用舊值, 新增列留空
 
 用法 / Usage:
@@ -120,7 +126,77 @@ NCBI_FISH_ROOT_NAMES = frozenset(
     }
 )
 NCBI_RANK_GENUS, NCBI_RANK_FAMILY = "genus", "family"
+NCBI_RANK_SPECIES, NCBI_RANK_SUBSPECIES = "species", "subspecies"
+NCBI_KEPT_RANKS = frozenset(
+    {NCBI_RANK_GENUS, NCBI_RANK_FAMILY, NCBI_RANK_SPECIES, NCBI_RANK_SUBSPECIES}
+)
 SCIENTIFIC_NAME_CLASS = "scientific name"
+# 新增異名列時採用的 NCBI 名稱類別。不收 includes / misnomer / misspelling / in-part / authority /
+# type material / common name 等: 它們不是這個物種的名稱, 或是別的東西的名稱。
+NCBI_NAME_CLASSES = frozenset({SCIENTIFIC_NAME_CLASS, "synonym", "equivalent name"})
+# 只為「Genus species」或「Genus species subspecies」新增列 (全小寫種小名; 沒有 sp.、cf.、引號、括號等)
+NCBI_SPECIES_NAME = re.compile(r"[A-Z][a-z]+ [a-z]+(?: [a-z]+)?")
+# 長得像種小名、其實是未定種 / 雜交 / 變種的記號 (sp. 的點被去掉後會符合上面的格式)
+NCBI_NOT_EPITHETS = frozenset(
+    {"sp", "spp", "cf", "aff", "nr", "x", "var", "f", "gen", "indet", "hybrid"}
+)
+# WoRMS / GBIF 的有效名只收「屬名 種小名 (亞種名)」的學名本體
+SPECIES_NAME = re.compile(r"[A-Z][a-z]+(?: [a-z][a-z-]*){1,2}")
+
+# --- 國際名錄 (WoRMS / GBIF) ---
+# 魚類的 class: TaiCOL 的四個, 加上 WoRMS / GBIF 對輻鰭魚的稱呼 (Teleostei 等) 與其他魚類各綱。
+# 兩個來源都要求 phylum 是 Chordata; 這個清單只用來排除同名的非魚類紀錄。
+INTL_FISH_CLASSES = FISH_CLASSES | frozenset(
+    {
+        "Teleostei",
+        "Actinopterygii",
+        "Chondrostei",
+        "Holostei",
+        "Chondrichthyes",
+        "Cephalaspidomorphi",
+        "Sarcopterygii",
+        "Coelacanthimorpha",
+        "Dipnomorpha",
+    }
+)
+SOURCE_WORMS, SOURCE_GBIF = "WoRMS", "GBIF"
+WORMS_HOST, GBIF_HOST = "www.marinespecies.org", "api.gbif.org"
+WORMS_URL = "https://www.marinespecies.org/rest/AphiaRecordsByMatchNames?{names}&marine_only=false"
+GBIF_URL = "https://api.gbif.org/v1/species/match?name={name}&strict=true"
+WORMS_BATCH = 50  # 單次請求的名稱數 (WoRMS 的上限)
+WORMS_MIN_INTERVAL = 1.2  # 秒; 規定至少 1 秒
+MAX_WORMS_REQUESTS = 300  # 單次執行對 WoRMS 的請求上限
+GBIF_MIN_INTERVAL = 0.6  # 秒; 規定至少 0.5 秒
+MAX_GBIF_REQUESTS = 3000  # 單次執行對 GBIF 的請求上限
+# WoRMS 的 status 欄除了 accepted / unaccepted, 也會直接寫異名的種類 (實際查詢結果: superseded combination
+# 221 筆、各種 misspelling 59 筆等)。這些都是「同一個物種的另一個名稱」, 與 unaccepted 同樣處理;
+# nomen dubium / taxon inquirendum / uncertain / nomen nudum / junior homonym / superseded rank 等不在內。
+WORMS_SYNONYM_STATUSES = frozenset(
+    {
+        "unaccepted",
+        "superseded combination",
+        "junior subjective synonym",
+        "junior objective synonym",
+        "misspelling - incorrect subsequent spelling",
+        "misspelling - incorrect original spelling",
+    }
+)
+# WoRMS 狀態 "unaccepted" 的原因含這些字樣時不當成異名 (誤用名等不是同一個物種的另一個名稱)
+WORMS_UNTRUSTED_REASONS = ("misappl", "dubium", "inquirend", "uncertain")
+GBIF_SYNONYM_STATUSES = frozenset({"SYNONYM", "HETEROTYPIC_SYNONYM", "HOMOTYPIC_SYNONYM"})
+# 快取只存判讀要用的欄位 (原始回應很大); 規則改了不必重新查詢
+WORMS_FIELDS = (
+    "scientificname",
+    "status",
+    "unacceptreason",
+    "valid_name",
+    "phylum",
+    "class",
+    "match_type",
+    "rank",
+)
+GBIF_FIELDS = ("matchType", "status", "rank", "canonicalName", "phylum", "class", "species")
+VERDICT_ACCEPTED, VERDICT_SYNONYM, VERDICT_NONE = "accepted", "synonym", "none"
 
 # --- 對外請求的限制 ---
 USER_AGENT = "Mozilla/5.0 (compatible; ref-table-updater/1.0)"  # 不帶專案名稱、使用者或本機路徑
@@ -141,50 +217,6 @@ PRIVATE_USE = re.compile(r"[\ue000-\uf8ff]")
 FAMILY_NAME = re.compile(r"[A-Z][A-Za-z]+")  # 組進 URL 與快取檔名前的檢查
 
 
-def _chars(hex_codes: str) -> str:
-    """把空白分隔的十六進位碼位轉成字串 (避免在原始碼裡寫中文字面值而被 i18n 稽核當成訊息)"""
-    return "".join(chr(int(code, 16)) for code in hex_codes.split())
-
-
-# 僅供標示 review.csv 差異類型的異體字 / 簡繁對照 (每組第一字與其餘各字視為同一字)。
-# 只用來分類, 不會據此自動決定中文名。
-# 依序: 臺/台、簑/蓑、鲃/䰾、裡/裏, 其後是魚部的簡體/繁體 (鱼魚、鲈鱸、鲷鯛、鳗鰻、鲨鯊、鲀魨、鳝鱔、
-# 鲻鯔、鲱鯡、鲤鯉、鳅鰍、鲫鯽、鲭鯖、鳐鰩、鳕鱈、鲳鯧、鲢鰱、鳞鱗、鲶鯰、鳄鱷、鳍鰭、鲑鮭、鲆鮃、鲽鰈、鳃鰓)
-_VARIANT_GROUPS = (
-    "81FA 53F0",
-    "7C11 84D1",
-    "9C83 4C3E",
-    "88E1 88CF",
-    "9C7C 9B5A",
-    "9C88 9C78",
-    "9CB7 9BDB",
-    "9CD7 9C3B",
-    "9CA8 9BCA",
-    "9C80 9B68",
-    "9CDD 9C54",
-    "9CBB 9BD4",
-    "9CB1 9BE1",
-    "9CA4 9BC9",
-    "9CC5 9C0D",
-    "9CAB 9BFD",
-    "9CAD 9BD6",
-    "9CD0 9C29",
-    "9CD5 9C48",
-    "9CB3 9BE7",
-    "9CA2 9C31",
-    "9CDE 9C57",
-    "9CB6 9BF0",
-    "9CC4 9C77",
-    "9CCD 9C2D",
-    "9C91 9BAD",
-    "9C86 9B83",
-    "9CBD 9C08",
-    "9CC3 9C13",
-)
-VARIANT_FOLD = {
-    other: chars[0] for chars in (_chars(group) for group in _VARIANT_GROUPS) for other in chars[1:]
-}
-
 # --- 報告用的文字 (N_ 標記, 寫檔時才 tr; 這些也是 changes / review 裡「原因」「差異類型」的唯一決定點) ---
 COL_WHOLE_ROW = N_("(整列)")
 REASON_NAME_NORMALIZED = N_("學名正規化 (去頭尾空白、特殊空白換成一般空白、多重空白壓成一個)")
@@ -193,9 +225,12 @@ REASON_DUP_KEPT = N_("正規化後與另一列的學名重複, 這一列資訊�
 REASON_STRIP = N_("去除前後空白")
 REASON_CN_EMPTY = N_("舊表中文名空白, 採用 TaiCOL")
 REASON_CN_PUA = N_("舊表中文名含私用區壞字, 採用 TaiCOL")
+REASON_CN_TAICOL = N_("中文名採用 TaiCOL")
 REASON_VALID_FILL = N_("TaiCOL 判定此學名是異名, 填入現行有效名")
 REASON_VALID_UPDATE = N_("舊表有效名與 TaiCOL 不同, 採用 TaiCOL")
 REASON_VALID_SELF = N_("有效名與學名相同, 依舊表慣例留空")
+REASON_VALID_INTL = N_("有效名依國際名錄")
+REASON_VALID_INTL_ACCEPTED = N_("國際名錄視為有效名, 有效名留空")
 REASON_FAMILY_UPDATE = N_("科與 TaiCOL 不同, 採用 TaiCOL")
 REASON_FAMILY_CN_UPDATE = N_("科中文名與 TaiCOL 不同, 採用 TaiCOL")
 REASON_FAMILY_CN_CLEARED = N_(
@@ -203,6 +238,7 @@ REASON_FAMILY_CN_CLEARED = N_(
 )
 REASON_ADDED_ACCEPTED = N_("新增: TaiCOL 的有效名, 舊表沒有")
 REASON_ADDED_SYNONYM = N_("新增: TaiCOL 的異名, 舊表沒有 (中文名取自其有效名)")
+REASON_ADDED_NCBI = N_("新增列 - NCBI 異名")
 SKIP_HOMONYM = N_("同名異物: 此名稱同時是另一個有效名, 不新增異名列")
 SKIP_AMBIGUOUS = N_("此異名在 TaiCOL 對到多個不同的有效名, 無法判定, 不新增也不更新")
 SKIP_DUP_ACCEPTED = N_("TaiCOL 有多個內容不同的同名有效名, 無法判定, 不新增也不更新")
@@ -210,11 +246,23 @@ SKIP_UNRESOLVED = N_("異名找不到對應的有效名列, 不新增")
 SKIP_UNTRUSTED = N_("TaiCOL 標為 invalid (可能是誤用名而不是真正的異名), 不採用")
 SKIP_GENUS_CONFLICT = N_("同一個屬名在 NCBI 對到多個科, 不收錄進 genus 表")
 SKIP_GENUS_NO_FAMILY = N_("NCBI 的這個屬沒有 family 階層的祖先, 不收錄進 genus 表")
-DIFF_VARIANT = N_("僅異體字或簡繁差異")
-DIFF_ONE_CHAR = N_("僅差一字")
-DIFF_PARTIAL = N_("部分字相同")
-DIFF_DIFFERENT = N_("完全不同")
-DIFF_VALID_NAME = N_("有效名不一致 (TaiCOL 視為有效名, 保留舊表的有效名)")
+SKIP_NCBI_MISMATCH = N_("同一個 NCBI 物種對到的列, 中文名或科不一致, 不新增")
+SKIP_NCBI_NO_CN = N_("同一個 NCBI 物種對到的列沒有中文名或科, 不新增")
+SKIP_NCBI_NOT_IN_TAICOL = N_("對到的列來源查無")
+SKIP_NCBI_MULTI_NODE = N_("此名稱屬於多個 NCBI 物種, 對到的內容不同, 不新增")
+DIFF_INTL_MISSING = N_("國際名錄查無")
+DIFF_FAMILY_NCBI = N_("科與 NCBI 不同")
+SKIP_NCBI_FAMILY = DIFF_FAMILY_NCBI  # 補列時略過與 review 列出, 用同一個字串
+DETAIL_NOT_FOUND = N_("查無")
+DETAIL_NOT_EXACT = N_("沒有完全比對的紀錄")
+DETAIL_NOT_FISH = N_("只有非魚類的紀錄")
+DETAIL_INCONSISTENT = N_("同名多筆, 有效名不一致")
+DETAIL_STATUS = N_("狀態為 {status}")
+DETAIL_NO_VALID = N_("是異名但沒有可用的有效名")
+DETAIL_SUBSPECIES = N_("非物種階層的異名, 無法取得有效名")
+DETAIL_NOT_SENT = N_("名稱格式不送出查詢")
+NOTE_SOURCE_DETAIL = N_("{source}: {detail}")
+NOTE_TAICOL_ACCEPTED = N_("TaiCOL 視為有效名, 保留舊有效名")
 KIND_TAICOL = N_("TaiCOL 名錄")
 KIND_NCBI = N_("NCBI 分類")
 
@@ -225,20 +273,33 @@ SUMMARY_LINES = (
     ("dup_dropped", N_("學名正規化後重複而捨棄的列: {count}")),
     ("name_normalized", N_("學名經過正規化的列: {count}")),
     ("cn_same", N_("中文名與 TaiCOL 相同 (不動): {count}")),
-    ("cn_adopted_empty", N_("採用 TaiCOL 中文名 (舊表空白): {count}")),
-    ("cn_adopted_pua", N_("採用 TaiCOL 中文名 (舊表含私用區壞字): {count}")),
-    ("cn_review", N_("中文名不一致, 保留舊值並列入待確認 (review.csv): {count}")),
+    ("cn_adopted_empty", N_("中文名採用 TaiCOL (舊表空白): {count}")),
+    ("cn_adopted_pua", N_("中文名採用 TaiCOL (舊表含私用區壞字): {count}")),
+    ("cn_replaced", N_("中文名採用 TaiCOL (與舊值不同): {count}")),
     ("cn_taicol_missing", N_("TaiCOL 查得到但沒有中文名 (中文名不動): {count}")),
-    ("valid_filled", N_("填入有效名 (舊表空白): {count}")),
-    ("valid_updated", N_("更新有效名 (舊表與 TaiCOL 不同): {count}")),
-    ("valid_conflict", N_("舊表有效名與 TaiCOL 判定不同, 保留舊值並列入待確認: {count}")),
+    ("valid_src_worms", N_("有效名依 WoRMS 判定的列: {count}")),
+    ("valid_src_gbif", N_("有效名依 GBIF 判定的列: {count}")),
+    ("valid_src_taicol", N_("有效名依 TaiCOL 判定的列: {count}")),
+    ("valid_src_kept", N_("有效名沿用舊值的列 (國際名錄與 TaiCOL 都沒有判定): {count}")),
+    ("valid_changed", N_("有效名有變動的列: {count}")),
     ("valid_blanked", N_("有效名與學名相同而清空: {count}")),
+    ("old_valid_acc_total", N_("舊表有有效名而 TaiCOL 視為有效名: {count}")),
+    ("old_valid_acc_worms_cleared", N_("  其中 WoRMS 視為有效名, 有效名清空: {count}")),
+    ("old_valid_acc_worms_confirmed", N_("  其中 WoRMS 判定為異名, 有效名與舊值相同: {count}")),
+    ("old_valid_acc_worms_replaced", N_("  其中 WoRMS 判定為異名, 有效名與舊值不同: {count}")),
+    ("old_valid_acc_gbif_cleared", N_("  其中 GBIF 視為有效名, 有效名清空: {count}")),
+    ("old_valid_acc_gbif_confirmed", N_("  其中 GBIF 判定為異名, 有效名與舊值相同: {count}")),
+    ("old_valid_acc_gbif_replaced", N_("  其中 GBIF 判定為異名, 有效名與舊值不同: {count}")),
+    ("old_valid_acc_kept", N_("  其中國際名錄查無, 保留舊值: {count}")),
     ("family_updated", N_("更新科 (Family): {count}")),
     ("family_cn_updated", N_("更新科中文名 (Family_cn): {count}")),
     ("family_cn_cleared", N_("科已更新但查無科中文名而清空: {count}")),
     ("whitespace_fixed", N_("科 / 科中文名 / 有效名去除前後空白: {count}")),
     ("added_accepted", N_("新增列 - TaiCOL 有效名: {count}")),
     ("added_synonym", N_("新增列 - TaiCOL 異名: {count}")),
+    ("added_ncbi", N_("新增列 - NCBI 異名: {count}")),
+    ("ncbi_skipped", N_("NCBI 異名未新增 (見 skipped.csv): {count}")),
+    ("ncbi_skipped_family", N_("  其中科與 NCBI 不同: {count}")),
     ("homonym_skipped", N_("同名異物而未新增 (見 skipped.csv): {count}")),
     ("untrusted_skipped", N_("TaiCOL 標為 invalid 而不採用 (見 skipped.csv): {count}")),
     ("ambiguous_skipped", N_("無法判定而未新增 (見 skipped.csv): {count}")),
@@ -246,6 +307,10 @@ SUMMARY_LINES = (
     ("ambiguous_old", N_("舊表的列對到無法判定的名稱 (原樣保留): {count}")),
     ("species_rows", N_("新表物種列數: {count}")),
     ("species_with_cn", N_("新表有物種中文名的列: {count}")),
+    ("family_ncbi_diff", N_("科與 NCBI 不同 (只列出, 不改; review.csv): {count}")),
+    ("family_ncbi_diff_taicol", N_("  其中 TaiCOL 查得到: {count}")),
+    ("family_ncbi_diff_source_missing", N_("  其中來源查無: {count}")),
+    ("review_rows", N_("待確認 (review.csv): {count}")),
     ("genus_rows", N_("屬表列數: {count}")),
     ("genus_with_family_cn", N_("屬表有科中文名的列: {count}")),
     ("genus_conflict", N_("屬名對到多個科而不收錄: {count}")),
@@ -289,23 +354,6 @@ def visible(text: str) -> str:
         else:
             out.append(ch)
     return "".join(out)
-
-
-def classify_cn_difference(old: str, new: str) -> str:
-    """兩個不同的中文名屬於哪一種差異 (只供 review.csv 分流, 不影響任何自動決定)
-
-    回傳 DIFF_* 常數: 僅異體字或簡繁差異 / 僅差一字 / 部分字相同 / 完全不同
-    """
-    fold_old = "".join(VARIANT_FOLD.get(ch, ch) for ch in old)
-    fold_new = "".join(VARIANT_FOLD.get(ch, ch) for ch in new)
-    if fold_old == fold_new:
-        return DIFF_VARIANT
-    same_length = len(fold_old) == len(fold_new)
-    if same_length and sum(a != b for a, b in zip(fold_old, fold_new, strict=True)) == 1:
-        return DIFF_ONE_CHAR
-    if set(fold_old) & set(fold_new):
-        return DIFF_PARTIAL
-    return DIFF_DIFFERENT
 
 
 # ---------------------------------------------------------------------------
@@ -445,10 +493,34 @@ class ReviewItem:
 
     name: str
     valid_name: str
-    old_cn: str
+    cn: str  # 這一列目前的中文名
     taicol_cn: str
     kind: str  # DIFF_* 常數
     note: str = ""
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """國際名錄 (WoRMS / GBIF) 對一個學名的判定
+
+    status 是 VERDICT_ACCEPTED (被接受的名稱)、VERDICT_SYNONYM (異名, valid_name 是有效名) 或
+    VERDICT_NONE (查無或無法判定; note 寫原因)。source / date 是判定所依的來源與取得日期。
+    """
+
+    status: str
+    valid_name: str = ""
+    source: str = ""
+    date: str = ""
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class NcbiNode:
+    """NCBI 的一個魚類物種 / 亞種節點與它的所有名稱 (名稱, 名稱類別)"""
+
+    taxid: int
+    names: tuple[tuple[str, str], ...]
+    family: str = ""  # 沿 lineage 找到的 family 名稱; 找不到是空字串
 
 
 @dataclass
@@ -471,14 +543,22 @@ def merge_reference(
     *,
     taicol_source: str,
     family_source: str,
+    ncbi_nodes: Iterable[NcbiNode] = (),
+    ncbi_source: str = "",
+    verdicts_for: Callable[[list[str]], Mapping[str, Verdict]] | None = None,
+    genus_family: Mapping[str, str] | None = None,
 ) -> MergeResult:
-    """依規則把舊表與 TaiCOL 合併成新表 (純函式: 不讀檔、不連網)
+    """依規則把舊表、TaiCOL、NCBI 異名與國際名錄合併成新表 (純函式: 不讀檔、不連網)
 
     Args:
         old_rows: 舊表的列 (欄名見 REF_COLUMNS, 值都是字串, 空白為 "")。
         lookup: build_taicol_lookup 的結果。
         family_cn: 科 (拉丁名) → 科中文名; 沒有的科不在表中。
-        taicol_source / family_source: 寫進 changes.csv 的「來源」欄。
+        taicol_source / family_source / ncbi_source: 寫進 changes.csv 的「來源」欄。
+        ncbi_nodes: NCBI 的魚類物種節點; 用來為 NCBI 的異名新增列。
+        verdicts_for: 給學名清單、回傳各名稱的 Verdict (讀取快取或查詢 WoRMS / GBIF)。
+            None 代表不使用國際名錄: 有效名只依 TaiCOL, 也不產生「國際名錄查無」的待確認項。
+        genus_family: 屬 → NCBI 的科 (genus 表)。列的科與它不同時只列入 review, 不改資料。
     """
     stats: Counter[str] = Counter()
     changes: list[Change] = []
@@ -532,35 +612,45 @@ def merge_reference(
         kept.append(row)
     stats["kept_rows"] = len(kept)
 
-    # 2. 逐列與 TaiCOL 比對
+    # 2. 逐列與 TaiCOL 比對 (中文名、科; 有效名在第 5 步決定)
     for row in kept:
-        _merge_row(row, lookup, family_cn, taicol_source, family_source, changes, review, stats)
+        _merge_row(row, lookup, family_cn, taicol_source, family_source, changes, stats)
 
-    # 3. 新增舊表沒有的學名 (有效名與異名各一列)
+    # 3. 新增舊表沒有的學名 (有效名與異名各一列; 有效名欄在第 5 步填)
     existing = {row["Scientific_name"] for row in kept}
     added: list[dict[str, str]] = []
     for name, info in sorted(lookup.names.items()):
         if name in existing:
             continue
-        valid = info.valid_name if info.status == "synonym" else ""
         row = dict.fromkeys(REF_COLUMNS, "")
         row.update(
             Family=info.family,
             Family_cn=family_cn.get(info.family, ""),
             Scientific_name=name,
             Scientific_name_cn=info.cn,
-            Valid_name=valid,
         )
         added.append(row)
         key = "added_synonym" if info.status == "synonym" else "added_accepted"
         stats[key] += 1
         reason = REASON_ADDED_SYNONYM if info.status == "synonym" else REASON_ADDED_ACCEPTED
-        summary = " | ".join(v for v in (row["Family"], row["Scientific_name_cn"], valid) if v)
+        summary = " | ".join(v for v in (row["Family"], row["Scientific_name_cn"]) if v)
         changes.append(Change(name, COL_WHOLE_ROW, "", summary, reason, taicol_source))
 
-    rows = sorted([*kept, *added], key=lambda r: (r["Family"], r["Scientific_name"]))
+    # 4. NCBI 的異名: BLAST 回傳的是 NCBI 的名稱, 不在表裡就對不到
+    added_ncbi = _add_ncbi_synonyms(
+        [*kept, *added], lookup, ncbi_nodes, ncbi_source, changes, skipped, stats
+    )
+
+    # 5. 有效名 (含新增的列)
+    all_rows = [*kept, *added, *added_ncbi]
+    _decide_valid_names(all_rows, lookup, verdicts_for, taicol_source, changes, review, stats)
+
+    _review_family_vs_ncbi(all_rows, lookup, genus_family or {}, review, stats)
+
+    rows = sorted(all_rows, key=lambda r: (r["Family"], r["Scientific_name"]))
     stats["species_rows"] = len(rows)
     stats["species_with_cn"] = sum(1 for r in rows if r["Scientific_name_cn"].strip())
+    stats["review_rows"] = len(review)
     return MergeResult(rows, changes, review, skipped, stats)
 
 
@@ -589,7 +679,6 @@ def _merge_row(
     taicol_source: str,
     family_source: str,
     changes: list[Change],
-    review: list[ReviewItem],
     stats: Counter[str],
 ) -> None:
     name = row["Scientific_name"]
@@ -606,56 +695,25 @@ def _merge_row(
         return
     if info is None:
         stats["not_in_source"] += 1
-        if row["Valid_name"] and row["Valid_name"] == name:
-            stats["valid_blanked"] += 1
-            _set_cell(row, "Valid_name", "", REASON_VALID_SELF, "", changes)
         return
 
-    # 物種中文名: 只在「舊值空白」或「舊值含私用區壞字」時採用 TaiCOL; 不同就保留舊值、交給人
+    # 物種中文名以 TaiCOL 為準: 與舊值不同就採用 TaiCOL (舊值留在 changes.csv); TaiCOL 沒有就不動
     old_cn, new_cn = row["Scientific_name_cn"].strip(), info.cn
     if not new_cn:
         stats["cn_taicol_missing"] += 1
     elif old_cn == new_cn:
         stats["cn_same"] += 1
-    elif not old_cn:
-        stats["cn_adopted_empty"] += 1
-        _set_cell(row, "Scientific_name_cn", new_cn, REASON_CN_EMPTY, taicol_source, changes)
-    elif has_private_use(old_cn):
-        stats["cn_adopted_pua"] += 1
-        _set_cell(row, "Scientific_name_cn", new_cn, REASON_CN_PUA, taicol_source, changes)
     else:
-        stats["cn_review"] += 1
-        review.append(
-            ReviewItem(
-                name,
-                info.valid_name,
-                visible(old_cn),
-                new_cn,
-                classify_cn_difference(old_cn, new_cn),
-            )
-        )
-
-    # 有效名: TaiCOL 判定是異名才填 / 改; TaiCOL 視為有效名但舊表另有有效名時不自動改, 交給人
-    if info.status == "synonym":
-        if row["Valid_name"] != info.valid_name:
-            reason = REASON_VALID_UPDATE if row["Valid_name"] else REASON_VALID_FILL
-            stats["valid_updated" if row["Valid_name"] else "valid_filled"] += 1
-            _set_cell(row, "Valid_name", info.valid_name, reason, taicol_source, changes)
-    elif row["Valid_name"] == name:
-        stats["valid_blanked"] += 1
-        _set_cell(row, "Valid_name", "", REASON_VALID_SELF, taicol_source, changes)
-    elif row["Valid_name"]:
-        stats["valid_conflict"] += 1
-        review.append(
-            ReviewItem(
-                name,
-                name,
-                visible(old_cn),
-                info.cn,
-                DIFF_VALID_NAME,
-                f"Valid_name={row['Valid_name']}",
-            )
-        )
+        if not old_cn:
+            stats["cn_adopted_empty"] += 1
+            reason = REASON_CN_EMPTY
+        elif has_private_use(old_cn):
+            stats["cn_adopted_pua"] += 1
+            reason = REASON_CN_PUA
+        else:
+            stats["cn_replaced"] += 1
+            reason = REASON_CN_TAICOL
+        _set_cell(row, "Scientific_name_cn", new_cn, reason, taicol_source, changes)
 
     # 科與科中文名: TaiCOL 查得到就採用 TaiCOL 的 (科變了而查無科中文名時, 舊中文名屬於舊科, 清空)
     if info.family:
@@ -673,6 +731,196 @@ def _merge_row(
         elif family_changed and row["Family_cn"]:
             stats["family_cn_cleared"] += 1
             _set_cell(row, "Family_cn", "", REASON_FAMILY_CN_CLEARED, family_source, changes)
+
+
+def is_ncbi_species_name(name: str) -> bool:
+    """是不是「Genus species」或「Genus species subspecies」: 只有字母、全小寫種小名、不是 sp. / cf. 等記號"""
+    return bool(NCBI_SPECIES_NAME.fullmatch(name)) and not (
+        set(name.split()[1:]) & NCBI_NOT_EPITHETS
+    )
+
+
+def _review_family_vs_ncbi(
+    rows: list[dict[str, str]],
+    lookup: Lookup,
+    genus_family: Mapping[str, str],
+    review: list[ReviewItem],
+    stats: Counter[str],
+) -> None:
+    """列的科與 NCBI 對該屬的科不同時列入 review (只列出, 不改資料)
+
+    TaiCOL 與 NCBI 的科本來就有不同 (例: Scaridae 與 Labridae), 所以交給人看。分開統計
+    TaiCOL 查得到的列與來源查無的列 (後者的科只來自舊表)。
+    """
+    for row in rows:
+        name = row["Scientific_name"]
+        ncbi_family = genus_family.get(name.split(" ")[0], "")
+        if not ncbi_family or row["Family"] == ncbi_family:
+            continue
+        in_taicol = name in lookup.names and name not in lookup.ambiguous
+        stats["family_ncbi_diff"] += 1
+        stats["family_ncbi_diff_taicol" if in_taicol else "family_ncbi_diff_source_missing"] += 1
+        review.append(
+            ReviewItem(
+                name,
+                row["Valid_name"] or name,
+                visible(row["Scientific_name_cn"]),
+                "",
+                DIFF_FAMILY_NCBI,
+                f"Family={row['Family']}; NCBI={ncbi_family}",
+            )
+        )
+
+
+def _add_ncbi_synonyms(
+    rows: list[dict[str, str]],
+    lookup: Lookup,
+    nodes: Iterable[NcbiNode],
+    source: str,
+    changes: list[Change],
+    skipped: list[tuple[str, str, str, str]],
+    stats: Counter[str],
+) -> list[dict[str, str]]:
+    """為 NCBI 節點「不在表裡」的名稱新增列, 回傳新增的列
+
+    只有名稱類別在 NCBI_NAME_CLASSES、而且符合 is_ncbi_species_name 的名稱才算。節點的名稱有對得上
+    表裡的列, 而且那些列的中文名相同 (非空白)、科相同, 才確定是同一個物種; 其餘名稱複製那些列的
+    科、科中文名與中文名。節點沿 lineage 找到的科必須與對得上的列的科相同 (名稱字串相同可能是
+    同名異物; 找不到科也不新增)。對得上的列必須全部是 TaiCOL 查得到的 (中文名與科是 TaiCOL 的); 只有舊表有的
+    列不可靠 (科可能是錯的), 對到它們就不新增, 就算其他對得上的列一致也一樣。不一致就不新增 (記入 skipped); 同一個名稱出現在多個節點、內容不同時也不新增。
+    """
+    by_name = {row["Scientific_name"]: row for row in rows}
+    proposals: dict[str, dict[tuple[str, str, str], list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for node in sorted(nodes, key=lambda n: n.taxid):
+        names = list(
+            dict.fromkeys(
+                normalize_name(name)
+                for name, name_class in node.names
+                if name_class in NCBI_NAME_CLASSES
+            )
+        )
+        matched = [by_name[name] for name in names if name in by_name]
+        not_in_taicol = [
+            row
+            for row in matched
+            if row["Scientific_name"] not in lookup.names
+            or row["Scientific_name"] in lookup.ambiguous
+        ]
+        candidates = [name for name in names if name not in by_name and is_ncbi_species_name(name)]
+        if not matched or not candidates:
+            continue
+        detail = f"taxid {node.taxid}: " + " / ".join(row["Scientific_name"] for row in matched)
+        profiles = {(row["Scientific_name_cn"].strip(), row["Family"].strip()) for row in matched}
+        family_cns = {row["Family_cn"] for row in matched if row["Family_cn"]}
+        reason = None
+        if not_in_taicol:
+            reason = SKIP_NCBI_NOT_IN_TAICOL
+        elif len(profiles) > 1 or len(family_cns) > 1:
+            reason = SKIP_NCBI_MISMATCH
+        elif not all(next(iter(profiles))):
+            reason = SKIP_NCBI_NO_CN
+        elif next(iter(profiles))[1] != node.family:
+            # 名稱字串相同不代表是同一種魚 (同名異物): NCBI 節點的科要與對得上的列相同才確定
+            reason = SKIP_NCBI_FAMILY
+            detail = f"{detail}; Family={next(iter(profiles))[1]}; NCBI={node.family}"
+            stats["ncbi_skipped_family"] += len(candidates)
+        if reason is not None:
+            for name in candidates:
+                stats["ncbi_skipped"] += 1
+                skipped.append((str(KIND_NCBI), name, reason, detail))
+            continue
+        cn, family = next(iter(profiles))
+        profile = (cn, family, next(iter(family_cns), ""))
+        for name in candidates:
+            proposals[name][profile].append(detail)
+
+    added: list[dict[str, str]] = []
+    for name in sorted(proposals):
+        found = proposals[name]
+        if len(found) > 1:
+            stats["ncbi_skipped"] += 1
+            detail = " / ".join(f"{cn}|{family}" for cn, family, _ in sorted(found))
+            skipped.append((str(KIND_NCBI), name, SKIP_NCBI_MULTI_NODE, detail))
+            continue
+        ((cn, family, family_cn),) = found
+        row = dict.fromkeys(REF_COLUMNS, "")
+        row.update(Family=family, Family_cn=family_cn, Scientific_name=name, Scientific_name_cn=cn)
+        added.append(row)
+        stats["added_ncbi"] += 1
+        summary = " | ".join(v for v in (family, cn) if v)
+        changes.append(Change(name, COL_WHOLE_ROW, "", summary, REASON_ADDED_NCBI, source))
+    return added
+
+
+def _decide_valid_names(
+    rows: list[dict[str, str]],
+    lookup: Lookup,
+    verdicts_for: Callable[[list[str]], Mapping[str, Verdict]] | None,
+    taicol_source: str,
+    changes: list[Change],
+    review: list[ReviewItem],
+    stats: Counter[str],
+) -> None:
+    """決定每一列的 Valid_name: 國際名錄 (WoRMS, 其次 GBIF) > TaiCOL (同模異名才填) > 保留舊值
+
+    Valid_name 只是顯示用: 這裡不動中文名與科, 也不借用有效名的中文名與科。查不到不等於被接受,
+    所以國際名錄沒有判定時絕不清空舊值, 並列入 review。
+    """
+    verdicts = verdicts_for([row["Scientific_name"] for row in rows]) if verdicts_for else None
+    for row in rows:
+        name, old = row["Scientific_name"], row["Valid_name"]
+        info = None if name in lookup.ambiguous else lookup.names.get(name)
+        verdict = verdicts.get(name) if verdicts is not None else None
+        taicol_says_accepted = info is not None and info.status == "accepted"
+        old_conflicts = taicol_says_accepted and old not in ("", name)
+        if old_conflicts:
+            stats["old_valid_acc_total"] += 1
+        if old == name:
+            stats["valid_blanked"] += 1
+
+        if verdict is not None and verdict.status in (VERDICT_ACCEPTED, VERDICT_SYNONYM):
+            source_key = "worms" if verdict.source == SOURCE_WORMS else "gbif"
+            stats[f"valid_src_{source_key}"] += 1
+            if verdict.status == VERDICT_ACCEPTED or verdict.valid_name == name:
+                new, reason, outcome = "", REASON_VALID_INTL_ACCEPTED, "cleared"
+            else:
+                new, reason = verdict.valid_name, REASON_VALID_INTL
+                outcome = "confirmed" if new == old else "replaced"
+            if old_conflicts:
+                stats[f"old_valid_acc_{source_key}_{outcome}"] += 1
+            source = tr("{source} ({date} 取得)", source=verdict.source, date=verdict.date)
+            _set_cell(row, "Valid_name", new, reason, source, changes)
+        else:
+            if info is not None and info.status == "synonym":
+                stats["valid_src_taicol"] += 1
+                reason = REASON_VALID_UPDATE if old else REASON_VALID_FILL
+                _set_cell(row, "Valid_name", info.valid_name, reason, taicol_source, changes)
+            else:
+                stats["valid_src_kept"] += 1
+                if old_conflicts:
+                    stats["old_valid_acc_kept"] += 1
+                if old == name:
+                    _set_cell(row, "Valid_name", "", REASON_VALID_SELF, "", changes)
+            if verdicts is not None:
+                notes = [verdict.note] if verdict is not None and verdict.note else []
+                if old_conflicts:
+                    notes.append(tr(NOTE_TAICOL_ACCEPTED))
+                if old and old != name:
+                    notes.append(f"Valid_name={old}")
+                review.append(
+                    ReviewItem(
+                        name,
+                        row["Valid_name"] or name,
+                        visible(row["Scientific_name_cn"]),
+                        info.cn if info is not None else "",
+                        DIFF_INTL_MISSING,
+                        "; ".join(notes),
+                    )
+                )
+        if row["Valid_name"] != old:
+            stats["valid_changed"] += 1
 
 
 # ---------------------------------------------------------------------------
@@ -1026,18 +1274,25 @@ def fetch_family_cn(
     return results
 
 
-def _get_json(url: str, log: RequestLog) -> dict[str, Any]:
-    """GET 一個 JSON; 暫時性錯誤重試 RETRIES 次 (間隔加倍), 429 / 403 立刻停止"""
+def _get_json(
+    url: str, log: RequestLog, retry_wait: float = API_MIN_INTERVAL, *, no_content_ok: bool = False
+) -> Any:
+    """GET 一個 JSON; 暫時性錯誤重試 RETRIES 次 (間隔加倍), 429 / 403 立刻停止
+
+    no_content_ok: 回應 204 時回傳 None (而不是當成格式錯誤)。
+    """
     last_error: Exception | None = None
     for attempt in range(RETRIES):
         if attempt:
-            time.sleep(API_MIN_INTERVAL * 2**attempt)
+            time.sleep(retry_wait * 2**attempt)
         try:
             with urllib.request.urlopen(
                 urllib.request.Request(url, headers={"User-Agent": USER_AGENT}),
                 timeout=HTTP_TIMEOUT,
             ) as response:
                 log.record(url, response.status)
+                if no_content_ok and response.status == 204:
+                    return None
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             log.record(url, e.code)
@@ -1051,6 +1306,322 @@ def _get_json(url: str, log: RequestLog) -> dict[str, Any]:
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
             last_error = e
     raise UpdateError(tr("請求失敗: {url} ({error})", url=url, error=last_error))
+
+
+# ---------------------------------------------------------------------------
+# 國際名錄: WoRMS (主要) 與 GBIF Backbone (WoRMS 查不到時)
+# ---------------------------------------------------------------------------
+
+
+def _detail_note(source: str, detail: str) -> str:
+    return tr(NOTE_SOURCE_DETAIL, source=source, detail=detail)
+
+
+def interpret_worms(name: str, records: list[dict[str, Any]]) -> tuple[str, str, str]:
+    """WoRMS 對一個學名的紀錄 → (VERDICT_*, 有效名, 無法判定的原因)
+
+    只採用完全比對 (match_type exact、名稱相同)、phylum 是 Chordata 且 class 是魚類的紀錄。
+    status 只認 accepted (被接受) 與 WORMS_SYNONYM_STATUSES (異名, 要有有效名); 其他狀態 (nomen dubium、
+    taxon inquirendum、uncertain 等) 與誤用名都不採用。同名多筆而判定不同, 也不採用。
+    """
+    if not records:
+        return VERDICT_NONE, "", tr(DETAIL_NOT_FOUND)
+    exact = [
+        r for r in records if r.get("match_type") == "exact" and r.get("scientificname") == name
+    ]
+    if not exact:
+        return VERDICT_NONE, "", tr(DETAIL_NOT_EXACT)
+    fish = [
+        r for r in exact if r.get("phylum") == FISH_PHYLUM and r.get("class") in INTL_FISH_CLASSES
+    ]
+    if not fish:
+        return VERDICT_NONE, "", tr(DETAIL_NOT_FISH)
+    outcomes: set[tuple[str, str]] = set()
+    for record in fish:
+        status = str(record.get("status") or "")
+        if status == "accepted":
+            outcomes.add((VERDICT_ACCEPTED, ""))
+        elif status in WORMS_SYNONYM_STATUSES:
+            reason = str(record.get("unacceptreason") or "")
+            if any(word in reason.lower() for word in WORMS_UNTRUSTED_REASONS):
+                detail = tr(DETAIL_STATUS, status=f"{status} ({reason})")
+                return VERDICT_NONE, "", detail
+            valid = normalize_name(str(record.get("valid_name") or ""))
+            if not SPECIES_NAME.fullmatch(valid):
+                return VERDICT_NONE, "", tr(DETAIL_NO_VALID)
+            outcomes.add((VERDICT_SYNONYM, valid))
+        else:
+            return VERDICT_NONE, "", tr(DETAIL_STATUS, status=status or "(null)")
+    if len(outcomes) > 1:
+        return VERDICT_NONE, "", tr(DETAIL_INCONSISTENT)
+    ((status, valid),) = outcomes
+    return status, valid, ""
+
+
+def interpret_gbif(name: str, record: dict[str, Any]) -> tuple[str, str, str]:
+    """GBIF Backbone 對一個學名的紀錄 → (VERDICT_*, 有效名, 無法判定的原因)
+
+    只採用 matchType EXACT、名稱相同、phylum 是 Chordata 且 class (有的話) 是魚類的紀錄; GBIF 對輻鰭魚
+    常常沒有 class 欄, 所以沒有 class 不當成非魚類。status 只認 ACCEPTED 與單純的異名 (SYNONYM、
+    HETEROTYPIC_SYNONYM、HOMOTYPIC_SYNONYM); 異名的有效名取 species 欄, 所以只處理種階層的異名。
+    """
+    match_type = record.get("matchType")
+    if match_type in (None, "NONE"):
+        return VERDICT_NONE, "", tr(DETAIL_NOT_FOUND)
+    if match_type != "EXACT" or record.get("canonicalName") != name:
+        return VERDICT_NONE, "", tr(DETAIL_NOT_EXACT)
+    fish_class = record.get("class")
+    if record.get("phylum") != FISH_PHYLUM or (fish_class and fish_class not in INTL_FISH_CLASSES):
+        return VERDICT_NONE, "", tr(DETAIL_NOT_FISH)
+    status = str(record.get("status") or "")
+    if status == "ACCEPTED":
+        return VERDICT_ACCEPTED, "", ""
+    if status in GBIF_SYNONYM_STATUSES:
+        if record.get("rank") != "SPECIES":
+            return VERDICT_NONE, "", tr(DETAIL_SUBSPECIES)
+        valid = normalize_name(str(record.get("species") or ""))
+        if not SPECIES_NAME.fullmatch(valid):
+            return VERDICT_NONE, "", tr(DETAIL_NO_VALID)
+        return VERDICT_SYNONYM, valid, ""
+    return VERDICT_NONE, "", tr(DETAIL_STATUS, status=status or "(null)")
+
+
+class NameCache:
+    """學名 → (取得日期, 回應內容) 的快取, 一行一筆 JSON; 成功的結果 (含「查無」) 都寫入
+
+    同一個名稱有多行時以最後一行為準 (重新查詢時直接附加)。壞行 (例如寫到一半被中斷) 會略過並
+    記警告, 該名稱重跑時會重新查詢。
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.entries: dict[str, tuple[str, Any]] = {}
+        if not path.exists():
+            return
+        bad = 0
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                item = json.loads(line)
+                self.entries[item["name"]] = (item["fetched"], item["data"])
+            except (ValueError, KeyError, TypeError):
+                bad += 1
+        if bad:
+            logger.warning(tr("快取有 {count} 行讀不了, 略過: {path}", count=bad, path=path))
+
+    def put(self, name: str, fetched: str, data: Any) -> None:
+        self.entries[name] = (fetched, data)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps({"name": name, "fetched": fetched, "data": data}, ensure_ascii=False)
+        with self.path.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
+@dataclass(frozen=True)
+class SourceSpec:
+    """一個國際名錄的請求規格 (網域、間隔、上限、一次幾個名稱、如何組網址與拆回應)"""
+
+    label: str
+    host: str
+    min_interval: float
+    max_requests: int
+    batch_size: int
+    url: Callable[[list[str]], str]
+    split: Callable[
+        [Any, list[str]], list[Any]
+    ]  # 回應 → 各名稱的內容 (與 names 同序); 格式不符就 raise
+
+
+def _split_worms(payload: Any, names: list[str]) -> list[Any]:
+    """AphiaRecordsByMatchNames 的回應: 每個名稱一個陣列 (查無是空陣列), 順序與請求相同"""
+    if payload is None:  # 204 No Content: 這一批都沒有結果
+        return [[] for _ in names]
+    if not isinstance(payload, list) or len(payload) != len(names):
+        raise UpdateError(
+            tr(
+                "{source} 回應的格式不符預期 (請求 {count} 個名稱)",
+                source=SOURCE_WORMS,
+                count=len(names),
+            )
+        )
+    return [
+        [{key: item.get(key) for key in WORMS_FIELDS} for item in (matches or [])]
+        for matches in payload
+    ]
+
+
+def _split_gbif(payload: Any, names: list[str]) -> list[Any]:
+    if not isinstance(payload, dict):
+        raise UpdateError(
+            tr(
+                "{source} 回應的格式不符預期 (請求 {count} 個名稱)",
+                source=SOURCE_GBIF,
+                count=len(names),
+            )
+        )
+    return [{key: payload.get(key) for key in GBIF_FIELDS}]
+
+
+def _worms_url(names: list[str]) -> str:
+    query = "&".join("scientificnames%5B%5D=" + urllib.parse.quote(name) for name in names)
+    return WORMS_URL.format(names=query)
+
+
+WORMS_SPEC = SourceSpec(
+    SOURCE_WORMS,
+    WORMS_HOST,
+    WORMS_MIN_INTERVAL,
+    MAX_WORMS_REQUESTS,
+    WORMS_BATCH,
+    _worms_url,
+    _split_worms,
+)
+GBIF_SPEC = SourceSpec(
+    SOURCE_GBIF,
+    GBIF_HOST,
+    GBIF_MIN_INTERVAL,
+    MAX_GBIF_REQUESTS,
+    1,
+    lambda names: GBIF_URL.format(name=urllib.parse.quote(names[0])),
+    _split_gbif,
+)
+
+
+def fetch_named(
+    names: Iterable[str],
+    cache: NameCache,
+    log: RequestLog,
+    spec: SourceSpec,
+    offline: bool,
+    sleep: Callable[[float], None] = time.sleep,
+    now: datetime | None = None,
+) -> dict[str, tuple[str, Any]]:
+    """查詢學名並回傳 名稱 → (取得日期, 內容); 有快取、可續跑
+
+    成功的結果 (含「查無」) 都寫進快取; 失敗的不寫, 重跑時只補缺的。連網執行時, 超過
+    CACHE_MAX_AGE_DAYS 的快取會重新查詢; 離線模式一律用快取。
+
+    Raises:
+        BlockedError: 429 / 403
+        UpdateError: 離線模式快取不足、這次執行的請求數超過上限、或有請求反覆失敗
+    """
+    unique = sorted(set(names))
+    today = (now or datetime.now(UTC)).date()
+    todo: list[str] = []
+    for name in unique:
+        entry = cache.entries.get(name)
+        stale = (
+            entry is not None
+            and not offline
+            and (today - datetime.fromisoformat(entry[0]).date()).days > CACHE_MAX_AGE_DAYS
+        )
+        if entry is None or stale:
+            todo.append(name)
+    logger.info(
+        tr(
+            "{source}: 快取 {cached} 個, 需查詢 {todo} 個",
+            source=spec.label,
+            cached=len(unique) - len(todo),
+            todo=len(todo),
+        )
+    )
+    if todo and offline:
+        raise UpdateError(
+            tr(
+                "離線模式但 {source} 的快取缺 {count} 個名稱 (例: {name})",
+                source=spec.label,
+                count=len(todo),
+                name=todo[0],
+            )
+        )
+    failed: list[str] = []
+    last_request = 0.0
+    for start in range(0, len(todo), spec.batch_size):
+        batch = todo[start : start + spec.batch_size]
+        if log.this_run[spec.host] >= spec.max_requests:
+            raise UpdateError(
+                tr(
+                    "這次執行對 {host} 的請求已達上限 {limit}, 停止 (已查的結果有保留)",
+                    host=spec.host,
+                    limit=spec.max_requests,
+                )
+            )
+        wait = last_request + spec.min_interval - time.monotonic()
+        if wait > 0:
+            sleep(wait)
+        last_request = time.monotonic()
+        try:
+            payload = _get_json(spec.url(batch), log, spec.min_interval, no_content_ok=True)
+            data = spec.split(payload, batch)
+        except BlockedError:
+            raise
+        except UpdateError as e:
+            logger.error(str(e))
+            failed.extend(batch)
+            continue
+        for name, item in zip(batch, data, strict=True):
+            cache.put(name, today.isoformat(), item)
+        done = start + len(batch)
+        if (start // spec.batch_size + 1) % 20 == 0:
+            logger.info(
+                tr("{source} 進度: {done} / {total}", source=spec.label, done=done, total=len(todo))
+            )
+    if failed:
+        raise UpdateError(
+            tr(
+                "{source}: {count} 個名稱查詢失敗 (例: {name}); 已查的結果有保留, 重跑會接著查",
+                source=spec.label,
+                count=len(failed),
+                name=failed[0],
+            )
+        )
+    return {name: cache.entries[name] for name in unique}
+
+
+def lookup_international(
+    names: Iterable[str],
+    cache_dir: Path,
+    log: RequestLog,
+    offline: bool,
+    sleep: Callable[[float], None] = time.sleep,
+    now: datetime | None = None,
+) -> dict[str, Verdict]:
+    """各學名的 Verdict: 先查 WoRMS, 沒有判定的再查 GBIF; 都沒有判定的 status 是 VERDICT_NONE
+
+    格式不像學名的名稱不送出請求, 直接是 VERDICT_NONE。兩個來源判定不同時以 WoRMS 為準
+    (WoRMS 有判定就不再查 GBIF)。
+    """
+    verdicts: dict[str, Verdict] = {}
+    sendable: list[str] = []
+    for name in sorted(set(names)):
+        if SPECIES_NAME.fullmatch(name):
+            sendable.append(name)
+        else:
+            verdicts[name] = Verdict(VERDICT_NONE, note=tr(DETAIL_NOT_SENT))
+    worms = fetch_named(
+        sendable, NameCache(cache_dir / "worms.jsonl"), log, WORMS_SPEC, offline, sleep, now
+    )
+    notes: dict[str, str] = {}
+    pending: list[str] = []
+    for name in sendable:
+        fetched, records = worms[name]
+        status, valid, detail = interpret_worms(name, records)
+        if status == VERDICT_NONE:
+            pending.append(name)
+            notes[name] = _detail_note(SOURCE_WORMS, detail)
+        else:
+            verdicts[name] = Verdict(status, valid, SOURCE_WORMS, fetched)
+    gbif = fetch_named(
+        pending, NameCache(cache_dir / "gbif.jsonl"), log, GBIF_SPEC, offline, sleep, now
+    )
+    for name in pending:
+        fetched, record = gbif[name]
+        status, valid, detail = interpret_gbif(name, record)
+        if status == VERDICT_NONE:
+            note = f"{notes[name]}; {_detail_note(SOURCE_GBIF, detail)}"
+            verdicts[name] = Verdict(VERDICT_NONE, note=note)
+        else:
+            verdicts[name] = Verdict(status, valid, SOURCE_GBIF, fetched)
+    return verdicts
 
 
 # ---------------------------------------------------------------------------
@@ -1093,8 +1664,8 @@ def read_taxdump(
     """讀 taxdump.tar.gz 的 nodes.dmp 與 names.dmp (串流讀取, 不解壓到磁碟)
 
     Returns:
-        (parent, rank, name_of, roots): parent 含所有節點; rank 只留 genus 與 family;
-        name_of 只留 genus、family 與魚類各綱; roots 是魚類各綱 taxid。
+        (parent, rank, name_of, roots): parent 含所有節點; rank 只留 genus、family、species、
+        subspecies; name_of 只留 genus、family 與魚類各綱; roots 是魚類各綱 taxid。
     """
     parent: dict[int, int] = {}
     rank: dict[int, str] = {}
@@ -1106,7 +1677,7 @@ def read_taxdump(
             fields = _dmp_fields(raw)
             taxid = int(fields[0])
             parent[taxid] = int(fields[1])
-            if fields[2] in (NCBI_RANK_GENUS, NCBI_RANK_FAMILY):
+            if fields[2] in NCBI_KEPT_RANKS:
                 rank[taxid] = fields[2]
     name_of: dict[int, str] = {}
     root_ids: dict[str, list[int]] = defaultdict(list)
@@ -1119,12 +1690,84 @@ def read_taxdump(
             if fields[3] != SCIENTIFIC_NAME_CLASS:
                 continue
             taxid = int(fields[0])
-            if taxid in rank:
+            if rank.get(taxid) in (NCBI_RANK_GENUS, NCBI_RANK_FAMILY):
                 name_of[taxid] = fields[1]
             if fields[1] in NCBI_FISH_ROOT_NAMES:
                 root_ids[fields[1]].append(taxid)
                 name_of[taxid] = fields[1]
     return parent, rank, name_of, find_fish_roots(root_ids)
+
+
+def fish_species_taxids(
+    parent: Mapping[int, int], rank: Mapping[int, str], roots: set[int]
+) -> set[int]:
+    """魚類各綱底下 rank 為 species 或 subspecies 的節點 (往上走到魚類各綱才算)"""
+    in_fish: dict[int, bool] = {}
+
+    def is_fish(taxid: int) -> bool:
+        path: list[int] = []
+        node, found = taxid, False
+        for _ in range(100):  # 上限只為防止資料損壞時的無窮迴圈
+            if node in in_fish:
+                found = in_fish[node]
+                break
+            path.append(node)
+            if node in roots:
+                found = True
+                break
+            up = parent.get(node)
+            if up is None or up == node:
+                break
+            node = up
+        for visited in path:
+            in_fish[visited] = found
+        return found
+
+    return {
+        taxid
+        for taxid, node_rank in rank.items()
+        if node_rank in (NCBI_RANK_SPECIES, NCBI_RANK_SUBSPECIES) and is_fish(taxid)
+    }
+
+
+def fish_species_families(
+    parent: Mapping[int, int],
+    rank: Mapping[int, str],
+    name_of: Mapping[int, str],
+    taxids: Iterable[int],
+) -> dict[int, str]:
+    """各節點沿 lineage 往上找到的第一個 family 的名稱 (找不到的不在結果裡)"""
+    families: dict[int, str] = {}
+    for taxid in taxids:
+        node = taxid
+        for _ in range(100):  # 上限只為防止資料損壞時的無窮迴圈
+            up = parent.get(node)
+            if up is None or up == node:
+                break
+            node = up
+            if rank.get(node) == NCBI_RANK_FAMILY:
+                if node in name_of:
+                    families[taxid] = name_of[node]
+                break
+    return families
+
+
+def read_ncbi_names(path: Path, taxids: set[int], families: Mapping[int, str]) -> list[NcbiNode]:
+    """names.dmp 裡指定節點的所有名稱 (名稱, 名稱類別); 名稱類別的過濾留給 _add_ncbi_synonyms"""
+    names: dict[int, list[tuple[str, str]]] = defaultdict(list)
+    with tarfile.open(path, "r:gz") as tar:
+        member = tar.extractfile("names.dmp")
+        if member is None:
+            raise UpdateError(tr("taxdump 缺少 names.dmp: {path}", path=path))
+        for raw in member:
+            fields = _dmp_fields(raw)
+            taxid = int(fields[0])
+            if taxid in taxids:
+                names[taxid].append((fields[1], fields[3]))
+    return [
+        NcbiNode(taxid, tuple(items), families.get(taxid, ""))
+        for taxid, items in sorted(names.items())
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -1155,13 +1798,13 @@ def write_reports(
         [
             tr("學名"),
             tr("現行有效名"),
-            tr("舊中文名"),
+            tr("中文名"),
             tr("TaiCOL 中文名"),
             tr("差異類型"),
             tr("備註"),
         ],
         [
-            [r.name, r.valid_name, r.old_cn, r.taicol_cn, tr(r.kind), r.note]
+            [r.name, r.valid_name, r.cn, r.taicol_cn, tr(r.kind), r.note]
             for r in sorted(result.review, key=lambda r: (r.kind, r.name))
         ],
     )
@@ -1243,6 +1886,58 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _fetched_range(verdicts: Iterable[Verdict], source: str) -> str:
+    """某個來源的判定所依的取得日期 (一天或「起~迄」); 沒有就是空字串"""
+    dates = sorted({v.date for v in verdicts if v.source == source and v.date})
+    return "~".join(dict.fromkeys([dates[0], dates[-1]])) if dates else ""
+
+
+def _source_notes(
+    archive: TaicolArchive,
+    taxdump_date: str,
+    family_source: str,
+    verdicts: Mapping[str, Verdict],
+) -> list[tuple[str, str]]:
+    """about 工作表: 各欄位的來源與版本 (Habitat / Distribution 沿用 2024 年的舊表, 不會更新)"""
+    taicol = tr(
+        "TaiCOL 名錄 v{version} ({released})", version=archive.version, released=archive.released
+    )
+    return [
+        (
+            "source_Scientific_name_cn",
+            tr(
+                "{taicol}。與舊表不同時採用 TaiCOL, TaiCOL 沒有時沿用舊表。",
+                taicol=taicol,
+            ),
+        ),
+        (
+            "source_Family",
+            tr(
+                "{taicol} 的科。科中文名取自 {family}。NCBI 異名列複製自對應物種的列。",
+                taicol=taicol,
+                family=family_source,
+            ),
+        ),
+        (
+            "source_Valid_name",
+            tr(
+                "依 WoRMS ({worms} 取得); 查不到再依 GBIF ({gbif} 取得); "
+                "都沒有判定依 TaiCOL, 再沒有則沿用舊表。",
+                worms=_fetched_range(verdicts.values(), SOURCE_WORMS),
+                gbif=_fetched_range(verdicts.values(), SOURCE_GBIF),
+            ),
+        ),
+        (
+            "source_ncbi_synonym_rows",
+            tr("NCBI taxdump ({date}) 的魚類異名。", date=taxdump_date),
+        ),
+        (
+            "source_Habitat_Distribution",
+            tr("沿用 2024 年的舊表, 不會更新。新增列留空。"),
+        ),
+    ]
+
+
 def build_reference(args: argparse.Namespace) -> str:
     """執行整個更新, 回傳 summary 文字
 
@@ -1297,6 +1992,11 @@ def build_reference(args: argparse.Namespace) -> str:
     genus_rows, genus_skipped, genus_stats = build_genus_rows(
         parent, rank, name_of, roots, family_cn
     )
+    fish_ids = fish_species_taxids(parent, rank, roots)
+    ncbi_nodes = read_ncbi_names(
+        taxdump.path, fish_ids, fish_species_families(parent, rank, name_of, fish_ids)
+    )
+    logger.info(tr("NCBI 魚類物種與亞種節點: {count} 個", count=len(ncbi_nodes)))
 
     # 4. 合併
     taicol_source = tr(
@@ -1308,12 +2008,22 @@ def build_reference(args: argparse.Namespace) -> str:
         if fetched_dates
         else "",
     )
+    used_verdicts: dict[str, Verdict] = {}
+
+    def verdicts_for(names: list[str]) -> Mapping[str, Verdict]:
+        used_verdicts.update(lookup_international(names, work_dir / "cache", log, args.offline))
+        return used_verdicts
+
     result = merge_reference(
         read_old_table(old_path),
         lookup,
         family_cn,
         taicol_source=taicol_source,
         family_source=family_source,
+        ncbi_nodes=ncbi_nodes,
+        ncbi_source=tr("NCBI taxdump ({date})", date=taxdump.last_modified),
+        verdicts_for=verdicts_for,
+        genus_family={row["Genus"]: row["Family"] for row in genus_rows},
     )
     result.stats.update(genus_stats)
 
@@ -1330,6 +2040,7 @@ def build_reference(args: argparse.Namespace) -> str:
         ("species_rows", str(len(result.rows))),
         ("genus_rows", str(len(genus_rows))),
         ("generator", GENERATOR),
+        *_source_notes(archive, taxdump.last_modified, family_source, used_verdicts),
     ]
     write_workbook(output, result.rows, genus_rows, about)
     write_reports(work_dir, result, genus_skipped)

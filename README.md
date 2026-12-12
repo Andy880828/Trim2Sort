@@ -95,61 +95,73 @@
 
 ## 中文名對照表
 
-`docs/` 裡檔名以 `ref_` 開頭的 xlsx 是對照表，程式會自動使用最新的一份（NGS 可在「設定」裡改用別的檔案）。
-裡面有三張工作表：
+`docs/` 裡檔名以 `ref_` 開頭的 xlsx，程式自動使用最新的一份。三張工作表：
 
 | 工作表 | 內容 |
 | --- | --- |
 | `ref` | 學名 → 中文名、科、科中文名、現行有效名、棲地、分布 |
-| `genus` | 屬 → 科、科中文名；物種不在 `ref` 裡時用它補上科 |
-| `about` | 這份表是什麼時候、用哪一版來源產生的 |
+| `genus` | 屬 → 科、科中文名；物種不在 `ref` 時用來補上科 |
+| `about` | 產生日期、來源版本、各欄的來源 |
 
-**結果裡會看到三種情形**
+**結果會有三種情形**
 
 - 中文名與科都有：物種在 `ref` 裡（以臺灣的魚為主）。
-- 只有科（有些連科中文名也沒有）、物種中文名空白：`ref` 沒有這個物種，只能由屬名知道它是哪一科。資料庫裡臺灣以外的魚多半是這種。
-- 全部空白：連屬都查不到，通常是資料庫裡寫法特殊的名稱。
+- 只有科、物種中文名空白：`ref` 沒有這個物種，由屬名得知科。資料庫裡臺灣以外的魚多半如此。
+- 全部空白：連屬都查不到，通常是寫法特殊的名稱。
 
-以實驗室的 12S 資料庫（14,334 個學名）來算：約 18% 有物種中文名，48% 只有科中文名，33% 只有科的學名，不到 1% 全部空白。
+以實驗室的 12S 資料庫（14,334 個學名）計算：19% 有物種中文名，47% 只有科中文名，33% 只有科的學名，不到 1% 全部空白。
+
+### 各欄的來源
+
+| 欄位 | 來源 |
+| --- | --- |
+| 物種中文名、科、科中文名 | [臺灣物種名錄 TaiCOL](https://taicol.tw)（CC BY 4.0） |
+| 現行有效名 | [WoRMS](https://www.marinespecies.org)；查不到時用 [GBIF](https://www.gbif.org) |
+| NCBI 的舊學名、屬與科的對應 | [NCBI Taxonomy](https://www.ncbi.nlm.nih.gov/taxonomy) |
+| 棲地、分布 | 沿用 2024 年的舊表，不會更新；新增的物種這兩欄空白 |
+
+### 補充表
+
+自己要改的中文名、要加的物種，寫在 `docs/custom_ref.xlsx`：
+
+- 第一列是欄名，至少要有 `Scientific_name`，其餘欄名與 `ref` 工作表相同，只放需要的欄位即可。
+- 有填的格子優先採用，留空的格子沿用對照表；對照表沒有的學名會整列加入。
+- 這個檔案不會被程式更新或對照表更新動到。分析總結會顯示「補充表套用 N 筆」。
+
+例：把 *Seriola dumerili* 的中文名改成慣用的寫法。
+
+| Scientific_name | Scientific_name_cn |
+| --- | --- |
+| Seriola dumerili | 紅甘 |
 
 ### 對照表會過期
 
-魚的學名、歸在哪一科、中文名都會隨分類研究修訂；BLAST 資料庫用的是 NCBI 當下的名稱，對照表放越久，對不上的物種越多。
-對照表超過一年沒有重新產生時，分析結束的總結會多一行提醒；產生日期也寫在 `about` 工作表的 `generated_at`。
+學名、科與中文名會隨分類修訂而改變，BLAST 資料庫用的是 NCBI 當下的名稱，對照表越舊，對不上的物種越多。
+超過一年沒有重新產生時，分析總結會提醒；產生日期在 `about` 工作表的 `generated_at`。
 
 ### 更新方式
 
-平常不用做任何事：新版對照表會跟著程式更新一起下載。想自己更新時，在專案資料夾執行：
+新版對照表會隨程式更新一起下載，平常不必處理。要自己更新時，在專案資料夾執行：
 
 ```bash
 uv run python scripts/update_ref.py
 ```
 
-它會以目前的對照表為基礎，另存一份 `docs/ref_<今天日期>.xlsx`，程式下次分析就會用新的這份。執行結束時會印出摘要，例如：
+它以目前的對照表為基礎，另存 `docs/ref_<今天日期>.xlsx`，下次分析就會使用。結束時印出摘要，例如：
 
 ```text
-舊表列數: 3721
-中文名與 TaiCOL 相同 (不動): 3119
-中文名不一致, 保留舊值並列入待確認 (review.csv): 145
-填入有效名 (舊表空白): 15
-更新科 (Family): 41
-新增列 - TaiCOL 有效名: 129
-新增列 - TaiCOL 異名: 1793
-新表物種列數: 5641
+舊表列數: 5641
+中文名採用 TaiCOL (與舊值不同): 145
+有效名依 WoRMS 判定的列: 6372
+有效名依 GBIF 判定的列: 56
+新增列 - NCBI 異名: 1062
+新表物種列數: 6703
 輸出: docs\ref_20261212.xlsx
 ```
 
-- 第一次執行要下載約 90 MB 的分類資料並查詢約 300 個科，需要 15–20 分鐘；資料會留在 `logs/ref_update/`，30 天內重跑不必重新下載。
-- **不會改掉你原有的中文名**：來源的中文名和表裡的不一樣時保留原本的，並列在 `logs/ref_update/review.csv` 讓人決定；
-  要採用哪一個，直接打開對照表修改那一格即可。所有改動逐筆記在 `changes.csv`，沒有採用的來源紀錄與原因在 `skipped.csv`。
-- 來源查不到的物種原樣保留，所以自己加進 `ref` 工作表的列不會被更新洗掉。新增時欄位名稱與順序不要動。
-- 沒有網路時可以加 `--offline` 只用先前下載的資料；來源網站拒絕連線時腳本會直接停下，不會重試。
-
-### 資料來源
-
-- 物種的學名、有效名與中文名、科的中文名：[臺灣物種名錄 TaiCOL](https://taicol.tw)（CC BY 4.0）。
-- 屬與科的對應：[NCBI Taxonomy](https://www.ncbi.nlm.nih.gov/taxonomy)。
-- 棲地與分布兩欄沿用舊表，新增的物種這兩欄是空白。
+- 第一次執行要下載約 90 MB 的分類資料並查詢三個名錄，約 30 分鐘；資料留在 `logs/ref_update/`，30 天內重跑不必重新下載。
+- 每一筆改動記在 `logs/ref_update/changes.csv`，名錄查不到而沿用舊值的、科與 NCBI 不同的列在 `review.csv`（只列出，不自動改），沒有採用的來源紀錄與原因在 `skipped.csv`。
+- 加 `--offline` 只用先前下載的資料。來源網站拒絕連線時腳本會停下，不會重試。
 
 ## 語言
 
@@ -175,6 +187,52 @@ uv run python scripts/make_blastndb_helper.py
   「本機有修改」代表資料夾裡的程式被改過，「落後 N 個更新」代表自動更新沒有成功。
 - 回報問題時：在分析視窗上方按「回報問題」，把複製的內容貼給維護者，並附上錯誤對話框的截圖與輸出資料夾的 `versions.txt`。
   更詳細的紀錄在 `logs/trim2sort.log`。
+
+## 引用
+
+發表使用本程式得到的結果時，請引用本程式與實際用到的工具。各工具的版本與這次分析的參數記在輸出資料夾的 `versions.txt`。
+
+**本程式**
+
+> Lin, C.-H., & Chang, C.-C. (2026). *Trim2Sort* (version 4.5.0) [Computer software]. https://github.com/Andy880828/Trim2Sort
+
+版本請改成 `versions.txt` 記錄的那一版。
+
+**NGS 流程的處理**（預設值；改過設定時以 `versions.txt` 為準）
+
+| 步驟 | 工具與做法 | 引用 |
+| --- | --- | --- |
+| 修剪引子 | cutadapt，成對的 linked adapter，找不到引子的 read 捨棄；預設引子為 MiFish-U | Martin 2011；Miya et al. 2015 |
+| 合併配對 | VSEARCH `--fastq_mergepairs`（最多 5 個錯配、錯配率 ≤ 10%、重疊 ≥ 16 bp、允許交錯） | Rognes et al. 2016 |
+| 品質與長度 | VSEARCH `--fastq_filter`：在第一個品質 ≤ 20 的位置截斷，捨棄短於 150 bp 的序列 | Rognes et al. 2016 |
+| 去重複 | VSEARCH `--fastx_uniques` | Rognes et al. 2016 |
+| 去雜訊 | VSEARCH `--cluster_unoise`（UNOISE3，minsize 8、alpha 2.0），得到 ZOTU | Edgar 2016a |
+| 去嵌合體 | VSEARCH `--uchime3_denovo` | Edgar 2016b |
+| ZOTU 表 | VSEARCH `--usearch_global`，相似度 97% | Rognes et al. 2016 |
+| 物種比對 | BLAST+ `blastn`，每條 ZOTU 取前 3 筆；Identity 低於 97% 標為 `*FILTERED*` | Camacho et al. 2009 |
+
+**Sanger 流程的處理**
+
+| 步驟 | 工具與做法 | 引用 |
+| --- | --- | --- |
+| 讀取 ab1 | Biopython `SeqIO` | Cock et al. 2009 |
+| 修剪 | cutadapt：移除兩端的引子（`-g`／`-a`，最多兩個），兩端品質修剪 Q30 | Martin 2011 |
+| 物種比對 | BLAST+ `blastn` | Camacho et al. 2009 |
+
+**資料來源**：參考序列資料庫請依實際使用的來源引用（例如 MitoFish：Zhu et al. 2023；NCBI GenBank）。
+中文名對照表的來源見上方「中文名對照表」：TaiCOL、WoRMS、GBIF、NCBI Taxonomy（Schoch et al. 2020）。
+
+**文獻**
+
+- Camacho, C., Coulouris, G., Avagyan, V., Ma, N., Papadopoulos, J., Bealer, K., & Madden, T. L. (2009). BLAST+: architecture and applications. *BMC Bioinformatics*, 10, 421. https://doi.org/10.1186/1471-2105-10-421
+- Cock, P. J. A., Antao, T., Chang, J. T., Chapman, B. A., Cox, C. J., Dalke, A., et al. (2009). Biopython: freely available Python tools for computational molecular biology and bioinformatics. *Bioinformatics*, 25(11), 1422–1423. https://doi.org/10.1093/bioinformatics/btp163
+- Edgar, R. C. (2016a). UNOISE2: improved error-correction for Illumina 16S and ITS amplicon sequencing. *bioRxiv*, 081257. https://doi.org/10.1101/081257
+- Edgar, R. C. (2016b). UCHIME2: improved chimera prediction for amplicon sequencing. *bioRxiv*, 074252. https://doi.org/10.1101/074252
+- Martin, M. (2011). Cutadapt removes adapter sequences from high-throughput sequencing reads. *EMBnet.journal*, 17(1), 10–12. https://doi.org/10.14806/ej.17.1.200
+- Miya, M., Sato, Y., Fukunaga, T., Sado, T., Poulsen, J. Y., Sato, K., et al. (2015). MiFish, a set of universal PCR primers for metabarcoding environmental DNA from fishes: detection of more than 230 subtropical marine species. *Royal Society Open Science*, 2(7), 150088. https://doi.org/10.1098/rsos.150088
+- Rognes, T., Flouri, T., Nichols, B., Quince, C., & Mahé, F. (2016). VSEARCH: a versatile open source tool for metagenomics. *PeerJ*, 4, e2584. https://doi.org/10.7717/peerj.2584
+- Schoch, C. L., Ciufo, S., Domrachev, M., Hotton, C. L., Kannan, S., Khovanskaya, R., et al. (2020). NCBI Taxonomy: a comprehensive update on curation, resources and tools. *Database*, 2020, baaa062. https://doi.org/10.1093/database/baaa062
+- Zhu, T., Sato, Y., Sado, T., Miya, M., & Iwasaki, W. (2023). MitoFish, MitoAnnotator, and MiFish Pipeline: Updates in 10 years. *Molecular Biology and Evolution*, 40(3), msad035. https://doi.org/10.1093/molbev/msad035
 
 ## 給開發者
 
