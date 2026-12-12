@@ -563,6 +563,11 @@ CORE: dict[str, str] = {
     "{source} 回應的格式不符預期（請求 {count} 個名稱）": (
         "Unexpected response format from {source} ({count} names requested)"
     ),
+    "{source} 連續 {count} 個請求失敗，停止（可能被擋或網頁改版；已查的結果有保留）": (
+        "{count} consecutive requests to {source} failed; stopping "
+        "(possibly blocked, or the page layout changed; finished results are kept)"
+    ),
+    "臺灣魚類資料庫": "The Fish Database of Taiwan",
     "離線模式但 {source} 的快取缺 {count} 個名稱（例：{name}）": (
         "Offline mode but {count} names are missing from the {source} cache (e.g. {name})"
     ),

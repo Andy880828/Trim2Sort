@@ -38,6 +38,7 @@ import csv
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+import html
 import http.client
 import io
 import json
@@ -197,6 +198,33 @@ WORMS_FIELDS = (
 )
 GBIF_FIELDS = ("matchType", "status", "rank", "canonicalName", "phylum", "class", "species")
 VERDICT_ACCEPTED, VERDICT_SYNONYM, VERDICT_NONE = "accepted", "synonym", "none"
+
+# --- Eschmeyer's Catalog of Fishes (ECoF, 加州科學院): 科與有效名的第一順位 (使用者 2026-12-13 指定) ---
+# 沒有整包下載也沒有 API, 只能逐一查物種頁。首頁對腳本的規定 (2026-12-13 讀到): 每 2 秒最多 1 個請求、
+# 同時只跑一份、不可從 VPN 或租用的雲端主機連線 (那些位址整批封鎖, 無法解除)。
+# 查詢只認「原始組合」與「現行組合」; 其他組合 (例: Chelon affinis, 原始 Mugil、現行 Planiliza) 查無。
+SOURCE_ECOF = "ECoF"
+ECOF_HOST = "researcharchive.calacademy.org"
+ECOF_URL = (
+    "https://researcharchive.calacademy.org/research/ichthyology/catalog/fishcatget.asp"
+    "?tbl=species&genus={genus}&species={species}"
+)
+ECOF_MIN_INTERVAL = 2.5  # 秒; 規定至少 2 秒
+MAX_ECOF_REQUESTS = 9000  # 對照表約 6,700 個學名, 超過代表有東西不對
+ECOF_NAME = re.compile(r"[A-Z][a-z]+ [a-z-]+")  # 只送二名法的學名 (亞種、cf.、sp. 不送)
+ECOF_MARKER = "Species related to"  # 正常的結果頁 (含查無) 一定有; 沒有就是被擋或改版
+# --- 臺灣魚類資料庫 (中研院): 物種中文名的第一順位 (使用者 2026-12-13 指定, 並同意以慢速取得) ---
+# 只讀「魚類名錄」的分頁清單 (每頁 25 筆, 約 142 頁), 不逐一開物種頁, 也不用 robots.txt 禁止的 /search/。
+SOURCE_FISHDB = N_("臺灣魚類資料庫")
+FISHDB_HOST = "fishdb.sinica.edu.tw"
+FISHDB_URL = "https://fishdb.sinica.edu.tw/taxalist?page={page}"
+FISHDB_MIN_INTERVAL = 11.0  # 秒; robots.txt 的 Crawl-delay 是 10
+MAX_FISHDB_REQUESTS = 400  # 名錄約 142 頁, 超過代表有東西不對
+# 這兩個來源要逐頁慢慢查 (ECoF 全表約 5 小時), 快取留久一點; 仍會過期, 理由同 CACHE_MAX_AGE_DAYS。
+SLOW_SOURCE_MAX_AGE_DAYS = 90
+# 同一個來源連續失敗這麼多次就停: 被擋時回的常是 200 加一頁說明, 不會是 403 / 429,
+# 不停下來就會對一個已經在擋我們的網站把剩下幾千個名稱全部送完。
+MAX_CONSECUTIVE_FAILURES = 5
 
 # --- 對外請求的限制 ---
 USER_AGENT = "Mozilla/5.0 (compatible; ref-table-updater/1.0)"  # 不帶專案名稱、使用者或本機路徑
@@ -1277,7 +1305,20 @@ def fetch_family_cn(
 def _get_json(
     url: str, log: RequestLog, retry_wait: float = API_MIN_INTERVAL, *, no_content_ok: bool = False
 ) -> Any:
-    """GET 一個 JSON; 暫時性錯誤重試 RETRIES 次 (間隔加倍), 429 / 403 立刻停止
+    """GET 一個 JSON; 重試與停止的規則同 _get_bytes"""
+    raw = _get_bytes(url, log, retry_wait, no_content_ok=no_content_ok)
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except ValueError as e:
+        raise UpdateError(tr("請求失敗：{url} ({error})", url=url, error=e)) from e
+
+
+def _get_bytes(
+    url: str, log: RequestLog, retry_wait: float = API_MIN_INTERVAL, *, no_content_ok: bool = False
+) -> bytes | None:
+    """GET 一個網址的內容; 暫時性錯誤重試 RETRIES 次 (間隔加倍), 429 / 403 立刻停止
 
     no_content_ok: 回應 204 時回傳 None (而不是當成格式錯誤)。
     """
@@ -1293,7 +1334,7 @@ def _get_json(
                 log.record(url, response.status)
                 if no_content_ok and response.status == 204:
                     return None
-                return json.loads(response.read().decode("utf-8"))
+                return response.read()
         except urllib.error.HTTPError as e:
             log.record(url, e.code)
             if e.code in BLOCKED_CODES:
@@ -1429,6 +1470,9 @@ class SourceSpec:
     split: Callable[
         [Any, list[str]], list[Any]
     ]  # 回應 → 各名稱的內容 (與 names 同序); 格式不符就 raise
+    # 回應內容 → split 的輸入; 預設是 JSON, 網頁來源 (ECoF、臺灣魚類資料庫) 用 _decode_text
+    decode: Callable[[bytes], Any] = lambda raw: json.loads(raw.decode("utf-8"))
+    max_age_days: int = CACHE_MAX_AGE_DAYS  # 快取超過這麼多天, 連網執行時重新查詢
 
 
 def _split_worms(payload: Any, names: list[str]) -> list[Any]:
@@ -1512,7 +1556,7 @@ def fetch_named(
         stale = (
             entry is not None
             and not offline
-            and (today - datetime.fromisoformat(entry[0]).date()).days > CACHE_MAX_AGE_DAYS
+            and (today - datetime.fromisoformat(entry[0]).date()).days > spec.max_age_days
         )
         if entry is None or stale:
             todo.append(name)
@@ -1534,6 +1578,7 @@ def fetch_named(
             )
         )
     failed: list[str] = []
+    streak = 0  # 連續失敗的請求數
     last_request = 0.0
     for start in range(0, len(todo), spec.batch_size):
         batch = todo[start : start + spec.batch_size]
@@ -1550,14 +1595,25 @@ def fetch_named(
             sleep(wait)
         last_request = time.monotonic()
         try:
-            payload = _get_json(spec.url(batch), log, spec.min_interval, no_content_ok=True)
-            data = spec.split(payload, batch)
+            raw = _get_bytes(spec.url(batch), log, spec.min_interval, no_content_ok=True)
+            data = spec.split(None if raw is None else spec.decode(raw), batch)
         except BlockedError:
             raise
-        except UpdateError as e:
+        except (UpdateError, ValueError) as e:
             logger.error(str(e))
             failed.extend(batch)
+            streak += 1
+            if streak >= MAX_CONSECUTIVE_FAILURES:
+                raise UpdateError(
+                    tr(
+                        "{source} 連續 {count} 個請求失敗，停止（可能被擋或網頁改版；"
+                        "已查的結果有保留）",
+                        source=spec.label,
+                        count=streak,
+                    )
+                ) from e
             continue
+        streak = 0
         for name, item in zip(batch, data, strict=True):
             cache.put(name, today.isoformat(), item)
         done = start + len(batch)
@@ -1622,6 +1678,162 @@ def lookup_international(
         else:
             verdicts[name] = Verdict(status, valid, SOURCE_GBIF, fetched)
     return verdicts
+
+
+# ---------------------------------------------------------------------------
+# 網頁來源: ECoF (科與有效名) 與臺灣魚類資料庫 (物種中文名)
+# ---------------------------------------------------------------------------
+
+_TAG = re.compile(r"<[^>]+>")
+_ECOF_RECORD = re.compile(r'<p class="result"[^>]*>(.*?)</p>', re.S)
+_ECOF_HEAD = re.compile(r"<b>\s*<i>(.*?)</i>\s*,\s*<i>(.*?)</i>", re.S)  # 種小名, 原始的屬
+_ECOF_CURRENT = re.compile(r"<b>Current status:</b>(.*)", re.S)
+_ECOF_ITALIC = re.compile(r"<i>(.*?)</i>", re.S)
+_ECOF_FAMILY = re.compile(r"\.\s+([A-Z][a-z]+idae)(?::\s*([A-Z][a-z]+inae))?\.")
+_ECOF_HABITAT = re.compile(r"Habitat:\s*([^.]+)\.")
+_ECOF_DISTRIBUTION = re.compile(r"Distribution:\s*(.*?)(?=\s+IUCN \(|\s+Habitat:|$)", re.S)
+_FISHDB_ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.S)
+_FISHDB_CELL = re.compile(r"<td[^>]*>(.*?)</td>", re.S)
+_FISHDB_TAXON_LINK = re.compile(r'href="/taxon/\d+-fishdb"')  # 名錄的資料列才有
+_FISHDB_PAGE_LINK = re.compile(r"taxalist\?page=(\d+)")
+FISHDB_COLUMNS = 6  # 學名、中文名、有效性、物種屬性、階層、上層分類
+
+
+def _decode_text(raw: bytes) -> str:
+    return raw.decode("utf-8", errors="replace")
+
+
+def _plain(fragment: str) -> str:
+    """HTML 片段 → 純文字 (去標籤、還原字元實體、壓空白)"""
+    return normalize_name(html.unescape(_TAG.sub("", fragment)))
+
+
+def parse_ecof(page: str) -> list[dict[str, str]]:
+    """ECoF 物種查詢的結果頁 → 各筆紀錄 (查無是空清單); 只留判讀要用的欄位
+
+    一筆紀錄是一個原始描述 (種小名 + 原始的屬), 結尾的 Current status 寫現在的處置, 例:
+    「Valid as Ostorhinchus cyanosoma (Bleeker 1853). Apogonidae: Apogoninae. Distribution: ... Habitat: marine.」
+    查一個有效名時, 它名下的所有異名紀錄也會一起回來。
+
+    Raises:
+        UpdateError: 不是結果頁 (被擋時回的是 200 加一頁說明, 或網站改版)
+    """
+    if ECOF_MARKER not in page:
+        raise UpdateError(
+            tr("{source} 回應的格式不符預期（請求 {count} 個名稱）", source=SOURCE_ECOF, count=1)
+        )
+    records: list[dict[str, str]] = []
+    for body in _ECOF_RECORD.findall(page):
+        head = _ECOF_HEAD.search(body)
+        current = _ECOF_CURRENT.search(body)
+        tail = current.group(1) if current else ""
+        name = _ECOF_ITALIC.search(tail)
+        text = _plain(tail)
+        family = _ECOF_FAMILY.search(text)
+        habitat = _ECOF_HABITAT.search(text)
+        distribution = _ECOF_DISTRIBUTION.search(text)
+        records.append(
+            {
+                "epithet": _plain(head.group(1)) if head else "",
+                "genus": _plain(head.group(2)) if head else "",
+                # 「Valid as」「Synonym of」等; 沒有學名的處置 (例如 nomen dubium) 整句留著
+                "status": _plain(tail[: name.start()]) if name else text[:80],
+                "current": _plain(name.group(1)) if name else "",
+                "family": family.group(1) if family else "",
+                "subfamily": (family.group(2) or "") if family else "",
+                "habitat": normalize_name(habitat.group(1)) if habitat else "",
+                "distribution": normalize_name(distribution.group(1)) if distribution else "",
+            }
+        )
+    return records
+
+
+def parse_fishdb_page(page: str) -> dict[str, Any]:
+    """臺灣魚類資料庫「魚類名錄」的一頁 → {"last_page": 最後一頁的頁碼, "rows": [各列]}
+
+    Raises:
+        UpdateError: 這一頁沒有任何名錄資料列 (被擋或網站改版)
+    """
+    rows: list[dict[str, str]] = []
+    for body in _FISHDB_ROW.findall(page):
+        cells = _FISHDB_CELL.findall(body)
+        if len(cells) != FISHDB_COLUMNS or not _FISHDB_TAXON_LINK.search(body):
+            continue
+        name, cn, status, _attrs, rank, parent = (_plain(cell) for cell in cells)
+        rows.append({"name": name, "cn": cn, "status": status, "rank": rank, "parent": parent})
+    if not rows:
+        raise UpdateError(
+            tr(
+                "{source} 回應的格式不符預期（請求 {count} 個名稱）",
+                source=tr(SOURCE_FISHDB),
+                count=1,
+            )
+        )
+    pages = [int(number) for number in _FISHDB_PAGE_LINK.findall(page)]
+    return {"last_page": max(pages, default=0), "rows": rows}
+
+
+def _ecof_url(names: list[str]) -> str:
+    genus, species = names[0].split(" ", 1)
+    return ECOF_URL.format(genus=urllib.parse.quote(genus), species=urllib.parse.quote(species))
+
+
+ECOF_SPEC = SourceSpec(
+    SOURCE_ECOF,
+    ECOF_HOST,
+    ECOF_MIN_INTERVAL,
+    MAX_ECOF_REQUESTS,
+    1,
+    _ecof_url,
+    lambda page, _names: [parse_ecof(page)],
+    _decode_text,
+    SLOW_SOURCE_MAX_AGE_DAYS,
+)
+# 以頁碼 ("0"、"1"...) 當快取的鍵; 名錄的總頁數寫在每一頁的分頁連結裡
+FISHDB_SPEC = SourceSpec(
+    SOURCE_FISHDB,
+    FISHDB_HOST,
+    FISHDB_MIN_INTERVAL,
+    MAX_FISHDB_REQUESTS,
+    1,
+    lambda pages: FISHDB_URL.format(page=pages[0]),
+    lambda page, _pages: [parse_fishdb_page(page)],
+    _decode_text,
+    SLOW_SOURCE_MAX_AGE_DAYS,
+)
+
+
+def fetch_ecof(
+    names: Iterable[str],
+    cache_dir: Path,
+    log: RequestLog,
+    offline: bool,
+    sleep: Callable[[float], None] = time.sleep,
+    now: datetime | None = None,
+) -> dict[str, tuple[str, list[dict[str, str]]]]:
+    """各學名在 ECoF 的紀錄: 名稱 → (取得日期, 紀錄清單); 不是二名法的名稱不送出, 也不在結果裡"""
+    sendable = [name for name in set(names) if ECOF_NAME.fullmatch(name)]
+    cache = NameCache(cache_dir / "ecof.jsonl")
+    return fetch_named(sendable, cache, log, ECOF_SPEC, offline, sleep, now)
+
+
+def fetch_fishdb(
+    cache_dir: Path,
+    log: RequestLog,
+    offline: bool,
+    sleep: Callable[[float], None] = time.sleep,
+    now: datetime | None = None,
+) -> tuple[str, list[dict[str, str]]]:
+    """臺灣魚類資料庫的整份魚類名錄: (最早一頁的取得日期, 各列)
+
+    先取第 0 頁得知總頁數, 再取其餘各頁; 有快取、可續跑。
+    """
+    cache = NameCache(cache_dir / "fishdb.jsonl")
+    first = fetch_named(["0"], cache, log, FISHDB_SPEC, offline, sleep, now)["0"]
+    pages = [str(number) for number in range(int(first[1]["last_page"]) + 1)]
+    fetched = fetch_named(pages, cache, log, FISHDB_SPEC, offline, sleep, now)
+    rows = [row for page in pages for row in fetched[page][1]["rows"]]
+    return min(date for date, _ in fetched.values()), rows
 
 
 # ---------------------------------------------------------------------------

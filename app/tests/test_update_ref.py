@@ -1419,3 +1419,146 @@ def test_ncbi_node_family_is_the_first_family_ancestor() -> None:
     names = {11: "Fam1", 12: "Aus"}
     families = ur.fish_species_families(parent, rank, names, [100, 101, 102])
     assert families == {100: "Fam1", 101: "Fam1"}  # 102 沒有 family 祖先: 不在結果裡
+
+
+# --- 網頁來源: ECoF 與臺灣魚類資料庫 ---
+
+ECOF_PAGE = (
+    "<p>Species related to <i>Aa bb</i>: <b>[ 2 ] records</b></p>"
+    '<p class="result" spid="1"><b><i>cc</i>, <i>Dd</i></b> Author 1900:1 '
+    '[ref. <a href="getref.asp?id=1">1</a>]. &bull;Synonym of <i>Aa bb</i> (Smith 1850). '
+    "<b>Current status:</b> Synonym of <i>Aa bb</i> (Smith 1850). Aaidae: Bbinae. "
+    "Habitat: marine.</p>"
+    '<p class="result" spid="2"><b><i>bb</i>, <i>Xx</i></b> Smith [J. L. B.] 1850:3. '
+    "<b>Current status:</b> Valid as <i>Aa bb</i> (Smith 1850). Aaidae. Distribution: "
+    "Western Pacific: Taiwan &amp; Japan. IUCN (2022): Least Concern. Habitat: marine, brackish.</p>"
+)
+ECOF_EMPTY = "<p>Species related to <i>Aa zz</i>: No records found.</p>"
+BLOCK_PAGE = "<html><body>Your address has been blocked.</body></html>"
+
+
+def fishdb_page(rows: list[tuple[str, str]], last_page: int) -> str:
+    body = "".join(
+        f'<tr><td><a href="/taxon/{i}-fishdb">{name}</a></td><td>{cn}</td><td>valid</td>'
+        f'<td>x</td><td>Species</td><td><a href="/taxon/9-fishdb">Family:Aaidae</a></td></tr>'
+        for i, (name, cn) in enumerate(rows)
+    )
+    pager = "".join(f'<a href="/taxalist?page={n}">{n}</a>' for n in range(1, last_page + 1))
+    return f"<table><tr><th>h</th></tr>{body}</table>{pager}"
+
+
+class HtmlResponse(FakeResponse):
+    def __init__(self, text: str) -> None:
+        self.status = 200
+        self._body = text.encode("utf-8")
+
+
+def test_parse_ecof_reads_status_valid_name_family_habitat_and_distribution() -> None:
+    synonym, valid = ur.parse_ecof(ECOF_PAGE)
+    assert (synonym["epithet"], synonym["genus"]) == ("cc", "Dd")
+    assert (synonym["status"], synonym["current"]) == ("Synonym of", "Aa bb")
+    assert (synonym["family"], synonym["subfamily"]) == ("Aaidae", "Bbinae")
+    assert (valid["status"], valid["current"], valid["family"]) == ("Valid as", "Aa bb", "Aaidae")
+    assert valid["subfamily"] == "" and valid["habitat"] == "marine, brackish"
+    assert valid["distribution"] == "Western Pacific: Taiwan & Japan."
+
+
+def test_parse_ecof_tells_nothing_found_from_a_page_that_is_not_a_result() -> None:
+    assert ur.parse_ecof(ECOF_EMPTY) == []  # 查無是結果, 會進快取
+    with pytest.raises(ur.UpdateError):  # 被擋時回的是 200 加一頁說明, 不可以當成查無
+        ur.parse_ecof(BLOCK_PAGE)
+
+
+def test_parse_fishdb_page_reads_rows_and_the_last_page_number() -> None:
+    page = ur.parse_fishdb_page(
+        fishdb_page([("Aa bb (Smith, 1850)", "甲魚"), ("Cc dd", "乙魚")], 7)
+    )
+    assert page["last_page"] == 7
+    assert [(row["name"], row["cn"]) for row in page["rows"]] == [
+        ("Aa bb (Smith, 1850)", "甲魚"),
+        ("Cc dd", "乙魚"),
+    ]
+    assert page["rows"][0]["parent"] == "Family:Aaidae"
+    with pytest.raises(ur.UpdateError):
+        ur.parse_fishdb_page(BLOCK_PAGE)
+
+
+def test_fetch_ecof_sends_only_binomials_and_reuses_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def urlopen(request, timeout=0):
+        calls.append(request.full_url)
+        return HtmlResponse(ECOF_PAGE)
+
+    monkeypatch.setattr(ur.urllib.request, "urlopen", urlopen)
+    log = ur.RequestLog(tmp_path / "requests.log")
+    names = ["Aa bb", "Aa bb cc", "Aa sp.", "Aa cf. bb"]
+    out = ur.fetch_ecof(names, tmp_path / "cache", log, False, sleep=lambda _s: None)
+    assert list(out) == ["Aa bb"] and len(out["Aa bb"][1]) == 2
+    assert len(calls) == 1 and "genus=Aa&species=bb" in calls[0]
+    ur.fetch_ecof(names, tmp_path / "cache", log, False, sleep=lambda _s: None)
+    assert len(calls) == 1
+    # 慢速來源的快取留得比一般來源久, 但仍會過期
+    day = datetime.now(UTC)
+    for days, expected in ((ur.CACHE_MAX_AGE_DAYS + 1, 1), (ur.SLOW_SOURCE_MAX_AGE_DAYS + 1, 2)):
+        later = day + timedelta(days=days)
+        ur.fetch_ecof(names, tmp_path / "cache", log, False, sleep=lambda _s: None, now=later)
+        assert len(calls) == expected
+
+
+def test_a_source_that_keeps_failing_is_not_sent_the_rest_of_the_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def urlopen(request, timeout=0):
+        calls.append(request.full_url)
+        return HtmlResponse(BLOCK_PAGE)
+
+    monkeypatch.setattr(ur.urllib.request, "urlopen", urlopen)
+    log = ur.RequestLog(tmp_path / "requests.log")
+    names = [f"Aa s{chr(97 + i)}" for i in range(20)]
+    with pytest.raises(ur.UpdateError):
+        ur.fetch_ecof(names, tmp_path / "cache", log, False, sleep=lambda _s: None)
+    assert len(calls) == ur.MAX_CONSECUTIVE_FAILURES
+    assert not (tmp_path / "cache" / "ecof.jsonl").exists()
+
+
+def test_scattered_failures_do_not_stop_the_run_early(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def urlopen(request, timeout=0):
+        calls.append(request.full_url)
+        return HtmlResponse(BLOCK_PAGE if len(calls) % 2 else ECOF_PAGE)
+
+    monkeypatch.setattr(ur.urllib.request, "urlopen", urlopen)
+    log = ur.RequestLog(tmp_path / "requests.log")
+    names = [f"Aa s{chr(97 + i)}" for i in range(12)]
+    with pytest.raises(ur.UpdateError):  # 有失敗的名稱仍然是錯誤, 但每個名稱都試過了
+        ur.fetch_ecof(names, tmp_path / "cache", log, False, sleep=lambda _s: None)
+    assert len(calls) == 12
+    cached = (tmp_path / "cache" / "ecof.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(cached) == 6
+
+
+def test_fetch_fishdb_reads_every_page_in_order_and_resumes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def urlopen(request, timeout=0):
+        calls.append(request.full_url)
+        number = int(request.full_url.rsplit("=", 1)[1])
+        return HtmlResponse(fishdb_page([(f"Aa s{number}", f"魚{number}")], 2))
+
+    monkeypatch.setattr(ur.urllib.request, "urlopen", urlopen)
+    log = ur.RequestLog(tmp_path / "requests.log")
+    _date, rows = ur.fetch_fishdb(tmp_path / "cache", log, False, sleep=lambda _s: None)
+    assert [row["name"] for row in rows] == ["Aa s0", "Aa s1", "Aa s2"]
+    assert len(calls) == 3
+    ur.fetch_fishdb(tmp_path / "cache", log, False, sleep=lambda _s: None)
+    assert len(calls) == 3
