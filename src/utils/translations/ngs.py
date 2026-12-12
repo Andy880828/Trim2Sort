@@ -159,4 +159,32 @@ NGS: dict[str, str] = {
     "去除嵌合體後沒有任何 ZOTU": "No ZOTUs left after chimera removal",
     "沒有任何 read 對應到 ZOTU": "No reads map to a ZOTU",
     "已輸出結果: {name}": "Result written: {name}",
+    # 開始前的檢查 (prepare_ngs_run / prepare_sanger_run)
+    "樣本資料夾不存在, 請重新選擇: {path}": "The samples folder does not exist. Select it again: {path}",
+    "輸出資料夾不存在, 請重新選擇: {path}": "The output folder does not exist. Select it again: {path}",
+    "輸出資料夾不可用": "Output folder not usable",
+    (
+        "輸出資料夾與樣本資料夾相同, 或樣本位於會被清除的子資料夾內。"
+        "分析開始時會清除輸出資料夾內的流程子資料夾, 請改選其他輸出資料夾: {path}"
+    ): (
+        "The output folder is the same as the samples folder, or the samples are inside a "
+        "subfolder that would be cleared. The pipeline subfolders in the output folder are "
+        "cleared when the analysis starts. Select a different output folder: {path}"
+    ),
+    "輸出資料夾不可與樣本資料夾相同, 請改選其他資料夾: {path}": (
+        "The output folder cannot be the same as the samples folder. Select a different "
+        "folder: {path}"
+    ),
+    "無法讀取樣本資料夾": "Cannot read the samples folder",
+    "請先選擇資料庫。": "Select a database first.",
+    "未選擇資料庫": "No database selected",
+    "無法開始分析": "Cannot start analysis",
+    # Sanger 步驟名稱
+    "讀取 ab1 檔": "Reading ab1 files",
+    "修剪 primer 與低品質端": "Trimming primers and low-quality ends",
+    # 對照表工具
+    "讀不到對照表的產生日期: {path} ({error})": (
+        "Cannot read the generation date of the reference table: {path} ({error})"
+    ),
+    "無法建立補充表 {path}: {error}": "Cannot create the supplement table {path}: {error}",
 }

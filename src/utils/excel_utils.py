@@ -45,6 +45,17 @@ def highlight_row(row: pd.Series) -> list[str]:
 # BLAST 資料庫用的是 NCBI 當下的名稱, 對照表太舊時會越來越多物種對不到。
 REF_STALE_AFTER_DAYS = 365
 
+# 對照表 ref 工作表的欄位 (順序與 scripts/update_ref.py 產生的一致); 建立補充表時用
+REF_COLUMNS = (
+    "Family",
+    "Family_cn",
+    "Scientific_name",
+    "Scientific_name_cn",
+    "Valid_name",
+    "Habitat",
+    "Distribution",
+)
+
 
 @dataclass(frozen=True)
 class Reference:
@@ -252,3 +263,31 @@ def load_reference(
         supplement_rows=supplement_rows,
     )
     return reference, notes
+
+
+def read_reference_date(ref_path: str | Path) -> datetime | None:
+    """只讀對照表 about 工作表的 generated_at; 讀不到或沒有時回傳 None (代表「不知道」)"""
+    try:
+        about = pd.read_excel(ref_path, engine="openpyxl", sheet_name="about")
+    except Exception as e:
+        logger.warning(tr("讀不到對照表的產生日期: {path} ({error})", path=ref_path, error=e))
+        return None
+    return _read_generated_at({"about": about})
+
+
+def ensure_supplement_file(path: Path) -> bool:
+    """補充表不存在就建立只有欄名的空表並回傳 True; 已存在回傳 False
+
+    Raises:
+        OSError: 建立失敗 / Cannot create the file.
+    """
+    if path.exists():
+        return False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(columns=pd.Index(REF_COLUMNS)).to_excel(path, engine="openpyxl", index=False)
+    except OSError:
+        raise
+    except Exception as e:
+        raise OSError(tr("無法建立補充表 {path}: {error}", path=path, error=e)) from e
+    return True

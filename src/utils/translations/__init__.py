@@ -6,11 +6,21 @@ Chinese source string → English translation.
 (tests/test_i18n.py 會檢查)。
 """
 
+from src.utils.translations.app import APP
 from src.utils.translations.core import CORE
 from src.utils.translations.ngs import NGS
+from src.utils.translations.pages import PAGES
+from src.utils.translations.results import RESULTS
 from src.utils.translations.ui import UI
 
-MODULES: dict[str, dict[str, str]] = {"core": CORE, "ngs": NGS, "ui": UI}
+MODULES: dict[str, dict[str, str]] = {
+    "core": CORE,
+    "ngs": NGS,
+    "ui": UI,
+    "app": APP,
+    "pages": PAGES,
+    "results": RESULTS,
+}
 
 EN: dict[str, str] = {}
 for _table in MODULES.values():

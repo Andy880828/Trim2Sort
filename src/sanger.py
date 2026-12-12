@@ -4,60 +4,41 @@ Sanger sequencing analysis module.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+import os
 from pathlib import Path
-import tkinter as tk
-from tkinter import filedialog, messagebox
+import threading
 
 from Bio import SeqIO
-import customtkinter
 import pandas as pd
-from PIL import Image
 
-from src.utils.background import BackgroundTask, ProgressReporter
+from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
 from src.utils.excel_utils import load_reference
-from src.utils.i18n import tr
+from src.utils.i18n import N_, tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
     find_latest_ref_file,
-    get_icon_path,
     get_primer_path,
     get_project_root,
     get_user_ref_path,
 )
 from src.utils.sequence_utils import reverse_complement
-from src.utils.subprocess_utils import WORKER_THREADS, describe_error, run_command
-from src.utils.tools import (
-    check_tools,
-    format_problems,
-    get_window_title,
-    tool_paths,
-    write_versions_file,
-)
-from src.utils.ui_config import COLORS, FONTS, LAYOUT, TEXT
-from src.utils.ui_helpers import (
-    add_header_links,
-    ask_open_folder,
-    first_line,
-    show_error,
-    show_warning,
-)
-from src.utils.ui_state import (
-    SANGER_FOLDER_KEYS,
-    SANGER_SECTION,
-    SANGER_TEXT_KEYS,
-    load_state,
-    save_state,
-)
+from src.utils.subprocess_utils import WORKER_THREADS, run_command
+from src.utils.tools import check_tools, format_problems, tool_paths, write_versions_file
 
 logger = get_logger(__name__)
 
 # Sanger 流程需要的外部工具 (名稱對應 dependencies/tools.toml); 啟動前檢查與版本記錄都以此為準
 SANGER_TOOLS = ("cutadapt", "blastn")
 
-# run_sanger_analysis() 回報進度時的步驟總數
-SANGER_STEPS = 4
+# run_sanger_analysis() 的步驟名稱 (N_ 標記, 顯示時用 tr()); 總步數用 len(SANGER_STEPS)
+SANGER_STEPS: tuple[str, ...] = (
+    N_("讀取 ab1 檔"),
+    N_("修剪 primer 與低品質端"),
+    N_("BLAST 比對"),
+    N_("整理結果"),
+)
 
 # 兩端低品質鹼基的修剪門檻 (Phred 分數)
 SANGER_QUALITY_CUTOFF = 30
@@ -124,18 +105,6 @@ def trim_with_cutadapt(
         str(input_fastq),
     ]
     run_command(trimming_cmd)
-
-
-def load_app_image() -> customtkinter.CTkImage:
-    """載入應用程式圖示
-
-    Load application icon.
-
-    Returns:
-        customtkinter.CTkImage: 應用程式圖示 / Application icon.
-    """
-    icon_path = get_icon_path()
-    return customtkinter.CTkImage(light_image=Image.open(icon_path), size=(128, 72))
 
 
 def merge_ab1_to_fastq(ab1_files: Sequence[Path], output_fastq: Path) -> None:
@@ -368,8 +337,10 @@ def run_sanger_analysis(
     output_prefix: Path,
     tools: dict[str, Path],
     report: ProgressReporter | None = None,
+    cancel: threading.Event | None = None,
+    ref_path: str | None = None,
 ) -> SangerReport:
-    """執行 Sanger 分析流程 (不碰 GUI, 可在背景執行緒執行)
+    """執行 Sanger 分析流程 (不碰介面, 可在背景執行緒執行)
 
     Run the Sanger workflow (GUI-free, safe to run in a background thread).
 
@@ -380,17 +351,29 @@ def run_sanger_analysis(
         output_prefix (Path): choose_output_prefix() 的結果 / Common prefix of the output files.
         tools (dict[str, Path]): 啟動前檢查通過的工具路徑 / Tool paths from the preflight check.
         report (ProgressReporter | None): 進度回報 (文字與完成比例) / Progress callback.
+        cancel (threading.Event | None): 被 set 時在下一個步驟開始前停止 / Cancellation flag.
+        ref_path (str | None): 中文名對照表; None 表示用最新的 / Reference table, None for the latest.
 
     Returns:
         SangerReport: 分析結果 / Analysis report.
+
+    Raises:
+        TaskCancelled: 使用者取消 / Cancelled by the user.
     """
 
-    def progress(step: int, text: str) -> None:
+    def progress(step: int) -> None:
+        if cancel is not None and cancel.is_set():
+            raise TaskCancelled
         # 佔位不可命名為 text: 會與 tr() 的第一個參數同名
-        message = tr("步驟 {step}/{total} {name}", step=step, total=SANGER_STEPS, name=text)
+        message = tr(
+            "步驟 {step}/{total} {name}",
+            step=step,
+            total=len(SANGER_STEPS),
+            name=tr(SANGER_STEPS[step - 1]),
+        )
         logger.info(message)
         if report is not None:
-            report(message, (step - 1) / SANGER_STEPS)
+            report(message, (step - 1) / len(SANGER_STEPS))
 
     merged_fastq = Path(f"{output_prefix}_merged.fastq")
     trimmed_fastq = Path(f"{output_prefix}_trimmed.fastq")
@@ -399,10 +382,10 @@ def run_sanger_analysis(
     result_file = Path(f"{output_prefix}.xlsx")
     zh_file = Path(f"{output_prefix}_zh.xlsx")
 
-    progress(1, tr("讀取 {count} 個 ab1 檔", count=len(ab1_files)))
+    progress(1)
     merge_ab1_to_fastq(ab1_files, merged_fastq)
 
-    progress(2, tr("修剪 primer 與低品質端"))
+    progress(2)
     trim_with_cutadapt(
         tools["cutadapt"],
         merged_fastq,
@@ -412,18 +395,20 @@ def run_sanger_analysis(
     )
     convert_fastq_to_fasta(trimmed_fastq, trimmed_fasta)
 
-    progress(3, tr("BLAST 比對"))
+    progress(3)
     if trimmed_fasta.stat().st_size == 0:
         # 所有序列都在修剪時被丟棄: blastn 收到空的查詢會報錯, 直接當成沒有任何比對
         blasted_txt.write_text("")
     else:
         run_sanger_blast(tools["blastn"], trimmed_fasta, blasted_txt, db_dir, database.name)
 
-    progress(4, tr("整理結果"))
+    progress(4)
     table, unmatched = build_sanger_result(blasted_txt, [sanger_sample_id(f) for f in ab1_files])
     table.to_excel(result_file, engine="openpyxl", index=False)
 
-    reference, warnings_ = load_reference(find_latest_ref_file(), get_user_ref_path())
+    reference, warnings_ = load_reference(
+        find_latest_ref_file() if ref_path is None else ref_path, get_user_ref_path()
+    )
     info = reference.info_notes() if reference is not None else []
     if reference is None:
         zh_path: Path | None = None
@@ -443,432 +428,118 @@ def run_sanger_analysis(
     )
 
 
-class Sanger(customtkinter.CTkToplevel):
-    """Sanger 分析主視窗
+@dataclass(frozen=True)
+class SangerRequest:
+    """開始 Sanger 分析所需的全部輸入; ref_path 為 None 表示自動用最新的對照表"""
 
-    Sanger analysis main window.
+    database_key: str  # SANGER_DATABASES 的鍵
+    samples_dir: Path
+    outputs_dir: Path
+    ref_path: str | None = None
+
+
+@dataclass
+class SangerRun:
+    """通過檢查、可以執行的一次分析 (prepare_sanger_run 的結果); 其餘欄位是內部用的"""
+
+    sample_count: int
+    output_prefix: Path
+    ab1_files: list[Path] = field(repr=False)
+    database: SangerDatabase = field(repr=False)
+    db_dir: Path = field(repr=False)
+    tools: dict[str, Path] = field(repr=False)
+    ref_path: str | None = field(repr=False)
+
+    def run(
+        self, report: ProgressReporter | None = None, cancel: threading.Event | None = None
+    ) -> SangerReport:
+        """執行分析 (耗時, 介面應在背景執行緒呼叫); cancel 被 set 時丟出 TaskCancelled"""
+        return run_sanger_analysis(
+            self.ab1_files,
+            self.database,
+            self.db_dir,
+            self.output_prefix,
+            self.tools,
+            report,
+            cancel,
+            self.ref_path,
+        )
+
+
+def prepare_sanger_run(request: SangerRequest) -> SangerRun:
+    """開始分析前的檢查與準備, 通過後回傳可執行的 SangerRun
+
+    Raises:
+        PreflightError: 任何一項檢查沒過 (field 指出是哪個欄位)。
     """
 
-    def __init__(self, *args, **kwargs) -> None:
-        """初始化 Sanger 分析視窗
+    def fail(field_name: str, title: str, message: str) -> PreflightError:
+        logger.error(message)
+        return PreflightError(field_name, title, message)
 
-        Initialize Sanger analysis window.
-
-        Args:
-            *args: 位置參數 / Positional arguments.
-            **kwargs: 關鍵字參數 / Keyword arguments.
-        """
-        super().__init__(*args, **kwargs)
-        self.title(get_window_title("Sanger Analysis - Trim2Sort"))
-        self.geometry("500x440")
-        self.configure(fg_color=COLORS.PRIMARY_BG)
-        self.resizable(False, False)
-        self.grid_rowconfigure(0, weight=0)
-        self.grid_columnconfigure(0, weight=1)
-
-        # 不可命名為 frame: 那是 tkinter 視窗本身的方法, 會被蓋掉
-        self.header_frame = SangerHeaderFrame(master=self)
-        self.header_frame.configure(fg_color=COLORS.PRIMARY_BG)
-        self.header_frame.grid(row=1, column=0, padx=10, pady=(0, 15))
-
-        self.content_frame = SangerContentFrame(master=self)
-        self.content_frame.configure(fg_color=COLORS.PRIMARY_BG, height=470)
-        self.content_frame.grid(row=2, column=0, padx=20, pady=0, sticky="nsew")
-
-
-class SangerHeaderFrame(customtkinter.CTkFrame):
-    """Sanger 標題框架
-
-    Sanger header frame.
-    """
-
-    def __init__(self, master: tk.Misc, **kwargs) -> None:
-        """初始化標題框架
-
-        Initialize header frame.
-
-        Args:
-            master: 父視窗 / Parent window.
-            **kwargs: 關鍵字參數 / Keyword arguments.
-        """
-        super().__init__(master, **kwargs)
-
-        my_image = load_app_image()
-
-        logo = customtkinter.CTkLabel(self, image=my_image, text="")
-        logo.grid(row=0, column=2, padx=10)
-
-        add_header_links(self)
-
-
-class SangerContentFrame(customtkinter.CTkFrame):
-    """Sanger 內容框架
-
-    Sanger content frame.
-    """
-
-    def __init__(self, master: tk.Misc, **kwargs) -> None:
-        """初始化內容框架
-
-        Initialize content frame.
-
-        Args:
-            master: 父視窗 / Parent window.
-            **kwargs: 關鍵字參數 / Keyword arguments.
-        """
-        super().__init__(master, **kwargs)
-
-        self.samples_path = tk.StringVar()
-        self.outputs_path = tk.StringVar()
-        self.task: BackgroundTask[SangerReport] | None = None
-
-        self._setup_ui()
-        self._restore_state()
-
-    def _restore_state(self) -> None:
-        """把上次選的資料庫、樣本與輸出資料夾填回去 (已不存在的資料夾不會填)"""
-        state = load_state(SANGER_SECTION, SANGER_FOLDER_KEYS, SANGER_TEXT_KEYS)
-        if state.get("database") in SANGER_DATABASES:
-            self.database_combobox.set(state["database"])
-        if "samples_path" in state:
-            self.samples_path.set(state["samples_path"])
-            self._show_samples_feedback()
-        if "outputs_path" in state:
-            self.outputs_path.set(state["outputs_path"])
-        self._check_fields()
-
-    def _save_state(self) -> None:
-        """記下目前選的資料庫、樣本與輸出資料夾, 下次開視窗時填回去"""
-        save_state(
-            SANGER_SECTION,
-            {
-                "database": self.database_combobox.get(),
-                "samples_path": self.samples_path.get(),
-                "outputs_path": self.outputs_path.get(),
-            },
+    samples_dir, outputs_dir = request.samples_dir, request.outputs_dir
+    if not samples_dir.is_dir():
+        raise fail(
+            "samples",
+            tr("資料夾不存在"),
+            tr("樣本資料夾不存在, 請重新選擇: {path}", path=samples_dir),
+        )
+    if not outputs_dir.is_dir():
+        raise fail(
+            "outputs",
+            tr("資料夾不存在"),
+            tr("輸出資料夾不存在, 請重新選擇: {path}", path=outputs_dir),
         )
 
-    def _setup_ui(self) -> None:
-        """設定使用者介面
+    database = SANGER_DATABASES.get(request.database_key)
+    if database is None:
+        raise fail("database", tr("未選擇資料庫"), tr("請先選擇資料庫。"))
 
-        Setup user interface.
-        """
-        database_info = tk.StringVar(value=tr("步驟 1: 選擇要比對的資料庫"))
-        samples_info = tk.StringVar(value=tr("步驟 2: 選擇樣本 (.ab1) 所在的資料夾"))
-        outputs_info = tk.StringVar(value=tr("步驟 3: 選擇輸出結果的資料夾"))
-        self.instruction = tk.StringVar(value=tr(TEXT.DEFAULT_INSTRUCTION))
+    try:
+        ab1_files = list_ab1_files(samples_dir)
+    except SangerInputError as e:
+        raise fail("samples", tr("無法開始分析"), str(e)) from e
+    except OSError as e:
+        raise fail(
+            "samples", tr("無法讀取樣本資料夾"), tr("無法讀取樣本資料夾: {error}", error=e)
+        ) from e
+    try:
+        db_dir = check_sanger_database(database)
+    except SangerInputError as e:
+        raise fail("database", tr("無法開始分析"), str(e)) from e
 
-        database_info_label = customtkinter.CTkLabel(
-            self,
-            textvariable=database_info,
-            text_color=COLORS.TEXT_PRIMARY,
-            font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
-        )
-        database_info_label.grid(row=0, column=0, padx=0, sticky="w")
+    tool_statuses = check_tools(SANGER_TOOLS)
+    problems = format_problems(tool_statuses)
+    if problems:
+        raise fail("tools", tr("工具檢查失敗"), problems)
 
-        self.database_combobox = customtkinter.CTkOptionMenu(
-            self,
-            values=list(SANGER_DATABASES),
-            width=370,
-            height=LAYOUT.ENTRY_HEIGHT,
-            corner_radius=LAYOUT.CORNER_RADIUS,
-            fg_color=COLORS.SECONDARY_BG,
-            button_color=COLORS.SECONDARY_BG,
-            text_color=COLORS.TEXT_PRIMARY,
-            dropdown_fg_color=COLORS.DROPDOWN_BG,
-            dropdown_text_color=COLORS.TEXT_PRIMARY,
-            font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
-            dropdown_font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
-        )
-        self.database_combobox.set(tr("請選擇資料庫"))
-        self.database_combobox.grid(row=1, column=0, padx=0, pady=(0, 10), sticky="w")
-
-        samples_info_label = customtkinter.CTkLabel(
-            self,
-            textvariable=samples_info,
-            text_color=COLORS.TEXT_PRIMARY,
-            font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
-        )
-        samples_info_label.grid(row=2, column=0, padx=0, sticky="w")
-
-        samples_entry = customtkinter.CTkEntry(
-            self,
-            textvariable=self.samples_path,
-            text_color=COLORS.TEXT_PRIMARY,
-            width=370,
-            height=LAYOUT.ENTRY_HEIGHT,
-            border_width=LAYOUT.BORDER_WIDTH,
-            corner_radius=LAYOUT.CORNER_RADIUS,
-            fg_color=COLORS.SECONDARY_BG,
-            font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
-        )
-        samples_entry.grid(row=3, column=0, padx=0, pady=(0, 10), sticky="w")
-
-        samples_button = customtkinter.CTkButton(
-            self,
-            width=80,
-            height=LAYOUT.BUTTON_HEIGHT,
-            border_width=0,
-            corner_radius=LAYOUT.CORNER_RADIUS,
-            text=tr(TEXT.SELECT),
-            fg_color=COLORS.SECONDARY_BG,
-            text_color=COLORS.TEXT_PRIMARY,
-            hover_color=COLORS.HOVER_BG,
-            font=(FONTS.FAMILY, FONTS.SIZE_NORMAL, FONTS.STYLE_BOLD),
-            command=self.browse_samples,
-        )
-        samples_button.grid(row=3, column=1, padx=(10, 0), pady=(0, 10), sticky="w")
-
-        outputs_info_label = customtkinter.CTkLabel(
-            self,
-            textvariable=outputs_info,
-            text_color=COLORS.TEXT_PRIMARY,
-            font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
-        )
-        outputs_info_label.grid(row=4, column=0, padx=0, sticky="w")
-
-        outputs_entry = customtkinter.CTkEntry(
-            self,
-            textvariable=self.outputs_path,
-            text_color=COLORS.TEXT_PRIMARY,
-            width=370,
-            height=LAYOUT.ENTRY_HEIGHT,
-            border_width=LAYOUT.BORDER_WIDTH,
-            corner_radius=LAYOUT.CORNER_RADIUS,
-            fg_color=COLORS.SECONDARY_BG,
-            font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
-        )
-        outputs_entry.grid(row=5, column=0, padx=0, pady=(0, 10), sticky="w")
-
-        outputs_button = customtkinter.CTkButton(
-            self,
-            width=80,
-            height=LAYOUT.BUTTON_HEIGHT,
-            border_width=0,
-            corner_radius=LAYOUT.CORNER_RADIUS,
-            text=tr(TEXT.SELECT),
-            fg_color=COLORS.SECONDARY_BG,
-            text_color=COLORS.TEXT_PRIMARY,
-            hover_color=COLORS.HOVER_BG,
-            font=(FONTS.FAMILY, FONTS.SIZE_NORMAL, FONTS.STYLE_BOLD),
-            command=self.browse_outputs,
-        )
-        outputs_button.grid(row=5, column=1, padx=(10, 0), pady=(0, 10), sticky="w")
-
-        instruction_label = customtkinter.CTkLabel(
-            self,
-            textvariable=self.instruction,
-            text_color=COLORS.TEXT_PRIMARY,
-            font=(FONTS.FAMILY, FONTS.SIZE_MEDIUM, FONTS.STYLE_BOLD),
-            wraplength=LAYOUT.INSTRUCTION_WRAP_PX,
-        )
-        instruction_label.grid(row=6, column=0, columnspan=2, padx=0, pady=(10, 0), sticky="ew")
-
-        self.progress_bar = customtkinter.CTkProgressBar(
-            self,
-            height=LAYOUT.PROGRESS_BAR_HEIGHT,
-            fg_color=COLORS.SECONDARY_BG,
-            progress_color=COLORS.ACCENT,
-        )
-        self.progress_bar.set(0)
-        self.progress_bar.grid(row=7, column=0, columnspan=2, padx=0, pady=(6, 10), sticky="ew")
-
-        self.analyse_button = customtkinter.CTkButton(
-            self,
-            width=80,
-            height=LAYOUT.BUTTON_HEIGHT,
-            border_width=0,
-            corner_radius=LAYOUT.CORNER_RADIUS,
-            text=tr(TEXT.ANALYSE),
-            fg_color=COLORS.SECONDARY_BG,
-            text_color=COLORS.TEXT_PRIMARY,
-            hover_color=COLORS.HOVER_BG,
-            font=(FONTS.FAMILY, FONTS.SIZE_NORMAL, FONTS.STYLE_BOLD),
-            command=self.analysis,
-            state="disabled",
-        )
-        self.analyse_button.grid(row=8, column=0, columnspan=2, padx=0, sticky="ew")
-
-        self._setup_field_validation()
-
-    def _setup_field_validation(self) -> None:
-        """設定欄位驗證
-
-        Setup field validation.
-        """
-        self.database_combobox.configure(command=self._on_database_chosen)
-        self.samples_path.trace_add("write", lambda *_args: self._check_fields())
-        self.outputs_path.trace_add("write", lambda *_args: self._check_fields())
-        self._check_fields()
-
-    def _on_database_chosen(self, _choice: str) -> None:
-        """選了資料庫: 重新檢查欄位並記住這次的選擇"""
-        self._check_fields()
-        self._save_state()
-
-    def _check_fields(self) -> None:
-        """檢查所有必要欄位是否已填寫
-
-        Check if all required fields are filled.
-        """
-        if self.task is not None and self.task.running:
-            return  # 分析進行中按鈕維持停用, 不可被欄位變動重新啟用
-
-        all_filled = (
-            self.database_combobox.get() in SANGER_DATABASES
-            and bool(self.samples_path.get())
-            and bool(self.outputs_path.get())
+    # 結果檔會寫在輸出資料夾; 與樣本同一個資料夾時會和 ab1 混在一起
+    if os.path.samefile(samples_dir, outputs_dir):
+        raise fail(
+            "outputs",
+            tr("輸出資料夾不可用"),
+            tr("輸出資料夾不可與樣本資料夾相同, 請改選其他資料夾: {path}", path=outputs_dir),
         )
 
-        if all_filled:
-            self.analyse_button.configure(state="normal")
-        else:
-            self.analyse_button.configure(state="disabled")
-
-    def browse_samples(self) -> None:
-        """瀏覽選擇樣本資料夾
-
-        Browse to select samples folder.
-        """
-        foldername = filedialog.askdirectory()
-        if foldername:
-            self.samples_path.set(foldername)
-            self._show_samples_feedback()
-            self._save_state()
-        self._check_fields()
-
-    def _show_samples_feedback(self) -> None:
-        """選完樣本資料夾就在提示文字顯示找到幾個 ab1 檔, 或問題的第一行原因
-
-        不跳對話框: 使用者可能還沒選完其他欄位; 完整說明在按「開始分析」時才顯示。
-        """
-        samples_dir = Path(self.samples_path.get())
-        try:
-            ab1_files = list_ab1_files(samples_dir)
-        except SangerInputError as e:
-            self.instruction.set(first_line(str(e)))
-        except OSError as e:
-            logger.error(tr("無法讀取樣本資料夾 {folder}: {error}", folder=samples_dir, error=e))
-            self.instruction.set(tr("無法讀取樣本資料夾: {error}", error=e))
-        else:
-            self.instruction.set(tr("找到 {count} 個 ab1 檔", count=len(ab1_files)))
-
-    def browse_outputs(self) -> None:
-        """瀏覽選擇輸出資料夾
-
-        Browse to select outputs folder.
-        """
-        foldername = filedialog.askdirectory()
-        if foldername:
-            self.outputs_path.set(foldername)
-            self._save_state()
-        self._check_fields()
-
-    def analysis(self) -> None:
-        """執行 Sanger 分析
-
-        Execute Sanger analysis.
-
-        會擋下分析的檢查都先在這裡做完並以對話框說明, 通過後才把流程交給背景執行緒
-        (原本檢查沒過只寫 log 就返回, 畫面上沒有任何反應)。
-        """
-        if self.task is not None and self.task.running:
-            return
-        if BackgroundTask.any_running():
-            show_warning(tr("上一個分析還在進行"), tr("另一個分析還在執行中, 請等它結束後再開始。"))
-            return
-
-        input_folder = Path(self.samples_path.get())
-        output_folder = Path(self.outputs_path.get())
-        if not input_folder.is_dir() or not output_folder.is_dir():
-            logger.error(tr("輸入或輸出資料夾不存在"))
-            show_error(tr("資料夾不存在"), tr("樣本或輸出資料夾不存在, 請重新選擇。"))
-            return
-
-        database = SANGER_DATABASES.get(self.database_combobox.get())
-        if database is None:
-            show_error(tr("未選擇資料庫"), tr("請先在「步驟 1」選擇資料庫。"))
-            return
-
-        try:
-            ab1_files = list_ab1_files(input_folder)
-            db_dir = check_sanger_database(database)
-        except SangerInputError as e:
-            logger.error(str(e))
-            show_error(tr("無法開始分析"), str(e))
-            return
-
-        tool_statuses = check_tools(SANGER_TOOLS)
-        problems = format_problems(tool_statuses)
-        if problems:
-            show_error(tr("工具檢查失敗"), problems)
-            return
-
-        # 檢查都通過了才記住這次的選擇: 沒過的組合 (例如缺資料庫) 不值得下次填回去
-        self._save_state()
-
-        output_prefix = choose_output_prefix(output_folder, len(ab1_files), datetime.now())
-        write_versions_file(
-            Path(f"{output_prefix}_versions.txt"),
-            tool_statuses,
-            parameters={
-                tr("樣本數"): len(ab1_files),
-                tr("Primer 檔"): database.primer_file,
-                tr("品質修剪門檻"): SANGER_QUALITY_CUTOFF,
-                tr("資料庫"): f"{database.name} ({db_dir})",
-                tr("中文名對照表 (ref)"): find_latest_ref_file() or tr("未設定"),
-            },
-        )
-        tools = tool_paths(tool_statuses)
-
-        self.task = BackgroundTask(
-            self,
-            work=lambda report, _cancel: run_sanger_analysis(
-                ab1_files, database, db_dir, output_prefix, tools, report
-            ),
-            on_progress=self._on_progress,
-            on_done=self._on_analysis_done,
-            on_error=self._on_analysis_error,
-            on_cancelled=lambda: self._reset_after_analysis(tr("分析已取消")),
-        )
-        self.analyse_button.configure(state="disabled")
-        self.progress_bar.set(0)
-        self.instruction.set(tr("開始分析 {count} 個樣本", count=len(ab1_files)))
-        self.task.start()
-
-    def _on_progress(self, text: str, fraction: float | None) -> None:
-        """更新提示文字與進度條; fraction 為 None (這一步無法估計) 時進度條維持原值"""
-        self.instruction.set(text)
-        if fraction is not None:
-            self.progress_bar.set(min(max(fraction, 0.0), 1.0))
-
-    def _reset_after_analysis(self, text: str, succeeded: bool = False) -> None:
-        """分析結束後把按鈕、提示文字與進度條復原; 成功時進度條填滿, 其他情況歸零"""
-        self.analyse_button.configure(state="normal")
-        self.progress_bar.set(1 if succeeded else 0)
-        self.instruction.set(text)
-
-    def _on_analysis_done(self, report: SangerReport) -> None:
-        """分析完成: 顯示總結 (原本成功時畫面沒有任何提示)"""
-        has_result = report.matched > 0
-        self._reset_after_analysis(tr("分析結束"), succeeded=has_result)
-        summary = report.summary()
-        logger.info(tr("分析結束:\n{summary}", summary=summary))
-        if report.all_ok:
-            messagebox.showinfo(tr("分析完成"), summary)
-        else:
-            show_warning(tr("分析結束, 但有需要注意的項目"), summary)
-        if has_result:
-            ask_open_folder(report.result_file.parent)
-
-    def _on_analysis_error(self, error: BaseException) -> None:
-        """分析流程出錯"""
-        self._reset_after_analysis(tr("分析失敗"))
-        logger.error(tr("Sanger 分析過程發生錯誤: {error}", error=error))
-        show_error(
-            tr("分析失敗"),
-            tr(
-                "Sanger 分析失敗, 詳細內容請看 logs/trim2sort.log\n\n{detail}",
-                detail=describe_error(error),
-            ),
-        )
+    output_prefix = choose_output_prefix(outputs_dir, len(ab1_files), datetime.now())
+    ref_path = find_latest_ref_file() if request.ref_path is None else request.ref_path
+    write_versions_file(
+        Path(f"{output_prefix}_versions.txt"),
+        tool_statuses,
+        parameters={
+            tr("樣本數"): len(ab1_files),
+            tr("Primer 檔"): database.primer_file,
+            tr("品質修剪門檻"): SANGER_QUALITY_CUTOFF,
+            tr("資料庫"): f"{database.name} ({db_dir})",
+            tr("中文名對照表 (ref)"): ref_path or tr("未設定"),
+        },
+    )
+    return SangerRun(
+        sample_count=len(ab1_files),
+        output_prefix=output_prefix,
+        ab1_files=ab1_files,
+        database=database,
+        db_dir=db_dir,
+        tools=tool_paths(tool_statuses),
+        ref_path=ref_path,
+    )

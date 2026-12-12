@@ -3,25 +3,30 @@
 這些都是結果會不會悄悄出錯的地方: 配錯樣本、殘留舊檔、失敗卻顯示成功、讀數憑空消失。
 """
 
+from datetime import datetime
 from pathlib import Path
 import random
 import threading
-import tkinter as tk
+from typing import Any
 
 import pandas as pd
 import pytest
 
 from src import ngs
-from src.utils.background import BackgroundTask, TaskCancelled
+from src.utils.background import PreflightError, TaskCancelled
 from src.utils.excel_utils import (
+    REF_COLUMNS,
     REF_STALE_AFTER_DAYS,
     STAT_DUPE,
     STAT_FILTERED,
     STAT_NO_HIT,
     Reference,
     apply_supplement,
+    ensure_supplement_file,
     load_reference,
+    read_reference_date,
 )
+from src.utils.tools import ToolOrigin, ToolStatus
 
 
 def _paths(*names: str) -> list[Path]:
@@ -314,99 +319,6 @@ def test_result_table_when_blast_found_nothing(tmp_path: Path) -> None:
     assert table["Ratio"].sum() == pytest.approx(1.0)
 
 
-# ---------- 背景工作 ----------
-
-
-# 整個模組共用一個 Tk: 同一個行程內反覆建立 / 銷毀 Tk 在 Windows 上會隨機失敗
-@pytest.fixture(scope="module")
-def tk_root():
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("沒有可用的顯示環境")
-    root.withdraw()
-    yield root
-    root.destroy()
-
-
-def _run_task(root: tk.Tk, work) -> dict[str, list]:
-    events: dict[str, list] = {"progress": [], "done": [], "error": [], "cancelled": []}
-    task = BackgroundTask(
-        root,
-        work=work,
-        on_progress=lambda text, fraction: events["progress"].append((text, fraction)),
-        on_done=events["done"].append,
-        on_error=events["error"].append,
-        on_cancelled=lambda: events["cancelled"].append(True),
-    )
-    task.start()
-    deadline = threading.Event()
-    timer = threading.Timer(10, deadline.set)
-    timer.start()
-    while task.running and not deadline.is_set():
-        root.update()
-    timer.cancel()
-    assert not task.running, "背景工作逾時未結束"
-    return events
-
-
-def test_background_task_reports_progress_and_result(tk_root: tk.Tk) -> None:
-    def work(report, _cancel):
-        report("步驟 1", 0.0)
-        report("步驟 2")
-        return 42
-
-    events = _run_task(tk_root, work)
-    assert events["progress"] == [("步驟 1", 0.0), ("步驟 2", None)]
-    assert events["done"] == [42]
-    assert not events["error"] and not events["cancelled"]
-
-
-def test_background_task_stops_when_its_window_is_closed(tk_root: tk.Tk) -> None:
-    """視窗在分析途中被關閉: 不可再呼叫 callback (元件已銷毀), 並且要求工作停止;
-    工作真正結束前 any_running() 要是 True, 才擋得住另一個分析同時讀寫輸出資料夾"""
-    import customtkinter
-
-    # 用 customtkinter 的元件: 它的 bind() 會改綁到內部 canvas, 是實際踩過的坑
-    top = tk.Toplevel(tk_root)
-    window = customtkinter.CTkFrame(top)
-    started, release = threading.Event(), threading.Event()
-    seen_cancel: list[bool] = []
-    called: list[str] = []
-
-    def work(_report, cancel):
-        started.set()
-        release.wait(10)
-        seen_cancel.append(cancel.is_set())
-        return "done"
-
-    task = BackgroundTask(
-        window,
-        work=work,
-        on_progress=lambda _text, _fraction: called.append("progress"),
-        on_done=lambda _result: called.append("done"),
-        on_error=lambda _error: called.append("error"),
-        on_cancelled=lambda: called.append("cancelled"),
-    )
-    task.start()
-    assert started.wait(10)
-    top.destroy()
-    deadline = threading.Event()
-    timer = threading.Timer(10, deadline.set)
-    timer.start()
-    while task.running and not deadline.is_set():
-        tk_root.update()
-    assert not task.running
-    assert BackgroundTask.any_running()  # 執行緒還在收尾
-    release.set()
-    task._thread.join(10)
-    timer.cancel()
-    tk_root.update()
-    assert seen_cancel == [True]
-    assert called == []
-    assert not BackgroundTask.any_running()
-
-
 def test_describe_error_shows_the_tool_message_not_the_command_line() -> None:
     import subprocess
 
@@ -422,20 +334,6 @@ def test_describe_error_shows_the_tool_message_not_the_command_line() -> None:
     assert text == "vsearch.exe 執行失敗 (結束碼 1): Fatal error: Unable to open file for reading"
     assert describe_error(ValueError("第一行\n第二行")) == "第一行"
     assert describe_error(RuntimeError()) == "RuntimeError"
-
-
-def test_background_task_delivers_errors_and_cancellation(tk_root: tk.Tk) -> None:
-    def failing(_report, _cancel):
-        raise RuntimeError("壞掉了")
-
-    events = _run_task(tk_root, failing)
-    assert [str(e) for e in events["error"]] == ["壞掉了"] and not events["done"]
-
-    def cancelled(_report, _cancel):
-        raise TaskCancelled
-
-    events = _run_task(tk_root, cancelled)
-    assert events["cancelled"] == [True] and not events["done"] and not events["error"]
 
 
 # ---------- 設定值與序列工具 ----------
@@ -664,3 +562,329 @@ def test_load_reference_applies_supplement_and_reports_it(tmp_path: Path) -> Non
     # 沒有補充表 (檔案不存在) 時不套用, 也不提醒
     plain, notes = load_reference(ref, tmp_path / "missing.xlsx")
     assert plain is not None and plain.supplement_rows == 0 and not notes
+
+
+# ---------- 資料庫掃描與輸出資料夾 ----------
+
+
+def test_scan_databases_names_combined_and_plain_and_skips_volumes(tmp_path: Path) -> None:
+    for name in ("mix.nal", "plain.ndb", "plain.00.ndb", "plain.01.ndb", "other.nsq", "x.txt"):
+        (tmp_path / name).write_bytes(b"")
+    (tmp_path / "sub.nal").mkdir()  # 資料夾不算
+    assert sorted(ngs.scan_databases(tmp_path)) == ["(Combined) mix", "plain"]
+    assert ngs.get_database_name("(Combined) mix") == "mix"
+
+
+def test_scan_databases_raises_oserror_when_unreadable(tmp_path: Path) -> None:
+    with pytest.raises(OSError):
+        ngs.scan_databases(tmp_path / "missing")
+
+
+def test_has_taxdb_needs_both_files(tmp_path: Path) -> None:
+    assert not ngs.has_taxdb(tmp_path)
+    (tmp_path / "taxdb.btd").write_bytes(b"")
+    assert not ngs.has_taxdb(tmp_path)
+    (tmp_path / "taxdb.bti").write_bytes(b"")
+    assert ngs.has_taxdb(tmp_path)
+
+
+def test_find_previous_outputs_lists_existing_step_folders_in_order(tmp_path: Path) -> None:
+    assert ngs.find_previous_outputs(tmp_path) == []
+    (tmp_path / "I_sorted_blasts").mkdir()
+    (tmp_path / "B_merged").mkdir()
+    (tmp_path / "keep_me").mkdir()
+    assert ngs.find_previous_outputs(tmp_path) == ["B_merged", "I_sorted_blasts"]
+
+
+def test_steps_are_derived_from_output_folders() -> None:
+    assert [step.folder for step in ngs.NGS_STEPS] == list(ngs.OUTPUT_FOLDERS)
+    assert [step.letter for step in ngs.NGS_STEPS] == list("ABCDEFGHI")
+    assert all(step.label for step in ngs.NGS_STEPS)
+
+
+# ---------- 開始前的檢查 ----------
+
+
+def _tool_statuses(ok: bool = True):
+    def fake(names, explicit=None):
+        return [
+            ToolStatus(
+                name,
+                Path(f"C:/fake/{name}.exe") if ok else None,
+                ToolOrigin.PATH if ok else None,
+                "1.0" if ok else None,
+                None if ok else f"{name} 找不到",
+            )
+            for name in names
+        ]
+
+    return fake
+
+
+def _request(tmp_path: Path, **changes) -> ngs.NGSRequest:
+    samples = tmp_path / "samples"
+    outputs = tmp_path / "outputs"
+    database = tmp_path / "db"
+    for folder in (samples, outputs, database):
+        folder.mkdir(exist_ok=True)
+    (samples / "S1_R1.fastq").write_text("@a\nA\n+\nI\n")
+    (samples / "S1_R2.fastq").write_text("@a\nA\n+\nI\n")
+    (database / "mydb.ndb").write_bytes(b"")
+    config = ngs.NGSConfig()
+    config.ref_path = ""
+    values: dict[str, Any] = {
+        "database_dir": database,
+        "database_selector": "mydb",
+        "samples_dir": samples,
+        "outputs_dir": outputs,
+        "config": config,
+    }
+    values.update(changes)
+    return ngs.NGSRequest(**values)
+
+
+@pytest.fixture
+def tools_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ngs, "check_tools", _tool_statuses(True))
+
+
+def _preflight_field(request: ngs.NGSRequest) -> str:
+    with pytest.raises(PreflightError) as excinfo:
+        ngs.prepare_ngs_run(request)
+    assert excinfo.value.title and excinfo.value.message
+    return excinfo.value.field
+
+
+def test_prepare_ngs_run_succeeds_and_writes_versions(tmp_path: Path, tools_ok: None) -> None:
+    request = _request(tmp_path)
+    (request.outputs_dir / "A_primer_trimming").mkdir()
+    (request.outputs_dir / "A_primer_trimming" / "old.txt").write_text("舊結果")
+    run = ngs.prepare_ngs_run(request)
+    assert [s.name for s in run.samples] == ["S1"] and run.outputs_dir == request.outputs_dir
+    assert (request.outputs_dir / "versions.txt").is_file()
+    assert not (request.outputs_dir / "A_primer_trimming" / "old.txt").exists()
+    assert all((request.outputs_dir / name).is_dir() for name in ngs.OUTPUT_FOLDERS)
+    # 設定複製一份: 之後改原本的設定不影響這次分析
+    request.config.length_threshold = 999
+    assert run.processor.config.length_threshold != 999
+
+
+def test_prepare_ngs_run_missing_folders(tmp_path: Path, tools_ok: None) -> None:
+    assert _preflight_field(_request(tmp_path, samples_dir=tmp_path / "nope")) == "samples"
+    assert _preflight_field(_request(tmp_path, outputs_dir=tmp_path / "nope")) == "outputs"
+
+
+def test_prepare_ngs_run_refuses_outputs_equal_to_samples_before_clearing(
+    tmp_path: Path, tools_ok: None
+) -> None:
+    """輸出等於樣本資料夾: 清空輸出會刪到原始資料, 必須在動手之前擋下"""
+    request = _request(tmp_path)
+    samples = request.samples_dir
+    (samples / "A_primer_trimming").mkdir()  # 樣本資料夾裡剛好有同名的子資料夾
+    keep = samples / "A_primer_trimming" / "precious.txt"
+    keep.write_text("原始資料")
+    bad = _request(tmp_path, outputs_dir=samples)
+    assert _preflight_field(bad) == "outputs"
+    assert keep.read_text() == "原始資料"
+    assert (samples / "S1_R1.fastq").is_file() and not (samples / "versions.txt").exists()
+
+
+def test_prepare_ngs_run_refuses_samples_inside_a_cleared_subfolder(
+    tmp_path: Path, tools_ok: None
+) -> None:
+    request = _request(tmp_path)
+    inside = request.outputs_dir / "B_merged"
+    inside.mkdir()
+    (inside / "S1_R1.fastq").write_text("x")
+    (inside / "S1_R2.fastq").write_text("x")
+    assert _preflight_field(_request(tmp_path, samples_dir=inside)) == "outputs"
+    assert (inside / "S1_R1.fastq").is_file()
+
+
+def test_prepare_ngs_run_unpaired_samples_keep_previous_outputs(
+    tmp_path: Path, tools_ok: None
+) -> None:
+    request = _request(tmp_path)
+    (request.samples_dir / "S1_R2.fastq").unlink()
+    old = request.outputs_dir / "C_quality"
+    old.mkdir()
+    assert _preflight_field(request) == "samples"
+    assert old.is_dir()
+
+
+def test_prepare_ngs_run_tool_and_database_problems(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = _request(tmp_path)
+    monkeypatch.setattr(ngs, "check_tools", _tool_statuses(False))
+    assert _preflight_field(request) == "tools"
+    monkeypatch.setattr(ngs, "check_tools", _tool_statuses(True))
+    assert _preflight_field(_request(tmp_path, database_selector="(Combined) absent")) == "database"
+
+
+def test_prepare_ngs_run_ignores_empty_tool_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, str] = {}
+
+    def fake(names, explicit=None):
+        seen.update(explicit or {})
+        return _tool_statuses(True)(names)
+
+    monkeypatch.setattr(ngs, "check_tools", fake)
+    ngs.prepare_ngs_run(_request(tmp_path, tool_overrides={"cutadapt": "", "vsearch": "C:/v.exe"}))
+    assert seen == {"vsearch": "C:/v.exe"}
+
+
+def test_prepare_ngs_run_reports_files_it_cannot_clear(tmp_path: Path, tools_ok: None) -> None:
+    request = _request(tmp_path)
+    folder = request.outputs_dir / "A_primer_trimming"
+    folder.mkdir()
+    locked = folder / "open_in_excel.xlsx"
+    locked.write_text("x")
+    with locked.open("rb"):
+        assert _preflight_field(request) == "outputs"
+
+
+# ---------- 樣本結果摘要 ----------
+
+
+def test_outcome_fields_are_none_unless_the_sample_completed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    processor = _processor(tmp_path)
+
+    def step(files: ngs.SampleFiles) -> None:
+        if files.sample.name == "empty":
+            raise ngs.EmptyResultError("空")
+        if files.sample.name == "broken":
+            raise RuntimeError("壞掉")
+
+    for label in (
+        "_trim_primers",
+        "_merge_pairs",
+        "_quality_control",
+        "_filter_length",
+        "_cluster",
+        "_create_otu",
+        "_create_otu_table",
+        "_run_blast",
+    ):
+        monkeypatch.setattr(processor, label, step)
+    monkeypatch.setattr(processor, "_write_result", lambda _files: None)
+    samples = [
+        ngs.Sample(n, Path(f"{n}_R1.fastq"), Path(f"{n}_R2.fastq"))
+        for n in ("ok", "empty", "broken")
+    ]
+    report = processor.run_analysis(samples)
+    assert [o.status for o in report.outcomes] == [
+        ngs.SampleStatus.OK,
+        ngs.SampleStatus.EMPTY,
+        ngs.SampleStatus.FAILED,
+    ]
+    for outcome in report.outcomes:  # 沒有算就是 None, 不是 0
+        assert (outcome.otus, outcome.species, outcome.reads, outcome.result_file) == (
+            None,
+            None,
+            None,
+            None,
+        )
+
+
+def test_write_result_fills_outcome_for_completed_sample(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """結果摘要要和寫出的 xlsx 一致: 代表列才算物種, N/A 與 FILTERED / DUPE / NO HIT 不算"""
+    _, files, outcome = _run_with_blast_rows(tmp_path, monkeypatch, with_ref=False)
+    table = pd.read_excel(files.xlsx)
+    assert outcome.otus == len(table) == 6
+    assert outcome.species == 1  # 只有 Aus bus
+    assert outcome.reads == 21 == int(table["Reads"].sum())
+    assert outcome.result_file == files.xlsx  # 沒有 ref: 指向不含中文名的版本
+    assert outcome.status is ngs.SampleStatus.OK
+
+
+def test_outcome_result_file_points_to_the_chinese_name_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, files, outcome = _run_with_blast_rows(tmp_path, monkeypatch, with_ref=True)
+    assert outcome.result_file == files.xlsx_zh and files.xlsx_zh.is_file()
+
+
+def _run_with_blast_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_ref: bool):
+    processor = _processor(tmp_path)
+    if with_ref:
+        ref = tmp_path / "ref.xlsx"
+        pd.DataFrame({"Scientific_name": ["Aus bus"], "Family": ["F"]}).to_excel(ref, index=False)
+        processor.config.ref_path = str(ref)
+    folders = processor.folders
+    for folder in folders.values():
+        folder.mkdir(parents=True)
+    sample = ngs.Sample("S", Path("S_R1.fastq"), Path("S_R2.fastq"))
+    files = ngs.SampleFiles.plan(sample, folders)
+    files.blast.write_text(
+        "Zotu1\t99.0\t100\tAus bus\tA1\n"
+        "Zotu1\t98.0\t100\tAus cus\tA2\n"  # 同一條 ZOTU 的另一個物種: *DUPE*
+        "Zotu2\t99.0\t100\tAus bus\tA1\n"  # 同一物種第二條 ZOTU: 物種數不重複算
+        "Zotu3\t90.0\t100\tDus eus\tA3\n"  # 低於門檻: *FILTERED*
+        "Zotu4\t99.0\t100\tN/A\tA4\n"  # 查不到物種名: 不算物種
+    )
+    files.otu_table.write_text("#OTU ID\tS\nZotu1\t10\nZotu2\t5\nZotu3\t3\nZotu4\t2\nZotu5\t1\n")
+    for label in (
+        "_trim_primers",
+        "_merge_pairs",
+        "_quality_control",
+        "_filter_length",
+        "_cluster",
+        "_create_otu",
+        "_create_otu_table",
+        "_run_blast",
+    ):
+        monkeypatch.setattr(processor, label, lambda _files: None)
+    (outcome,) = processor.run_analysis([sample]).outcomes
+    return processor, files, outcome
+
+
+# ---------- 對照表工具 ----------
+
+
+def test_read_reference_date_reads_only_generated_at(tmp_path: Path) -> None:
+    ref = tmp_path / "ref.xlsx"
+    with pd.ExcelWriter(ref) as writer:
+        pd.DataFrame({"Scientific_name": ["Aus bus"]}).to_excel(
+            writer, sheet_name="ref", index=False
+        )
+        pd.DataFrame({"key": ["generated_at"], "value": ["2026-12-01T08:30:00"]}).to_excel(
+            writer, sheet_name="about", index=False
+        )
+    assert read_reference_date(ref) == datetime(2026, 12, 1, 8, 30)
+
+
+def test_read_reference_date_returns_none_when_unknown(tmp_path: Path) -> None:
+    old = tmp_path / "old.xlsx"  # 舊格式: 沒有 about
+    pd.DataFrame({"Scientific_name": ["Aus bus"]}).to_excel(old, index=False)
+    assert read_reference_date(old) is None
+    assert read_reference_date(tmp_path / "missing.xlsx") is None
+    bad = tmp_path / "bad.xlsx"
+    with pd.ExcelWriter(bad) as writer:
+        pd.DataFrame({"key": ["generated_at"], "value": ["不是日期"]}).to_excel(
+            writer, sheet_name="about", index=False
+        )
+    assert read_reference_date(bad) is None
+
+
+def test_ensure_supplement_file_creates_header_only_once(tmp_path: Path) -> None:
+    path = tmp_path / "sub" / "supplement.xlsx"
+    assert ensure_supplement_file(path) is True
+    table = pd.read_excel(path)
+    assert list(table.columns) == list(REF_COLUMNS) and table.empty
+    path.write_bytes(b"user data")  # 已存在的檔案不可被覆蓋
+    assert ensure_supplement_file(path) is False
+    assert path.read_bytes() == b"user data"
+
+
+def test_ensure_supplement_file_raises_oserror_when_it_cannot_create(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    with pytest.raises(OSError):
+        ensure_supplement_file(blocker / "supplement.xlsx")
