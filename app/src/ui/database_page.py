@@ -312,8 +312,10 @@ class DatabasePage(AnalysisPageBase):
         layout.addSpacerItem(item)
         self._gaps.append(item)
 
-    def _section(self, layout: QVBoxLayout, title: str) -> SectionHeader:
-        header = SectionHeader(title)
+    def _section(
+        self, layout: QVBoxLayout, title: str, help_id: str | None = None
+    ) -> SectionHeader:
+        header = SectionHeader(title, help_id)
         layout.addWidget(header)
         layout.addSpacing(SIZE["section_gap"])
         return header
@@ -351,9 +353,14 @@ class DatabasePage(AnalysisPageBase):
             "output": StepRow(None, tr("輸出資料夾"), kind="path"),
         }
         self.build_headers = [
-            self._card(build, tr("序列與物種對照"), ("fasta", "accession2taxid", "seq_table")),
-            self._card(build, tr("物種資訊"), ("taxdb",)),
-            self._card(build, tr("名稱與輸出位置"), ("title", "output")),
+            self._card(
+                build,
+                tr("序列與物種對照"),
+                ("fasta", "accession2taxid", "seq_table"),
+                help_id="db-sequences",
+            ),
+            self._card(build, tr("物種資訊"), ("taxdb",), help_id="db-taxdb"),
+            self._card(build, tr("名稱與輸出位置"), ("title", "output"), help_id="db-output"),
         ]
         form.addWidget(self.build_view)
 
@@ -363,7 +370,7 @@ class DatabasePage(AnalysisPageBase):
         merge.setContentsMargins(0, 0, 0, 0)
         merge.setSpacing(0)
         self.merge_rows: dict[str, StepRow] = {}
-        self.merge_header = SectionHeader(tr("要合併的資料庫"))
+        self.merge_header = SectionHeader(tr("要合併的資料庫"), "db-merge-sources")
         merge.addWidget(self.merge_header)
         merge.addSpacing(SIZE["section_gap"])
         self.sources_card = GroupCard()
@@ -388,7 +395,7 @@ class DatabasePage(AnalysisPageBase):
 
         # 將要做什麼
         self._gap(form)
-        self.plan_header = SectionHeader(tr("將要做什麼"))
+        self.plan_header = SectionHeader(tr("將要做什麼"), "db-plan")
         form.addWidget(self.plan_header)
         form.addSpacing(SIZE["section_gap"])
         self.plan = RunSummary()
@@ -405,12 +412,13 @@ class DatabasePage(AnalysisPageBase):
         title: str,
         keys: tuple[str, ...],
         rows: dict[str, StepRow] | None = None,
+        help_id: str | None = None,
     ) -> SectionHeader:
         """一個區段: 標題列 + 面板 (列在 rows 裡); 區段之間留 block_gap"""
         table = rows if rows is not None else self.build_rows
         if layout.count() > 0:
             self._gap(layout)
-        header = self._section(layout, title)
+        header = self._section(layout, title, help_id)
         card = GroupCard()
         for key in keys:
             card.add_row(table[key])
@@ -1151,11 +1159,17 @@ class DatabasePage(AnalysisPageBase):
         self._on_edited()
         self.tabs_changed.emit()
 
-    def _begin(self, run: BuildRun | MergeRun) -> None:
-        self._run_op = self._op
-        steps = STEP_LABELS_BUILD if self._op == DB_BUILD else STEP_LABELS_MERGE
-        self.progress.set_steps([(letter, tr(short)) for letter, short, _full in steps])
+    def set_run_steps(self, op: str) -> None:
+        """進度面板換成這個操作的步驟與流程說明「?」(開始與預覽畫面共用)"""
+        build = op == DB_BUILD
+        steps = STEP_LABELS_BUILD if build else STEP_LABELS_MERGE
+        self._run_op = op
         self._run_steps = steps
+        self.progress.set_help("db-build-flow" if build else "db-merge-flow")
+        self.progress.set_steps([(letter, tr(short)) for letter, short, _full in steps])
+
+    def _begin(self, run: BuildRun | MergeRun) -> None:
+        self.set_run_steps(self._op)
         self._prepared = None  # run() 會自己清暫存; 之後要重新檢查才有新的 run
         self._token += 1
         now = self._now()

@@ -398,8 +398,8 @@ doc_chrome = set()  # 說明視窗上「本文與目錄以外」被掃到的文�
 offending = []
 for name in sorted(ui_preview.STATES):
     window, target = ui_preview.open_state(name)
-    if name.startswith(("guide", "changelog")):
-        ui_preview.render_state(name, window, target)  # 說明視窗是 render 型的狀態: 要真的開出來才掃得到
+    if name.startswith(("guide", "changelog", "help-")):
+        ui_preview.render_state(name, window, target)  # render 型的狀態 (說明視窗、說明卡片): 要真的開出來才掃得到
     ui_preview.settle(60)
     painted.clear()
     shown = [top for top in QApplication.topLevelWidgets() if top.isVisible()]  # 前一個畫面關掉的視窗不算

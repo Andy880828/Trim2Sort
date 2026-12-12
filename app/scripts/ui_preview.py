@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PySide6.QtCore import QCoreApplication, QPoint
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
 
 from src.blastdb import (
     BuildResult,
@@ -52,8 +52,6 @@ from src.ui.analysis import AnalysisPage, BarMode, _RunInfo
 from src.ui.database_page import (
     BUILD_STEP_STARTS,
     MERGE_STEP_STARTS,
-    STEP_LABELS_BUILD,
-    STEP_LABELS_MERGE,
     DatabasePage,
     step_for_fraction,
 )
@@ -64,6 +62,7 @@ from src.ui.ngs_page import NgsPage
 from src.ui.page_base import TAB_RESULTS
 from src.ui.sanger_page import SangerPage
 from src.ui.theme import apply_theme
+from src.ui.widgets import HelpButton
 from src.utils import ui_state
 from src.utils.background import PreflightError
 from src.utils.i18n import set_language, tr
@@ -864,9 +863,8 @@ def _db_enter_running(
     base = 1000.0
     now = base + elapsed
     page._now = lambda: now
-    steps = STEP_LABELS_BUILD if op == "build" else STEP_LABELS_MERGE
     starts = BUILD_STEP_STARTS if op == "build" else MERGE_STEP_STARTS
-    page._run_op, page._run_steps = op, steps
+    page.set_run_steps(op)
     page._started, page._last_progress = base, now
     page._fraction, page._text = fraction, text
     page._step = step_for_fraction(fraction, starts)
@@ -874,7 +872,6 @@ def _db_enter_running(
     page._prepared = None
     page._running = True
     page._view = "run"
-    page.progress.set_steps([(letter, tr(short)) for letter, short, _full in steps])
     page.run_summary.set_items(*page._run_summary_items())
     page._update_running()
     page._sync_views()
@@ -952,6 +949,83 @@ def _db_failed(window: MainWindow) -> None:
     )
 
 
+# --- 說明卡片 (區塊標題旁的「?」): 每一則一個狀態, 卡片保持開啟 (i18n 稽核要掃到卡片上的字) ---
+
+
+def _help_pixmap(
+    window: MainWindow, card_id: str, base: QPixmap | None = None, scope: QWidget | None = None
+) -> QPixmap:
+    """點開 card_id 的「?」, 回傳主視窗 (或 base) 加上卡片的合成圖; 卡片留著不關"""
+    settle()  # 畫面擺好後版面還會動一下 (顯示計畫、動畫): 等穩定再點, 卡片才會放在「?」現在的位置
+    root = scope or window
+    buttons = [b for b in root.findChildren(HelpButton) if b.card_id == card_id and b.isVisible()]
+    assert len(buttons) == 1, (
+        f"{card_id}: expected exactly one visible HelpButton, found {len(buttons)}"
+    )
+    button = buttons[0]
+    parent = button.parentWidget()
+    while parent is not None:  # 頁面可捲動時, 先把「?」捲進可見範圍 (和使用者用 Tab 走到它一樣)
+        if isinstance(parent, QScrollArea):
+            parent.ensureWidgetVisible(button)
+            settle(100)
+            break
+        parent = parent.parentWidget()
+    button.click()
+    settle(300)
+    popup = button.popup
+    assert popup is not None and popup.isVisible()
+    shot = base if base is not None else window.grab()
+    offset = popup.mapToGlobal(QPoint(0, 0)) - window.mapToGlobal(QPoint(0, 0))
+    painter = QPainter(shot)
+    painter.drawPixmap(offset, popup.grab())
+    painter.end()
+    return shot
+
+
+def _help_dialog_pixmap(window: MainWindow, card_id: str) -> QPixmap:
+    """設定對話框裡的「?」: 主視窗加對話框加卡片 (對話框與卡片都留著不關)"""
+    dialog = _ngs(window).make_settings_dialog()
+    dialog.show()
+    settle(300)
+    shot = window.grab()
+    offset = dialog.mapToGlobal(QPoint(0, 0)) - window.mapToGlobal(QPoint(0, 0))
+    painter = QPainter(shot)
+    painter.drawPixmap(offset, dialog.grab())
+    painter.end()
+    return _help_pixmap(window, card_id, shot, dialog)
+
+
+# 卡片編號 → 開卡片前要先擺好的畫面 (None: 設定對話框)
+HELP_SCREENS: dict[str, Callable[[MainWindow], None] | None] = {
+    "ngs-samples": _ngs_ready,
+    "ngs-settings": _ngs_ready,
+    "ngs-primer": None,
+    "ngs-tools": None,
+    "ngs-flow": _ngs_running,
+    "results-ngs-table": _results_ngs("all-ok"),
+    "results-ngs-file": _results_ngs("all-ok"),
+    "sanger-samples": _sanger_ready,
+    "sanger-settings": _sanger_ready,
+    "sanger-flow": _sanger_running,
+    "results-sanger-table": _results_sanger("partial"),
+    "results-sanger-file": _results_sanger("partial"),
+    "db-sequences": _db_ready,
+    "db-taxdb": _db_ready,
+    "db-output": _db_ready,
+    "db-plan": _db_ready,
+    "db-merge-sources": _db_merge_ready_state,
+    "db-build-flow": _db_running,
+    "db-merge-flow": _db_merge_running,
+}
+
+
+def _help_state(card_id: str) -> State:
+    screen = HELP_SCREENS[card_id]
+    if screen is None:
+        return State(render=lambda w: _help_dialog_pixmap(w, card_id))
+    return State(apply=screen, render=lambda w: _help_pixmap(w, card_id))
+
+
 # 狀態名稱 → 畫面狀態 (新增狀態時在這裡加一列)
 STATES: dict[str, State] = {
     "default": State(),
@@ -1014,6 +1088,7 @@ STATES: dict[str, State] = {
     "changelog": State(render=lambda w: _doc_pixmap(w, "changelog")),
     "settings": State(render=lambda w: _dialog_pixmap(w, errors=False)),
     "settings-error": State(render=lambda w: _dialog_pixmap(w, errors=True)),
+    **{f"help-{card_id}": _help_state(card_id) for card_id in HELP_SCREENS},
 }
 
 

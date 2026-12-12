@@ -16,7 +16,6 @@ from urllib.parse import unquote
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QColor,
-    QDesktopServices,
     QFontMetrics,
     QKeySequence,
     QPainter,
@@ -48,7 +47,16 @@ from src.ui import doc_markdown, icons, theme, tokens
 from src.ui.doc_markdown import Heading
 from src.ui.paint import text_width
 from src.ui.tokens import RADIUS, SIZE, SPACE, TYPE
-from src.ui.widgets import Button, ButtonKind, IconButton, Segment, label, set_prop, set_role
+from src.ui.widgets import (
+    Button,
+    ButtonKind,
+    IconButton,
+    Segment,
+    label,
+    open_url,
+    set_prop,
+    set_role,
+)
 from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 from src.utils.tools import get_window_title
@@ -70,11 +78,6 @@ class DocSource:
     title: str
     path: Path
     toc_levels: tuple[int, ...]
-
-
-def open_url(url: QUrl) -> bool:
-    """用系統預設程式開啟網址或檔案 (測試會換掉這個函式, 不會真的開啟)"""
-    return QDesktopServices.openUrl(url)
 
 
 def read_document(path: Path) -> str:

@@ -65,11 +65,14 @@ from src.ngs import AnalysisReport, SampleOutcome, SampleStatus, SpeciesShare
 from src.sanger import SangerReport
 from src.ui import fish_lines, icons, paint, theme, tokens
 from src.ui.fish_lines import Rng, Say
+from src.ui.help_cards import RESULTS_FILE, RESULTS_TABLE
+from src.ui.tokens import SPACE
 from src.ui.widgets import (
     Button,
     ButtonKind,
     ElidedLabel,
     GroupCard,
+    HelpButton,
     StatusLine,
     Toast,
     label,
@@ -1305,6 +1308,9 @@ class ResultsView(QWidget):
         row.setSpacing(0)
         self.summary = SummaryBar()
         row.addWidget(self.summary)
+        row.addSpacing(SPACE["sm"])
+        self.table_help = HelpButton(RESULTS_TABLE[self.kind])
+        row.addWidget(self.table_help, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch(1)
         self.suffix_caption = label(tr("樣本名稱共同後綴"), "section")
         self.suffix_value = label("")
@@ -1397,7 +1403,12 @@ class ResultsView(QWidget):
         self.bar_icon = _icon_label("folder")
         self.path_label = PathLabel()
         self.report_host.row.addWidget(self.bar_icon)
-        self.report_host.row.addWidget(self.path_label, 1)
+        # 路徑只佔文字寬度 (放不下才省略), 「?」緊跟在路徑後面, 剩下的空白在最右
+        self.path_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.report_host.row.addWidget(self.path_label)
+        self.file_help = HelpButton(RESULTS_FILE[self.kind])
+        self.report_host.row.addWidget(self.file_help)
+        self.report_host.row.addStretch(1)
         row.addWidget(self.report_host, 1)
         self.copy_button = Button(tr("複製路徑"), ButtonKind.GHOST, "copy")
         self.copy_button.clicked.connect(self._copy_path)

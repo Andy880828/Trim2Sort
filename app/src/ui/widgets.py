@@ -7,6 +7,7 @@ Shared widgets. Look and feel comes from theme.py's QSS through dynamic properti
 from dataclasses import dataclass
 from enum import StrEnum
 import math
+import time
 
 from PySide6.QtCore import (
     QDir,
@@ -14,21 +15,25 @@ from PySide6.QtCore import (
     QMimeData,
     QPoint,
     QPointF,
+    QRect,
     QRectF,
     QSize,
     Qt,
     QTimer,
+    QUrl,
     QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
     QColor,
+    QDesktopServices,
     QDragEnterEvent,
     QDropEvent,
     QEnterEvent,
     QFocusEvent,
     QFontMetrics,
     QFontMetricsF,
+    QHideEvent,
     QKeyEvent,
     QMouseEvent,
     QPainter,
@@ -45,12 +50,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from src.ui import icons, paint, theme, tokens
+from src.ui.help_cards import CARDS as HELP_CARDS
 from src.ui.paint import text_width
 from src.ui.tokens import RADIUS, SIZE, SPACE, TYPE
 from src.utils.i18n import tr
@@ -71,6 +78,14 @@ def set_prop(widget: QWidget, name: str, value: object) -> None:
 def set_role(widget: QWidget, role: str) -> None:
     """設定標籤 / 按鈕的樣式角色 (見 theme.build_qss)"""
     set_prop(widget, "role", role)
+
+
+def open_url(url: QUrl) -> bool:
+    """用系統預設程式開啟網址或檔案 (測試會換掉這個函式, 不會真的開啟)
+
+    說明視窗與說明卡片的連結共用這一個; 跨平台的差異由 Qt 處理。
+    """
+    return QDesktopServices.openUrl(url)
 
 
 def label(text: str, role: str | None = None, wrap: bool = False) -> QLabel:
@@ -118,6 +133,37 @@ def _focus_ring(painter: QPainter, rect: QRectF, radius: float) -> None:
     painter.setPen(QPen(QColor(tokens.INK), SIZE["focus_border"]))
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.drawRoundedRect(rect.adjusted(half, half, -half, -half), radius, radius)
+
+
+def section_label(text: str) -> QLabel:
+    """區段標題 (12/400 faint, 高 16)"""
+    widget = QLabel(text)
+    set_role(widget, "section")
+    widget.setFixedHeight(SIZE["section_h"])
+    return widget
+
+
+class SectionHeader(QWidget):
+    """區段標題列: 標題在左; 有 help_id 時標題右側放說明「?」(點開說明卡片), 高度與 section_label 相同
+
+    「?」只佔標題右側的空位 (標題列高度不變、標題位置不動)。
+    """
+
+    def __init__(
+        self, text: str, help_id: str | None = None, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(SIZE["section_h"])
+        self.trailing = QHBoxLayout(self)
+        self.trailing.setContentsMargins(0, 0, 0, 0)
+        self.trailing.setSpacing(SPACE["xs"])
+        self.title = section_label(text)
+        self.trailing.addWidget(self.title)
+        self.help_button: HelpButton | None = None
+        if help_id is not None:
+            self.help_button = HelpButton(help_id)
+            self.trailing.addWidget(self.help_button)
+        self.trailing.addStretch(1)
 
 
 class Button(QAbstractButton):
@@ -1085,6 +1131,249 @@ class PopupMenu(QWidget):
             tokens.INK if entry.bold else tokens.TEXT_MUTED,
             700 if entry.bold else 400, h=row.height(),
         )  # fmt: skip
+
+
+# --- 說明卡片 ---
+
+
+def place_card(size: QSize, anchor: QRect, bounds: QRect, gap: int) -> tuple[QPoint, int]:
+    """說明卡片本體的位置 (全域座標) 與允許的高度: 優先在 anchor 下方、左緣對齊; 放不下改放上方
+
+    水平夾在 bounds 內。卡片永遠不蓋住 anchor (「?」所在的標題列): 上下都放不下時取空間較大的一側,
+    回傳的高度比 size.height() 小, 呼叫端要把內文改成捲動來符合這個高度。
+    """
+    x = min(anchor.left(), bounds.right() + 1 - gap - size.width())
+    x = max(x, bounds.left() + gap)
+    below = anchor.bottom() + 1 + gap
+    room_below = bounds.bottom() + 1 - gap - below
+    room_above = anchor.top() - gap - (bounds.top() + gap)
+    height = size.height()
+    if height <= room_below:
+        return QPoint(x, below), height
+    if height <= room_above:
+        return QPoint(x, anchor.top() - gap - height), height
+    if room_below >= room_above:
+        return QPoint(x, below), max(room_below, 0)
+    return QPoint(x, bounds.top() + gap), max(room_above, 0)
+
+
+class _LinkButton(Button):
+    """卡片裡的連結: Enter 也能觸發 (一般按鈕只有 Space)"""
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.click()
+        else:
+            super().keyPressEvent(event)
+
+
+class HelpPopup(QWidget):
+    """說明卡片: 標題、內文、0–3 個外部連結; 自訂無框彈出視窗, 外觀沿用選單 (框、底、陰影)
+
+    內容由 help_cards.CARDS 的編號取得。點卡片外、按 Esc 都會關閉 (Qt.Popup 的行為);
+    Esc 關閉時 closed(True), 呼叫端把焦點還給「?」。連結用 open_url 開啟; 開不了時在卡片裡寫出網址。
+    視窗小到放不下整張卡片時, 內文區改成捲動 (標題與連結固定), 卡片仍不超出視窗、不蓋住「?」。
+    """
+
+    closed = Signal(bool)  # 參數: 是否由 Esc 關閉
+    MIN_BODY_H = 48  # 內文捲動區的最小高度
+
+    def __init__(self, card_id: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.card_id = card_id
+        self.setWindowFlags(
+            Qt.WindowType.Popup
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._escaped = False
+        entry = HELP_CARDS[card_id]
+        edge = _MENU_MARGIN + SIZE["help_pad"]
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(edge, edge, edge, edge)
+        self._layout.setSpacing(SPACE["sm"])
+        self.title_label = QLabel(tr(entry.title))
+        set_role(self.title_label, "title")
+        self.body_label = QLabel(tr(entry.body))
+        self.body_label.setWordWrap(True)
+        self.body_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.body_label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        self.body_scroll = QScrollArea()
+        self.body_scroll.setWidgetResizable(True)
+        self.body_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.body_scroll.setStyleSheet(
+            "QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+        self.body_scroll.setWidget(self.body_label)
+        self._layout.addWidget(self.title_label)
+        self._layout.addWidget(self.body_scroll)
+        self.link_buttons: list[Button] = []
+        for link in entry.links:
+            button = _LinkButton(tr(link.label), ButtonKind.LINK)
+            button.clicked.connect(lambda _checked=False, url=link.url: self._open(url))
+            self._layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+            self.link_buttons.append(button)
+        self.error_label = QLabel("")
+        self.error_label.setWordWrap(True)
+        self.error_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        set_role(self.error_label, "error")
+        self.error_label.hide()
+        self._layout.addWidget(self.error_label)
+        self._sync_size()
+
+    def body_size(self) -> QSize:
+        """卡片本體 (含框, 不含陰影留邊) 的大小"""
+        return QSize(self.width() - 2 * _MENU_MARGIN, self.height() - 2 * _MENU_MARGIN)
+
+    def _sync_size(self, max_height: int | None = None) -> None:
+        """寬度固定、高度依內容; max_height (本體高) 給了且內容放不下時縮短內文捲動區"""
+        width = SIZE["help_w"] + 2 * _MENU_MARGIN
+        self.setFixedWidth(width)
+        inner = SIZE["help_w"] - 2 * SIZE["help_pad"]
+        natural = self.body_label.heightForWidth(inner)
+        self.body_scroll.setFixedHeight(natural)
+        total = self._layout_height(width)
+        if max_height is not None and total - 2 * _MENU_MARGIN > max_height:
+            excess = total - 2 * _MENU_MARGIN - max_height
+            self.body_scroll.setFixedHeight(max(self.MIN_BODY_H, natural - excess))
+            total = self._layout_height(width)
+        self.setFixedHeight(total)
+
+    def _layout_height(self, width: int) -> int:
+        """版面在這個寬度下的高度 (沒有元件需要「高度隨寬度」時 totalHeightForWidth 回 -1)"""
+        height = self._layout.totalHeightForWidth(width)
+        return height if height >= 0 else self._layout.sizeHint().height()
+
+    def _open(self, url: str) -> None:
+        if open_url(QUrl(url)):
+            self.close()
+            return
+        self.error_label.setText(tr("無法開啟瀏覽器，網址：{url}", url=url))
+        self.error_label.show()
+        self._sync_size()
+
+    def popup(self, anchor: QWidget) -> None:
+        """顯示在 anchor (「?」鈕) 旁; 以最外層主視窗的範圍為界"""
+        outer = anchor.window()
+        while (parent := outer.parentWidget()) is not None:
+            outer = parent.window()
+        bounds = QRect(outer.mapToGlobal(QPoint(0, 0)), outer.size())
+        anchor_rect = QRect(anchor.mapToGlobal(QPoint(0, 0)), anchor.size())
+        # 字型與樣式要等 polish 後才定案: 先套用再量高度, 否則放上方時算出的位置會偏
+        self.ensurePolished()
+        for child in self.findChildren(QWidget):
+            child.ensurePolished()
+        self._escaped = False
+        self._place(anchor_rect, bounds)
+        self.show()
+        self._place(anchor_rect, bounds)  # 顯示後的實際版面可能與顯示前不同, 再放一次
+        self.setFocus(Qt.FocusReason.PopupFocusReason)
+
+    def _place(self, anchor_rect: QRect, bounds: QRect) -> None:
+        self._sync_size()
+        spot, allowed = place_card(self.body_size(), anchor_rect, bounds, SIZE["menu_gap"])
+        if allowed < self.body_size().height():
+            self._sync_size(allowed)
+        self.move(spot - QPoint(_MENU_MARGIN, _MENU_MARGIN))
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self._escaped = True
+            self.close()
+        else:
+            super().keyPressEvent(event)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        super().hideEvent(event)
+        self.closed.emit(self._escaped)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        body = self.body_size()
+        rect = QRectF(_MENU_MARGIN, _MENU_MARGIN, body.width(), body.height())
+        paint.soft_shadow(
+            painter, rect.x(), rect.y(), rect.width(), rect.height(),
+            RADIUS["menu"], tokens.SHADOW["menu"],
+        )  # fmt: skip
+        painter.setPen(QPen(QColor(tokens.MENU_EDGE), 1))
+        painter.setBrush(QColor(tokens.RAISED))
+        painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS["menu"], RADIUS["menu"])
+
+
+class HelpButton(QAbstractButton):
+    """區塊標題旁的「?」: 16x16 純圖示鈕, 平時淡 (TEXT_FAINT), hover 或卡片開著時 TEXT_MUTED; 點擊開關說明卡片
+
+    同時只會有一張卡片開著 (Qt.Popup 的行為)。卡片開著時再點「?」是關閉: 這一下點擊同時是
+    「點卡片外」(關閉) 與按鈕自己的點擊, 所以剛被關閉的 CLOSE_GRACE 秒內的按下不重開。
+    """
+
+    CLOSE_GRACE = 0.3
+
+    def __init__(self, card_id: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        if card_id not in HELP_CARDS:
+            raise KeyError(f"unknown help card: {card_id!r}")
+        self.card_id = card_id
+        self.popup: HelpPopup | None = None
+        self._closed_at = float("-inf")
+        self._swallow = False
+        name = tr(HELP_CARDS[card_id].title)
+        # 沒有 tooltip: 懸停提示只留三種 (被省略的文字、純圖示鈕、物種欄「+n」), 說明卡片是點擊式的; 名稱只給無障礙
+        self.setAccessibleName(tr("說明：{title}", title=name))
+        self.setFixedSize(SIZE["help_btn"], SIZE["help_btn"])
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.clicked.connect(self._on_clicked)
+
+    def is_open(self) -> bool:
+        return self.popup is not None and self.popup.isVisible()
+
+    def _on_clicked(self) -> None:
+        if self._swallow:
+            return
+        if self.is_open():
+            assert self.popup is not None
+            self.popup.close()
+            return
+        if self.popup is None:
+            self.popup = HelpPopup(self.card_id, self.window())
+            self.popup.closed.connect(self._on_closed)
+        self.popup.popup(self)
+        self.update()
+
+    def _on_closed(self, escaped: bool) -> None:
+        self._closed_at = time.monotonic()
+        if escaped:
+            self.setFocus(Qt.FocusReason.PopupFocusReason)
+        self.update()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        self._swallow = time.monotonic() - self._closed_at < self.CLOSE_GRACE
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        super().mouseReleaseEvent(event)  # clicked 在這裡送出
+        self._swallow = False
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.click()
+        else:
+            super().keyPressEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = tokens.TEXT_MUTED if self.underMouse() or self.is_open() else tokens.TEXT_FAINT
+        offset = (SIZE["help_btn"] - SIZE["help_icon"]) / 2
+        icons.paint(painter, "help", offset, offset, SIZE["help_icon"], color)
+        if self.hasFocus():
+            _focus_ring(painter, QRectF(self.rect()), RADIUS["button"])
 
 
 # 動作列文字片段的樣式 → (顏色, 字重) (唯一決定點)

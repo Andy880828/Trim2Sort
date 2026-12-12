@@ -46,6 +46,9 @@ class SangerPage(AnalysisPage):
 
     mode_key = "sanger"
     results_kind = "sanger"
+    help_samples = "sanger-samples"
+    help_settings = "sanger-settings"
+    help_flow = "sanger-flow"
 
     def __init__(self, shell: Shell, parent: QWidget | None = None) -> None:
         super().__init__(shell, parent)

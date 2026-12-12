@@ -90,7 +90,7 @@ PAGES: dict[str, str] = {
     # 設定對話框
     "Primer 與門檻": "Primers and thresholds",
     "Primer 組合": "Primer set",
-    "自第一個低於此品質的鹼基截斷": "Truncate at the first base below this quality",
+    "從第一個品質等於或低於此值的鹼基起截斷": "Truncate at the first base at or below this quality",
     "bp，較短的序列捨棄": "bp; shorter sequences are discarded",
     "自動偵測": "Auto-detected",
     "手動指定": "Set manually",

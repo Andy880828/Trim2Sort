@@ -235,6 +235,10 @@ SIZE = {
     "menu_sep_h": 9,
     "menu_note_h": 24,
     "menu_gap": 4,  # 選單與觸發鈕的間距
+    "help_w": 340,  # 說明卡片本體寬
+    "help_pad": 16,  # 說明卡片內距
+    "help_btn": 16,  # 區塊標題旁的「?」鈕邊長 (= section_h, 不撐高標題列)
+    "help_icon": 14,  # 「?」圖示邊長
     # 里程碑與每樣本進度
     "badge_d": 20,
     "cell_h": 6,

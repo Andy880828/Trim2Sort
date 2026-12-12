@@ -104,6 +104,9 @@ class NgsPage(AnalysisPage):
 
     mode_key = "ngs"
     results_kind = "ngs"
+    help_samples = "ngs-samples"
+    help_settings = "ngs-settings"
+    help_flow = "ngs-flow"
     clickable_params = True
     per_sample = True
 

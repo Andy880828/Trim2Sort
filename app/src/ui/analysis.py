@@ -48,7 +48,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QSizePolicy,
     QSpacerItem,
     QStackedWidget,
@@ -78,14 +77,16 @@ from src.ui.widgets import (
     Button,
     ButtonKind,
     GroupCard,
+    HelpButton,
     PathField,
     PopupMenu,
+    SectionHeader,
     StatusLine,
     Toast,
     dropped_folder,
     dropped_path,
     label,
-    set_role,
+    section_label,
 )
 from src.ui.worker import TaskRunner
 from src.utils import ui_state
@@ -824,7 +825,30 @@ class ProgressPanel(GroupCard):
         self._breath.setEasingCurve(theme.IN_OUT_SINE)
         self._breath.setLoopCount(-1)
         self._breath.valueChanged.connect(self._on_breath)
+        self.help_button: HelpButton | None = None
         self.set_per_sample(True)
+
+    def set_help(self, card_id: str | None) -> None:
+        """標題列右端的說明「?」(流程說明); None 是不放。位置在面板自己的空白處, 不影響其他內容"""
+        if self.help_button is not None:
+            self.help_button.deleteLater()
+            self.help_button = None
+        if card_id is not None:
+            self.help_button = HelpButton(card_id, self)
+            self._place_help()
+            self.help_button.show()
+
+    def _place_help(self) -> None:
+        if self.help_button is None:
+            return
+        size = SIZE["help_btn"]
+        x = self.width() - SIZE["progress_pad"] - size
+        y = SIZE["progress_title_y"] + (SIZE["row_title_lh"] - size) // 2
+        self.help_button.move(x, y)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._place_help()
 
     def set_per_sample(self, per_sample: bool) -> None:
         self.per_sample = per_sample
@@ -1156,34 +1180,16 @@ class StepInfo:
     title: str
 
 
-def section_label(text: str) -> QLabel:
-    """區段標題 (12/400 faint, 高 16)"""
-    widget = QLabel(text)
-    set_role(widget, "section")
-    widget.setFixedHeight(SIZE["section_h"])
-    return widget
-
-
-class SectionHeader(QWidget):
-    """區段標題列: 標題在左, 右側留給之後的小圖示按鈕 (說明「?」; 加進 trailing 即可), 高度與 section_label 相同"""
-
-    def __init__(self, text: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setFixedHeight(SIZE["section_h"])
-        self.trailing = QHBoxLayout(self)
-        self.trailing.setContentsMargins(0, 0, 0, 0)
-        self.trailing.setSpacing(SPACE["sm"])
-        self.title = section_label(text)
-        self.trailing.addWidget(self.title)
-        self.trailing.addStretch(1)
-
-
 class AnalysisPage(AnalysisPageBase):
     """NGS / Sanger 共用的分析頁骨架 (分析分頁的表單與進度、結果分頁、底部列、開始與結束流程)"""
 
     results_kind: ClassVar[str] = ""
     clickable_params: ClassVar[bool] = False  # 參數列是否能開設定 (NGS 才有)
     per_sample: ClassVar[bool] = False  # 進度回報是否含每樣本進度 (NGS 才有)
+    # 說明卡片的編號 (help_cards.CARDS): 「樣本與資料庫」「分析設定」標題旁與進度面板的「?」
+    help_samples: ClassVar[str] = ""
+    help_settings: ClassVar[str] = ""
+    help_flow: ClassVar[str] = ""
 
     def __init__(self, shell: Shell, parent: QWidget | None = None) -> None:
         super().__init__(shell, parent)
@@ -1218,7 +1224,7 @@ class AnalysisPage(AnalysisPageBase):
         form = QVBoxLayout(self.form_view)
         form.setContentsMargins(0, SIZE["block_gap"], 0, SIZE["block_gap"])
         form.setSpacing(0)
-        form.addWidget(section_label(tr("樣本與資料庫")))
+        form.addWidget(SectionHeader(tr("樣本與資料庫"), self.help_samples or None))
         form.addSpacing(SIZE["section_gap"])
         self.database_row = self.build_database_row()
         self.samples_row = StepRow(2, tr("樣本資料夾"))
@@ -1228,7 +1234,7 @@ class AnalysisPage(AnalysisPageBase):
             self.inputs_card.add_row(row)
         form.addWidget(self.inputs_card)
         self._add_gap(form)
-        form.addWidget(section_label(tr("分析設定")))
+        form.addWidget(SectionHeader(tr("分析設定"), self.help_settings or None))
         form.addSpacing(SIZE["section_gap"])
         self.settings_card = GroupCard()
         self.params_row = ParamRow(tr("參數"), "sliders", self.clickable_params)
@@ -1247,6 +1253,7 @@ class AnalysisPage(AnalysisPageBase):
         run.setSpacing(0)
         self.progress = ProgressPanel()
         self.progress.set_per_sample(self.per_sample)
+        self.progress.set_help(self.help_flow or None)
         self.progress.set_steps([(step.letter, step.short) for step in self._steps])
         run.addWidget(self.progress)
         self._add_gap(run)

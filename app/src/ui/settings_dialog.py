@@ -29,7 +29,16 @@ from PySide6.QtWidgets import (
 from src.ngs import NGS_TOOLS, NGSConfig, validate_config_values
 from src.ui import icons, paint, tokens
 from src.ui.tokens import RADIUS, SIZE, SPACE
-from src.ui.widgets import Button, ButtonKind, GroupCard, IconButton, PathField, set_prop, set_role
+from src.ui.widgets import (
+    Button,
+    ButtonKind,
+    GroupCard,
+    IconButton,
+    PathField,
+    SectionHeader,
+    set_prop,
+    set_role,
+)
 from src.utils.i18n import tr
 
 # primer_mode 的值 (NGSConfig.primer_mode): 內建 Primer 與自訂
@@ -237,18 +246,18 @@ class SettingsDialog(QDialog):
             "forward": _FieldRow(tr("正向 Primer"), self.forward_edit),
             "reverse": _FieldRow(tr("反向 Primer"), self.reverse_edit),
             "quality": _FieldRow(
-                tr("品質門檻"), self.quality_edit, tr("自第一個低於此品質的鹼基截斷")
+                tr("品質門檻"), self.quality_edit, tr("從第一個品質等於或低於此值的鹼基起截斷")
             ),
             "length": _FieldRow(tr("長度門檻"), self.length_edit, tr("bp，較短的序列捨棄")),
         }
-        root.addWidget(self._section(tr("Primer 與門檻")))
+        root.addWidget(SectionHeader(tr("Primer 與門檻"), "ngs-primer"))
         root.addSpacing(SIZE["section_gap"])
         card = GroupCard()
         for row in self.rows.values():
             card.add_row(row)
         root.addWidget(card)
         root.addSpacing(SIZE["dialog_group_gap"])
-        root.addWidget(self._section(tr("工具")))
+        root.addWidget(SectionHeader(tr("工具"), "ngs-tools"))
         root.addSpacing(SIZE["section_gap"])
         tools = GroupCard()
         self.tool_fields: dict[str, PathField] = {}
@@ -286,12 +295,6 @@ class SettingsDialog(QDialog):
         self.set_values(current)
 
     # --- 建構輔助 ---
-
-    def _section(self, text: str) -> QLabel:
-        widget = QLabel(text)
-        set_role(widget, "section")
-        widget.setFixedHeight(SIZE["section_h"])
-        return widget
 
     def _primer_edit(self) -> QLineEdit:
         edit = QLineEdit()
