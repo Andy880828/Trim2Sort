@@ -7,6 +7,7 @@ Chinese source string → English translation.
 """
 
 from src.utils.translations.app import APP
+from src.utils.translations.blastdb import BLASTDB
 from src.utils.translations.core import CORE
 from src.utils.translations.fish import FISH
 from src.utils.translations.ngs import NGS
@@ -22,6 +23,7 @@ MODULES: dict[str, dict[str, str]] = {
     "pages": PAGES,
     "results": RESULTS,
     "fish": FISH,
+    "blastdb": BLASTDB,
 }
 
 EN: dict[str, str] = {}

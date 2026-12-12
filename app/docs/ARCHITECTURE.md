@@ -23,7 +23,7 @@
 | 位置 | 屬於誰 |
 | --- | --- |
 | 根目錄 | 使用者：啟動檔（`.bat`、`.command`、`.sh`）、`README.md`、`ref/`（對照表與補充表）、自備的 `db-12S/`、`db-CO1/` |
-| `app/src/` | 分析流程（`ngs.py`、`sanger.py`）、介面（`ui/`）、共用工具（`utils/`） |
+| `app/src/` | 分析流程（`ngs.py`、`sanger.py`）、建庫與合併資料庫（`blastdb.py`）、介面（`ui/`）、共用工具（`utils/`） |
 | `app/scripts/` | 不在介面裡的工具：更新對照表、建庫、截圖、資料夾轉換 |
 | `app/static/` | 圖示、標誌、蝦虎圖、Sanger 的 Primer 檔 |
 | `app/dependencies/` | 外部工具清單 `tools.toml`；執行檔啟動時下載，不進 git |
@@ -50,6 +50,20 @@
   整個流程中斷才改顯示錯誤面板。
 - **BLAST 預讀**：`warm_database` 只讀檔案、不啟動外部程式；資料庫大於實體記憶體的 `WARM_MEMORY_RATIO`（0.5）時略過，
   取不到記憶體大小時照常預讀。
+
+## 建庫與合併（`src/blastdb.py`）
+
+建庫與合併屬於「資料庫製作」，是獨立於 NGS／Sanger 的功能領域，所以有自己的模組；`scripts/make_blastndb_helper.py` 只剩命令列參數與結束碼。
+寫法與 NGS 相同：`prepare_build()`／`prepare_merge()` 檢查通過才回傳可執行的物件（`BuildRun`／`MergeRun`），`.summary` 是開始前要給使用者看的「將要做什麼」，`.run()` 才動檔案。
+
+- **檢查逐欄位回報**：丟出 `DatabasePreflightError`（`PreflightError` 的子類別），`problems` 列出每個欄位的所有問題，各欄位獨立檢查、不會只報第一個。
+  輸出資料夾已有同名資料庫是 `code="exists"`，由介面問使用者，同意後以 `allow_overwrite=True` 重新檢查；程式不會自己覆蓋。
+- **每條序列都要有 taxid**：先查序列對照表、再查 accession2taxid；對不到的全部列出並拒絕建庫（`run()` 丟出 `code="unmapped"`），不默默丟掉。
+  只有命令列腳本傳 `allow_unmapped=True` 維持舊行為（警告並建庫）。
+- **失敗與取消不留半成品**：建庫先在輸出資料夾內的暫存資料夾完成，成功才換進輸出資料夾；合併失敗或取消會刪掉這次複製進來的檔案。
+  取消能中斷 accession2taxid 的讀取、檔案複製與外部命令（`run_command(cancel=...)` 會終止子進程）。
+- **taxdb**：檢查階段就解開並確認可讀（序列對照表的 taxid 要靠它反查學名），暫存在系統暫存資料夾；`BuildRun.discard()` 清掉。
+- 工具：建庫用 `makeblastdb`、合併用 `blastdb_aliastool`，路徑一律經 `utils/tools.py`。
 
 ## 唯一決定點
 
@@ -100,6 +114,7 @@
 | `test_ngs_flow.py`、`test_sanger_flow.py` | 配對、輸出檔名、逐樣本結果、結果表：會讓結果悄悄出錯的地方 |
 | `test_pipeline.py` | 實際發生過的流程錯誤的回歸測試 |
 | `test_tools.py` | 工具下載、雜湊、斷線續傳、查找順序、版本標示 |
+| `test_blastdb.py` | 建庫與合併：序列對照表、對不到 taxid 全部列出、已存在由呼叫端決定、取消與失敗不留半成品、來源檢查 |
 | `test_update_ref.py` | 對照表更新的每一條合併規則 |
 | `test_release.py` | 版本號、更新日誌最上面一筆、`uv.lock` 一致；只追蹤一份對照表 |
 | `test_launcher.py` | `.bat` 的格式與 `git pull` 位移、`.sh`／`.command` 的換行與執行位元、舊版資料夾轉換 |

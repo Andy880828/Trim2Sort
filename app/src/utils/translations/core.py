@@ -113,7 +113,7 @@ CORE: dict[str, str] = {
     "找不到": "not found",
     "    來源：{origin}": "    Source: {origin}",
     "    路徑：{path}": "    Path: {path}",
-    "[分析參數]": "[Analysis parameters]",
+    "[參數]": "[Parameters]",
     "Trim2Sort 外部工具下載與檢查": "Trim2Sort external tool download and check",
     "只檢查，不下載": "Check only, do not download",
     "{count} 個工具無法使用：{names}": "{count} tool(s) unavailable: {names}",
@@ -227,13 +227,8 @@ CORE: dict[str, str] = {
     ),
     "資料庫名稱 (title)": "Database name (title)",
     "開始建置 BLAST 核酸資料庫": "Starting to build the BLAST nucleotide database",
-    "=== 步驟 0：檢查 FASTA 標頭 ===": "=== Step 0: Checking FASTA headers ===",
     "FASTA 共 {count} 條序列": "The FASTA has {count} sequences",
     "發現嵌套的 tar.gz 檔案，進行第二層解壓縮": "Found a nested tar.gz file, extracting the second level",
-    "資料庫建置成功，找到 .ndb 和 .ntf 檔案": "Database built successfully, found .ndb and .ntf files",
-    "資料庫建置失敗，缺少必要檔案：.ndb={has_ndb}，.ntf={has_ntf}": (
-        "Database build failed, required files are missing: .ndb={has_ndb}, .ntf={has_ntf}"
-    ),
     "查不到 taxid": "taxid not found",
     "建置含 taxid 的 BLAST 核酸資料庫": "Build a BLAST nucleotide database with taxids",
     "序列 FASTA 檔案路徑": "Sequence FASTA file path",
@@ -244,9 +239,6 @@ CORE: dict[str, str] = {
     "資料庫名稱（同時作為輸出檔名）": "Database name (also used as the output file name)",
     "輸出資料夾": "Output folder",
     "nucl_gb.accession2taxid.gz 路徑": "Path of nucl_gb.accession2taxid.gz",
-    "accession2taxid_path 不存在：{path}": "accession2taxid_path does not exist: {path}",
-    "sequence_fasta_path 不存在：{path}": "sequence_fasta_path does not exist: {path}",
-    "taxdb_path 不存在：{path}": "taxdb_path does not exist: {path}",
     (
         "{count} 條序列的 ID 超過 {limit} 字元，makeblastdb -parse_seqids 會拒絕建庫。"
         "第一筆：{first}... 請先把標頭改成單一 accession 再建庫。"
@@ -259,20 +251,10 @@ CORE: dict[str, str] = {
         "{count} sequence headers contain multiple accessions (joined by ;); "
         "one accession will be used as the ID when building the database"
     ),
-    "=== 步驟 1：解壓縮 taxdb ===": "=== Step 1: Extracting taxdb ===",
-    "=== 步驟 2：建立 taxid 對照表 ===": "=== Step 2: Building the taxid map ===",
     "=== 步驟 3：建立資料庫 ===": "=== Step 3: Building the database ===",
     "執行命令：{command}": "Running command: {command}",
     "執行目錄：{path}": "Working directory: {path}",
-    "資料庫建置命令執行完成": "Database build command finished",
-    "=== 步驟 4：確認建庫成功 ===": "=== Step 4: Verifying the database ===",
-    "刪除臨時目錄": "Deleting the temporary folder",
-    "已刪除臨時目錄：{path}": "Temporary folder deleted: {path}",
-    "BLAST 核酸資料庫建置流程完成": "BLAST nucleotide database build finished",
     "第二層解壓縮完成：{path}": "Second-level extraction complete: {path}",
-    "taxdb.bti 格式不符，清單中不會有物種名：{path}": (
-        "taxdb.bti format mismatch, the list will have no species names: {path}"
-    ),
     "讀取 taxdb 失敗，清單中不會有物種名：{error}": (
         "Failed to read taxdb, the list will have no species names: {error}"
     ),
@@ -282,11 +264,6 @@ CORE: dict[str, str] = {
     "所有 accession": "All accessions",
     "各 accession 的物種": "Species of each accession",
     "找不到 nucl_gb.accession2taxid.gz：{path}": "nucl_gb.accession2taxid.gz not found: {path}",
-    ("{count} 條序列的 ID 在 accession2taxid 中查不到 taxid（物種名會是 N/A），清單見 {path}"): (
-        "{count} sequence IDs have no taxid in accession2taxid (species name will be N/A); "
-        "see the list at {path}"
-    ),
-    "=== 步驟 2b：整理多重 accession 標頭 ===": "=== Step 2b: Normalizing multi-accession headers ===",
     (
         "已改寫 {normalized} 條標頭：其中 {not_first} 條的第一個 accession 不能用"
         "（沒有 taxid 或已被使用）而改用後面的，{unmapped} 條所有 accession 都查不到 taxid"
@@ -296,16 +273,12 @@ CORE: dict[str, str] = {
         "(no taxid or already in use) and used a later one; "
         "{unmapped} have no taxid for any accession (species name will be N/A)"
     ),
-    "資料庫建置失敗，保留臨時目錄以供檢查": (
-        "Database build failed, keeping the temporary folder for inspection"
-    ),
     "建庫過程中發生錯誤": "An error occurred while building the database",
     "標頭 {header} 的所有 accession 都已被其他序列使用，無法挑出代表 ID": (
         "All accessions in header {header} are already used by other sequences; "
         "cannot pick a representative ID"
     ),
     "查不到名稱": "name not found",
-    "預期的檔案不存在：{path}": "Expected file does not exist: {path}",
     (
         "{count} 條序列對應到多個物種（不同物種的序列完全相同），"
         "BLAST 只會報出其中一個；清單見 {path}"

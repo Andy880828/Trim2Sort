@@ -1150,7 +1150,7 @@ def write_versions_file(
         *_tool_lines(statuses),
     ]
     if parameters:
-        lines += ["", tr("[分析參數]")]
+        lines += ["", tr("[參數]")]
         lines.extend(f"{key}: {value}" for key, value in parameters.items())
     output_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     logger.info(tr("已寫入版本記錄：{path}", path=output_file))

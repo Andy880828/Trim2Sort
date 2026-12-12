@@ -57,8 +57,17 @@ version_args = ["-version"]
 version_regex = 'makeblastdb:\s*(\S+)'
 install_hint = "BLAST+ 會自動下載到 dependencies/；也可用環境變數 TRIM2SORT_MAKEBLASTDB 指定自備的執行檔。"
 
-# 只安裝實際用到的 blastn、makeblastdb (Windows 另加 blastn 執行時需要的 nghttp2.dll)
-# (實測: Windows 少了 nghttp2.dll blastn 無法啟動; makeblastdb 不需要額外 dll)
+[tools.blastdb_aliastool]
+source = "download"
+package = "blast"
+env = "TRIM2SORT_BLASTDB_ALIASTOOL"
+names = ["blastdb_aliastool"]
+version_args = ["-version"]
+version_regex = 'blastdb_aliastool:\s*(\S+)'
+install_hint = "BLAST+ 會自動下載到 dependencies/；也可用環境變數 TRIM2SORT_BLASTDB_ALIASTOOL 指定自備的執行檔。"
+
+# 只安裝實際用到的 blastn、makeblastdb、blastdb_aliastool (Windows 另加 blastn 執行時需要的 nghttp2.dll)
+# (實測: Windows 少了 nghttp2.dll blastn 無法啟動; makeblastdb 與 blastdb_aliastool 不需要額外 dll)
 # Linux / macOS 版是 NCBI 官方的 tar.gz (macOS 另有 universal 版, 這裡分別用 x64 與 aarch64 的, 檔案較小)。
 [packages.blast]
 version = "2.17.0"
@@ -70,6 +79,7 @@ format = "tar.gz"
 files = [
     { member = "ncbi-blast-2.17.0+/bin/blastn.exe", dest = "blast+/bin/blastn.exe", sha256 = "edb4642391bc47f4bb791dabf8a125779795070c32c8c888098e4cd6294265b8", tool = "blastn" },
     { member = "ncbi-blast-2.17.0+/bin/makeblastdb.exe", dest = "blast+/bin/makeblastdb.exe", sha256 = "7f98495406ff48f1c7e723a067e3d0e682e42df3700fab45494f952e522ca160", tool = "makeblastdb" },
+    { member = "ncbi-blast-2.17.0+/bin/blastdb_aliastool.exe", dest = "blast+/bin/blastdb_aliastool.exe", sha256 = "e54c8c916695635ed670c486757087913ff4c7b2b1f8a9d4034d4659b65dcf5a", tool = "blastdb_aliastool" },
     { member = "ncbi-blast-2.17.0+/bin/nghttp2.dll", dest = "blast+/bin/nghttp2.dll", sha256 = "3b4f8fa83d98cbcf7d74c67cddde615950c85dbea0b937ca425b35dd084d596d" },
 ]
 
@@ -80,6 +90,7 @@ format = "tar.gz"
 files = [
     { member = "ncbi-blast-2.17.0+/bin/blastn", dest = "blast+/bin/blastn", sha256 = "33b64bc67d3149cee2459b2f7766b363323df632cf12c099546de00aea9698b5", tool = "blastn" },
     { member = "ncbi-blast-2.17.0+/bin/makeblastdb", dest = "blast+/bin/makeblastdb", sha256 = "c1ffdcf6f15d1d8d75377cc9f37afa42bc9fa06678903bad77c2641e60778fce", tool = "makeblastdb" },
+    { member = "ncbi-blast-2.17.0+/bin/blastdb_aliastool", dest = "blast+/bin/blastdb_aliastool", sha256 = "71c9fa9760f4215b714e762a230486e7ae739c8a363396dd00a4bbb0329f2524", tool = "blastdb_aliastool" },
 ]
 
 [packages.blast.platforms.linux-arm64]
@@ -89,6 +100,7 @@ format = "tar.gz"
 files = [
     { member = "ncbi-blast-2.17.0+/bin/blastn", dest = "blast+/bin/blastn", sha256 = "9f1c33765bd35136625088e204945e332afd524d49b2eb57439478fd09b2ba34", tool = "blastn" },
     { member = "ncbi-blast-2.17.0+/bin/makeblastdb", dest = "blast+/bin/makeblastdb", sha256 = "0dd7ef79f751d454d89565fbdbca5abd54528ed66859801654c7d7a9ca4ac40e", tool = "makeblastdb" },
+    { member = "ncbi-blast-2.17.0+/bin/blastdb_aliastool", dest = "blast+/bin/blastdb_aliastool", sha256 = "60bf7f9df31917f14b4cdf06aa381e88ecbda676884f38e719c9d65d4fc86166", tool = "blastdb_aliastool" },
 ]
 
 [packages.blast.platforms.macos-arm64]
@@ -98,6 +110,7 @@ format = "tar.gz"
 files = [
     { member = "ncbi-blast-2.17.0+/bin/blastn", dest = "blast+/bin/blastn", sha256 = "f82ab4919beb806745d6dce427001316af8cbda9edab7163af4d5b7ec930a7da", tool = "blastn" },
     { member = "ncbi-blast-2.17.0+/bin/makeblastdb", dest = "blast+/bin/makeblastdb", sha256 = "e60ccf70a6814e7398d68583855f7af9cddbc6c2c30d096b49e944c06a4e9f9e", tool = "makeblastdb" },
+    { member = "ncbi-blast-2.17.0+/bin/blastdb_aliastool", dest = "blast+/bin/blastdb_aliastool", sha256 = "67beca7776b9cdd99d8db15a6b019048107f5a16690523453efaeb578a5925c7", tool = "blastdb_aliastool" },
 ]
 
 [packages.blast.platforms.macos-x64]
@@ -107,6 +120,7 @@ format = "tar.gz"
 files = [
     { member = "ncbi-blast-2.17.0+/bin/blastn", dest = "blast+/bin/blastn", sha256 = "86f9f64b956b7e64246057ba51f3b5ff38bee8917d05612768dee94c4eba6186", tool = "blastn" },
     { member = "ncbi-blast-2.17.0+/bin/makeblastdb", dest = "blast+/bin/makeblastdb", sha256 = "5ed589512f56b633fb6daf7a87591723cac03becf6c86b7467b259068feccb1c", tool = "makeblastdb" },
+    { member = "ncbi-blast-2.17.0+/bin/blastdb_aliastool", dest = "blast+/bin/blastdb_aliastool", sha256 = "1506eaf67745a7151e77dd2a806d2605574868131f37bb683b21b0297f2a2eb6", tool = "blastdb_aliastool" },
 ]
 
 # Windows 的壓縮檔內另有 zlib1.dll / libbz2.dll, 只在讀取 .gz / .bz2 輸入時需要;

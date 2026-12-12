@@ -89,7 +89,13 @@ def test_real_registry_is_consistent() -> None:
     """dependencies/tools.toml 能被解析, 且每個下載工具都指向存在的套件檔案"""
     tools.load_registry.cache_clear()
     registry = tools.load_registry()
-    assert set(registry.tools) == {"cutadapt", "vsearch", "blastn", "makeblastdb"}
+    assert set(registry.tools) == {
+        "cutadapt",
+        "vsearch",
+        "blastn",
+        "makeblastdb",
+        "blastdb_aliastool",
+    }
     for package in registry.packages.values():
         assert package.url.startswith("https://")
         assert len(package.sha256) == 64
@@ -128,6 +134,7 @@ def test_real_registry_windows_keeps_exe_paths() -> None:
         registry = tools.parse_registry(tomllib.load(f), "win-x64")
     assert registry.tools["vsearch"].path == "vsearch/vsearch.exe"
     assert registry.tools["blastn"].path == "blast+/bin/blastn.exe"
+    assert registry.tools["blastdb_aliastool"].path == "blast+/bin/blastdb_aliastool.exe"
 
 
 # ---------- 平台選擇 ----------

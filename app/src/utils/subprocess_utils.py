@@ -6,7 +6,9 @@ Subprocess execution utility module.
 import os
 from pathlib import Path
 import subprocess
+import threading
 
+from src.utils.background import TaskCancelled
 from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
 
@@ -22,6 +24,7 @@ def run_command(
     cwd: Path | str | None = None,
     check: bool = True,
     capture_output: bool = True,
+    cancel: threading.Event | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """執行外部命令 (處理編碼問題)
 
@@ -32,12 +35,15 @@ def run_command(
         cwd (Path | str | None): 工作目錄 / Working directory.
         check (bool): 是否在命令失敗時拋出異常 / Whether to raise exception on command failure.
         capture_output (bool): 是否捕獲輸出 / Whether to capture output.
+        cancel (threading.Event | None): 給了就會邊等邊檢查, 被 set 時終止子進程並丟出 TaskCancelled;
+            不給則與原本相同 (等到命令結束) / When set during the run, kill the process and raise TaskCancelled.
 
     Returns:
         subprocess.CompletedProcess[str]: 命令執行結果 / Command execution result.
 
     Raises:
         subprocess.CalledProcessError: 當 check=True 且命令失敗時 / When check=True and command fails.
+        TaskCancelled: cancel 在命令執行中被 set / cancel was set while the command was running.
     """
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
@@ -47,17 +53,20 @@ def run_command(
         cwd = str(cwd)
 
     try:
-        result = subprocess.run(
-            cmd,
-            check=check,
-            capture_output=capture_output,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=cwd,
-            env=env,
-        )
-        return result
+        if cancel is None:
+            return subprocess.run(
+                cmd,
+                check=check,
+                capture_output=capture_output,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=cwd,
+                env=env,
+            )
+        return _run_cancellable(cmd, cwd, check, capture_output, env, cancel)
+    except TaskCancelled:
+        raise
     except subprocess.CalledProcessError as e:
         error_msg = e.stderr if hasattr(e, "stderr") and e.stderr else str(e)
         cmd_str = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
@@ -68,6 +77,40 @@ def run_command(
     except Exception as e:
         logger.error(tr("執行命令時發生未預期錯誤：{error}", error=e))
         raise
+
+
+def _run_cancellable(
+    cmd: list[str] | str,
+    cwd: str | None,
+    check: bool,
+    capture_output: bool,
+    env: dict[str, str],
+    cancel: threading.Event,
+) -> subprocess.CompletedProcess[str]:
+    """可取消的 subprocess.run: 每 0.2 秒檢查一次 cancel, 被 set 就終止子進程"""
+    pipe = subprocess.PIPE if capture_output else None
+    with subprocess.Popen(
+        cmd,
+        stdout=pipe,
+        stderr=pipe,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=cwd,
+        env=env,
+    ) as process:
+        while True:
+            try:
+                stdout, stderr = process.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                if cancel.is_set():
+                    process.kill()
+                    process.communicate()
+                    raise TaskCancelled from None
+        if check and process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, cmd, stdout, stderr)
+        return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
 
 
 def describe_error(error: BaseException) -> str:
