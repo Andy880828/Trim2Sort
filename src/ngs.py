@@ -63,7 +63,7 @@ class NGSConfig:
 def validate_config_values(
     forward_primer: str, reverse_primer: str, quality_text: str, length_text: str
 ) -> tuple[str, str, int, int]:
-    """檢查設定視窗輸入的值, 回傳整理後的 (forward, reverse, 品質門檻, 長度門檻)
+    """檢查設定對話框輸入的值, 回傳整理後的 (forward, reverse, 品質門檻, 長度門檻)
 
     Validate the values entered in the config window.
 

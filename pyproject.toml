@@ -1,13 +1,12 @@
 [project]
 name = "trim2sort"
-version = "4.5.0"
-description = "一個用於 DNA 序列分析的圖形化使用者介面（GUI）應用程式，支援 Sanger 定序與次世代定序（NGS）資料處理與分析"
+version = "5.0.0"
+description = "定序資料分析的桌面程式（PySide6），支援 Sanger 定序與次世代定序（NGS）資料整理成物種清單"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "biopython>=1.86",
     "cutadapt==5.2",
-    "customtkinter>=5.2.2",
     "natsort>=8.4.0",
     "numpy>=2.3.4",
     "openpyxl>=3.1.5",

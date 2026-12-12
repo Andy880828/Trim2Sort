@@ -20,50 +20,18 @@ NGS: dict[str, str] = {
         "{label} must be an integer. You entered: {entered!r}"
     ),
     "{label} 不可為負數: {value}": "{label} cannot be negative: {value}",
-    # 設定視窗
+    # NGS 設定對話框
     "NGS 設定": "NGS Settings",
-    "Primer 組合:": "Primer set:",
-    "正向 Primer (Forward):": "Forward primer:",
-    "反向 Primer (Reverse):": "Reverse primer:",
-    "品質門檻:": "Quality threshold:",
-    "長度門檻:": "Length threshold:",
-    "中文名對照表 (自動偵測):": "Chinese name table (auto-detected):",
     "選擇中文名對照表": "Select the Chinese name table",
     "Excel 檔案": "Excel files",
     "所有檔案": "All files",
-    "設定有誤": "Invalid settings",
-    # 主視窗
-    "步驟 1: Cutadapt (自動偵測, 來自 Python 環境)": ("Step 1: Cutadapt (auto-detected)"),
-    "步驟 2: Vsearch (自動偵測, 第一次執行時自動下載)": ("Step 2: Vsearch (auto-detected)"),
-    "步驟 3: Blastn (自動偵測)": "Step 3: Blastn (auto-detected)",
-    "步驟 4: 選擇資料庫所在的資料夾": "Step 4: Select the database folder",
-    "步驟 5: 選擇樣本所在的資料夾": "Step 5: Select the samples folder",
-    "步驟 6: 選擇輸出結果的資料夾": "Step 6: Select the output folder",
-    "選擇資料庫 (.nal / .ndb)": "Select a database (.nal / .ndb)",
-    "找不到物種名稱資料": "Species name data not found",
-    "資料庫資料夾內找不到 taxdb.btd 與 taxdb.bti, 結果中的學名會顯示為 N/A。": (
-        "taxdb.btd and taxdb.bti were not found in the database folder. "
-        "Scientific names in the results will show as N/A."
-    ),
+    # 分析頁
     "找到 {count} 個樣本": "Found {count} samples",
     ", 另有 {extra} 個問題": ", plus {extra} more problems",
-    "{problem}{more} (按「{analyse}」可看完整清單)": (
-        '{problem}{more} (click "{analyse}" to see the full list)'
-    ),
-    "無法讀取樣本資料夾 {path}: {error}": "Cannot read the samples folder {path}: {error}",
     "無法讀取樣本資料夾: {error}": "Cannot read the samples folder: {error}",
     # 開始 / 取消 / 結束分析
     "取消中: 目前這個步驟結束後就會停止": "Cancelling: will stop after the current step finishes",
-    "上一個分析還在收尾": "Previous analysis is still finishing",
-    "上一個分析正在停止中, 請稍候幾秒再開始。": (
-        "The previous analysis is still stopping. Please wait a few seconds and try again."
-    ),
-    "樣本或輸出資料夾不存在": "The samples or output folder does not exist",
     "資料夾不存在": "Folder not found",
-    "樣本或輸出資料夾不存在, 請重新選擇。": (
-        "The samples or output folder does not exist. Please select it again."
-    ),
-    "樣本檔案無法配對: {error}": "Sample files cannot be paired: {error}",
     "樣本檔案無法配對": "Sample files cannot be paired",
     "工具檢查失敗": "Tool check failed",
     "在資料庫資料夾中找不到 {name}:\n{directory}\n請重新選擇資料庫。": (
@@ -79,17 +47,7 @@ NGS: dict[str, str] = {
     "中文名對照表 (ref)": "Chinese name table (ref)",
     "未設定": "Not set",
     "開始分析 {count} 個樣本": "Analyzing {count} samples",
-    "分析結束": "Analysis finished",
-    "分析結束:\n{summary}": "Analysis finished:\n{summary}",
-    "分析完成": "Analysis complete",
-    "分析結束, 但有需要注意的項目": "Analysis finished, but some items need attention",
     "分析失敗": "Analysis failed",
-    "分析過程發生錯誤: {error}": "An error occurred during analysis: {error}",
-    "分析過程發生錯誤, 詳細內容請看 logs/trim2sort.log\n\n{error}": (
-        "An error occurred during analysis. See logs/trim2sort.log for details.\n\n{error}"
-    ),
-    "分析已取消": "Analysis cancelled",
-    "分析已由使用者取消": "Analysis was cancelled by the user",
     "分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。": (
         "Analysis cancelled. The output folder contains unfinished intermediate files. "
         "Do not use them."

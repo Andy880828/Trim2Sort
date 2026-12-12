@@ -1,10 +1,12 @@
-"""新介面外殼 (src/ui) 的測試: tokens 對比度、背景工作、log handler、ui_state、語言切換、左欄對照表區
+"""新介面外殼 (src/ui) 的測試: tokens 對比度、背景工作、log handler、ui_state、語言切換、左欄對照表區、錯誤框版本標示
 
 不需要人操作: 用 offscreen 平台建立 QApplication。
 """
 
+import ast
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
+import json
 import logging
 import os
 from pathlib import Path
@@ -18,7 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QCoreApplication, QRect
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from src.ui import main_window, tokens
 from src.ui.log_panel import MAX_LINES, LogPanel, QtLogHandler, color_for_level
@@ -34,6 +36,7 @@ from src.ui.worker import TaskRunner
 from src.utils import i18n, ui_state
 from src.utils.background import TaskCancelled
 from src.utils.excel_utils import REF_STALE_AFTER_DAYS
+from src.utils.path_utils import get_project_root
 from src.utils.tools import AppVersion, ToolStatus
 
 
@@ -268,7 +271,103 @@ def test_log_panel_caps_lines_and_notes_truncation(app: QApplication) -> None:
     assert "line 20" in again.plain_text().splitlines()[0]
 
 
-# --- ui_state 新鍵 ---
+# --- ui_state: 記住上次選擇 ---
+
+SECTION = "ngs"
+FOLDER_KEYS = ("samples_path",)
+TEXT_KEYS = ("database_selector",)
+
+
+def test_state_round_trip(state_file: Path, tmp_path: Path) -> None:
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    ui_state.save_state(SECTION, {"samples_path": str(samples), "database_selector": "db"})
+
+    loaded = ui_state.load_state(SECTION, FOLDER_KEYS, TEXT_KEYS)
+
+    assert loaded == {"samples_path": str(samples), "database_selector": "db"}
+
+
+def test_missing_file_means_empty_state(state_file: Path) -> None:
+    assert ui_state.load_state(SECTION, FOLDER_KEYS, TEXT_KEYS) == {}
+
+
+@pytest.mark.parametrize("content", ["{not json", "[1, 2]", '"text"', ""])
+def test_corrupt_file_means_empty_state_and_is_logged(
+    state_file: Path, content: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(content, encoding="utf-8")
+
+    with caplog.at_level("WARNING"):
+        assert ui_state.load_state(SECTION, FOLDER_KEYS, TEXT_KEYS) == {}
+
+    assert "以空白開始" in caplog.text
+
+
+def test_wrong_field_types_are_skipped_individually(
+    state_file: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    good = tmp_path / "good"
+    good.mkdir()
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(
+        json.dumps({SECTION: {"samples_path": 123, "database_selector": str(good)}}),
+        encoding="utf-8",
+    )
+
+    with caplog.at_level("WARNING"):
+        loaded = ui_state.load_state(SECTION, FOLDER_KEYS, TEXT_KEYS)
+
+    assert loaded == {"database_selector": str(good)}  # 文字欄位不檢查是不是資料夾
+    assert "samples_path" in caplog.text
+
+
+def test_section_that_is_not_an_object_is_ignored(state_file: Path) -> None:
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps({SECTION: ["x"]}), encoding="utf-8")
+
+    assert ui_state.load_state(SECTION, FOLDER_KEYS, TEXT_KEYS) == {}
+
+
+def test_folder_that_no_longer_exists_is_not_restored(state_file: Path, tmp_path: Path) -> None:
+    ui_state.save_state(
+        SECTION, {"samples_path": str(tmp_path / "gone"), "database_selector": "db"}
+    )
+
+    assert ui_state.load_state(SECTION, FOLDER_KEYS, TEXT_KEYS) == {"database_selector": "db"}
+
+
+def test_saving_one_section_keeps_the_others(state_file: Path) -> None:
+    ui_state.save_state("sanger", {"database": "Teleostei-12S"})
+    ui_state.save_state(SECTION, {"database_selector": "db"})
+
+    assert ui_state.load_state("sanger", (), ("database",)) == {"database": "Teleostei-12S"}
+
+
+def test_save_over_corrupt_file_replaces_it(state_file: Path) -> None:
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text("{broken", encoding="utf-8")
+
+    ui_state.save_state(SECTION, {"database_selector": "db"})
+
+    assert ui_state.load_state(SECTION, (), TEXT_KEYS) == {"database_selector": "db"}
+
+
+def test_save_failure_is_logged_not_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    blocker = tmp_path / "logs"
+    blocker.write_text("我是檔案, 不是資料夾", encoding="utf-8")
+    monkeypatch.setattr(ui_state, "STATE_FILE", blocker / "ui_state.json")
+
+    with caplog.at_level("WARNING"):
+        ui_state.save_state(SECTION, {"database_selector": "db"})
+
+    assert "無法儲存介面記錄" in caplog.text
+
+
+# --- ui_state: 類型與視窗位置 ---
 
 
 def test_ui_state_mode_roundtrip_and_validation(state_file: Path) -> None:
@@ -485,3 +584,88 @@ def test_running_page_updates_title_rail_and_language_switch(
             assert window.rail.language_switch.isEnabled()
     finally:
         close_all()
+
+
+# --- 錯誤框附版本標示 ---
+
+
+def test_error_box_appends_version_label(
+    app: QApplication, state_file: Path, patched_ref: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "critical", staticmethod(lambda _p, title, text: shown.append((title, text)))
+    )
+    monkeypatch.setattr(main_window, "append_version", lambda message: f"{message}\nversion: X")
+    window = MainWindow(fake_info())
+    try:
+        window._error_box("標題", "內容")
+    finally:
+        close_all()
+    assert shown == [("標題", "內容\nversion: X")]
+
+
+# 直接呼叫 QMessageBox.critical / warning 的位置 → 例外理由。其餘位置的訊息參數都必須是 append_version(...)
+DIRECT_BOX_EXEMPT: dict[tuple[str, str], str] = {
+    (
+        "src/ui/results_view.py",
+        "show_open_error",
+    ): "開檔失敗框尚未附版本標示 (測試可替換的獨立函式)",
+}
+
+
+def _direct_box_calls(source: str) -> list[tuple[int, str]]:
+    """找出 QMessageBox.critical / warning 呼叫中, 訊息參數不是 append_version(...) 的 (行號, 所在函式)"""
+    found: list[tuple[int, str]] = []
+
+    def visit(node: ast.AST, scope: str) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            scope = node.name
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"critical", "warning"}
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "QMessageBox"
+        ):
+            message = node.args[2] if len(node.args) > 2 else None
+            wrapped = (
+                isinstance(message, ast.Call)
+                and isinstance(message.func, ast.Name)
+                and message.func.id == "append_version"
+            )
+            if not wrapped:
+                found.append((node.lineno, scope))
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+
+    visit(ast.parse(source), "<module>")
+    return found
+
+
+def test_error_boxes_go_through_version_label() -> None:
+    """錯誤 / 警告對話框的訊息都要附版本標示, 使用者截圖回報時才帶得出版本"""
+    root = get_project_root()
+    files = [root / "src" / "main.py", *sorted((root / "src" / "ui").glob("*.py"))]
+    assert len(files) > 10, "掃不到原始碼: 稽核會變成永遠通過"
+    offenders = []
+    for path in files:
+        relative = path.relative_to(root).as_posix()
+        for line, scope in _direct_box_calls(path.read_text(encoding="utf-8")):
+            if (relative, scope) not in DIRECT_BOX_EXEMPT:
+                offenders.append(f"{relative}:{line} ({scope})")
+    assert offenders == [], f"錯誤框沒有附版本標示: {offenders}"
+    for (relative, scope), reason in DIRECT_BOX_EXEMPT.items():
+        assert reason
+        calls = _direct_box_calls((root / relative).read_text(encoding="utf-8"))
+        assert any(s == scope for _line, s in calls), f"豁免清單的死條目: {relative} {scope}"
+
+
+def test_direct_box_detector_finds_probes() -> None:
+    """偵測器自身的正反例"""
+    bad = "def f():\n    QMessageBox.critical(None, 't', 'm')"
+    assert _direct_box_calls(bad) == [(2, "f")]
+    assert _direct_box_calls("def f():\n    QMessageBox.warning(self, 't', x)") == [(2, "f")]
+    good = "def f():\n    QMessageBox.critical(None, 't', append_version(m))"
+    assert _direct_box_calls(good) == []
+    assert _direct_box_calls("def f():\n    QMessageBox.information(None, 't', 'm')") == []

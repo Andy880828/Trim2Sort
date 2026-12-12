@@ -130,16 +130,16 @@ def test_tools_toml_hints_are_translated() -> None:
 
 
 def test_translation_table_has_no_unused_or_conflicting_entries() -> None:
-    """對照表不可留下原始碼已經沒有的句子; 同一句在不同模組的翻譯要相同"""
+    """對照表不可留下原始碼已經沒有的句子; 同一個中文鍵只能在一個模組出現一次"""
     used = {text for path in SOURCE_FILES for _line, text in _scan(path)[0]} | set(_toml_hints())
     assert len(used) > 200, "掃到的字串太少: 稽核可能沒有真的在掃"
     unused = sorted(set(EN) - used)
     assert not unused, f"{len(unused)} 個翻譯沒有被用到: {unused[:5]}"
-    seen: dict[str, str] = {}
+    owner: dict[str, str] = {}
     for name, table in MODULES.items():
-        for text, translated in table.items():
-            assert seen.setdefault(text, translated) == translated, (
-                f"{name} 的翻譯與其他模組不同: {text}"
+        for text in table:
+            assert owner.setdefault(text, name) == name, (
+                f"{text[:40]!r} 同時在 {owner[text]} 與 {name}: 只留一處"
             )
 
 
@@ -182,73 +182,135 @@ def test_unknown_language_is_rejected() -> None:
 
 
 WIDGET_SCAN = r"""
-import re, sys
+import os, re, sys
 from pathlib import Path
-from src import main as app_main
-from src.ngs import ConfigWindow
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "scripts"))
+import ui_preview  # 擺畫面的函式與 STATES 與截圖工具共用
+
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import (
+    QAbstractButton, QAbstractItemView, QApplication, QComboBox, QGroupBox, QLabel, QLineEdit,
+    QPlainTextEdit, QStatusBar, QTabBar, QTextBrowser, QTextEdit, QWidget,
+)
+
+from src.ui.analysis import PipelineStrip
+from src.ui.doc_viewer import DocViewer
+from src.ui.rail import ModeItem
+from src.ui.theme import apply_theme
 from src.utils import i18n, ui_state
 
-ui_state.STATE_FILE = Path(sys.argv[1]) / "ui_state.json"
-app_main.App._startup_check = lambda self: None
+ui_state.STATE_FILE = Path(sys.argv[2]) / "ui_state.json"
 i18n.set_language("en")
-CJK = re.compile(r"[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]")
+app = QApplication([])
+apply_theme(app)
+CJK = re.compile(r"[㐀-鿿　-〿＀-￯]")
+ROLES = (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole)
 
 
 def texts(widget):
-    for child in widget.winfo_children():
-        for option in ("text", "values"):
-            try:
-                value = child.cget(option)
-            except Exception:
+    # 一個元件 (含所有子元件) 上看得到的文字: 標題、tooltip、按鈕、欄位、下拉、分頁、表頭與表格內容、Log
+    for w in [widget, *widget.findChildren(QWidget)]:
+        yield w.windowTitle()
+        yield w.toolTip()
+        yield w.statusTip()
+        yield w.accessibleName()
+        if isinstance(w, QLabel | QAbstractButton):
+            yield w.text()
+        if isinstance(w, QGroupBox):
+            yield w.title()
+        if isinstance(w, QLineEdit):
+            yield w.text()
+            yield w.placeholderText()
+        if isinstance(w, QComboBox):
+            yield from (w.itemText(i) for i in range(w.count()))
+        if isinstance(w, QTabBar):
+            for i in range(w.count()):
+                yield w.tabText(i)
+                yield w.tabToolTip(i)
+        if isinstance(w, QStatusBar):
+            yield w.currentMessage()
+        if isinstance(w, QTextEdit | QPlainTextEdit) and not (
+            isinstance(w, QTextBrowser) and isinstance(w.window(), DocViewer)
+        ):
+            yield w.toPlainText()  # 說明視窗的本文是 README / CHANGELOG 原文 (不翻譯), 不掃
+        if isinstance(w, ModeItem):
+            yield w._title
+            yield w._subtitle
+        if isinstance(w, PipelineStrip):
+            for letter, tip in w._steps:
+                yield letter
+                yield tip
+        if isinstance(w, QAbstractItemView) and w.model() is not None:
+            model = w.model()
+            for column in range(model.columnCount()):
+                for role in ROLES:
+                    yield model.headerData(column, Qt.Orientation.Horizontal, role)
+                for row in range(model.rowCount()):
+                    for role in ROLES:
+                        yield model.data(model.index(row, column), role)
+        for action in w.findChildren(QAction):
+            yield action.text()
+            yield action.toolTip()
+
+
+seen = 0
+offending = []
+for name in sorted(ui_preview.STATES):
+    window, target = ui_preview.open_state(name)
+    ui_preview.settle(60)
+    for top in QApplication.topLevelWidgets():
+        for text in texts(top):
+            if not isinstance(text, str) or not text:
                 continue
-            for item in value if isinstance(value, (list, tuple)) else [value]:
-                if isinstance(item, str):
-                    yield item
-        yield from texts(child)
-
-
-app = app_main.App()
-app.withdraw()
-windows = [app]
-for opener in (app.open_ngs_analysis, app.open_sanger_analysis):
-    opener()
-    app.update()
-    window = app.toplevel_window
-    window.withdraw()
-    windows.append(window)
-    if hasattr(window.content_frame, "ngs_config"):
-        windows.append(ConfigWindow(window.content_frame))
-    app.toplevel_window = None
-app.update()
-seen = [text for window in windows for text in texts(window)]
-titles = [window.title() for window in windows]
-offending = sorted({t for t in [*seen, *titles] if CJK.search(t) and t != "中文"})
-print(f"WIDGET_TEXTS={len(seen)}")
-print(f"OFFENDING={offending}")
-app.destroy()
+            seen += 1
+            if CJK.search(text) and text != "中文":  # 語言切換鈕上的「中文」是兩種語言下都顯示的原文
+                offending.append(f"{name}: {text[:60]!r}")
+    for top in QApplication.topLevelWidgets():
+        if top is window:
+            window._rebuilding = True  # 收尾: 不跳確認框
+        top.close()
+    QCoreApplication.processEvents()
+print(f"STATES={len(ui_preview.STATES)}")
+print(f"WIDGET_TEXTS={seen}")
+print(f"OFFENDING={sorted(set(offending))}")
 """
 
 
-def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
-    """執行期稽核: 英文模式下實際建立所有視窗, 元件上不可出現中文 (語言切換鈕上的「中文」除外)
-
-    靜態稽核看不到「常數有用 N_() 標記, 但顯示時忘了包 tr()」這種漏網的情況。
-    在子行程裡執行, 避免和其他測試共用 Tk 與語言設定。
-    """
+def _run_widget_scan(tmp_path: Path) -> dict[str, str]:
     import subprocess
     import sys
 
     result = subprocess.run(
-        [sys.executable, "-X", "utf8", "-c", WIDGET_SCAN, str(tmp_path)],
+        [sys.executable, "-X", "utf8", "-c", WIDGET_SCAN, str(ROOT), str(tmp_path)],
         cwd=ROOT,
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=120,
+        timeout=300,
         check=False,
     )
-    assert result.returncode == 0, result.stderr[-2000:]
-    lines = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-    assert int(lines["WIDGET_TEXTS"]) > 40, "掃到的元件文字太少: 稽核可能沒有真的在掃"
+    assert result.returncode == 0, result.stderr[-3000:]
+    return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+
+
+def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
+    """執行期稽核: 英文模式下用截圖工具的 STATES 逐一擺出畫面, 所有元件上不可出現中文
+
+    畫面: 主視窗、兩個分析頁 (空白、回饋、錯誤、執行中、取消後)、設定對話框 (含驗證錯誤)、
+    結果分頁 (NGS 與 Sanger 的各種報告與流程錯誤)、說明視窗、橫幅、Log 面板。
+    掃描: 標題、tooltip、按鈕、欄位文字與 placeholder、下拉、分頁、表頭與表格內容、Log 面板、狀態列。
+    排除: 語言切換鈕上的「中文」; 說明視窗的本文 (README / CHANGELOG 原文, 不翻譯)。
+    使用者資料 (路徑、樣本名) 不需要排除: 假資料都是 ASCII, 所以出現中文一定是漏翻的介面文字。
+
+    靜態稽核看不到「常數有用 N_() 標記, 但顯示時忘了包 tr()」這種漏網的情況。
+    在子行程裡執行, 避免和其他測試共用 Qt 與語言設定。
+    """
+    lines = _run_widget_scan(tmp_path)
+    assert int(lines["STATES"]) >= 25, "掃到的畫面狀態太少: 稽核可能沒有真的在掃"
+    assert int(lines["WIDGET_TEXTS"]) > 2000, "掃到的元件文字太少: 稽核可能沒有真的在掃"
     assert lines["OFFENDING"] == "[]", lines["OFFENDING"]

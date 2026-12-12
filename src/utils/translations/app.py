@@ -1,6 +1,6 @@
 """英文翻譯: src/ui/ 外殼 (主視窗、左欄、共用元件、Log 面板、背景工作)
 
-標「舊介面也有」的鍵與 translations/ui.py、ngs.py 內容相同: 舊介面檔刪除後這裡仍要有。
+同一個中文鍵只能出現在一個翻譯檔 (tests/test_i18n.py 會檢查)。
 """
 
 APP: dict[str, str] = {
@@ -47,25 +47,4 @@ APP: dict[str, str] = {
     "關閉視窗會在目前這一步結束後停止分析, 輸出資料夾會留下未完成的檔案。": "Closing the window stops the analysis after the current step; the output folder will keep unfinished files.",
     "介面記錄的視窗位置不完整或型別不對, 略過: {value!r}": "The saved window position is incomplete or has the wrong type, ignored: {value!r}",
     "未處理的例外": "Unhandled exception",
-    # --- 舊介面也有 ---
-    "工具清單錯誤": "Tool list error",
-    "\n\n自動下載失敗的原因:\n": "\n\nWhy the automatic download failed:\n",
-    "Excel 檔案": "Excel files",
-    "Trim2Sort 版本: {label} branch={branch} behind={behind} 本機修改={modified}": "Trim2Sort version: {label} branch={branch} behind={behind} local changes={modified}",
-    "介面語言已切換為 {language}": "Interface language switched to {language}",
-    "使用說明": "Guide",
-    "分析進行中": "Analysis in progress",
-    "回報問題": "Report a problem",
-    "工具目前可以執行, 但自動下載 / 更新沒有成功, 使用中的版本可能與清單不同:\n\n": "The tools can run, but the automatic download / update failed, so the version in use may differ from the list:\n\n",
-    "已複製診斷資訊到剪貼簿": "Diagnostics copied to the clipboard",
-    "所有檔案": "All files",
-    "更新日誌": "Changelog",
-    "無法取得診斷資訊": "Cannot get diagnostics",
-    "無法讀取 {path}: {error}": "Cannot read {path}: {error}",
-    "無法讀取:\n{path}\n\n{error}": "Cannot read:\n{path}\n\n{error}",
-    "無法開啟文件": "Cannot open document",
-    "程式不是最新版本": "Program is not up to date",
-    "組合診斷資訊失敗: {error}": "Failed to build diagnostics: {error}",
-    "背景工作發生未預期的錯誤": "Unexpected error in the background task",
-    "選擇中文名對照表": "Select the Chinese name table",
 }

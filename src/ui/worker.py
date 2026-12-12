@@ -2,7 +2,7 @@
 
 Run long work in a background thread and deliver the outcome as Qt signals.
 
-承襲舊 BackgroundTask 處理過的情況:
+需要處理的情況:
 - 外部指令跑完才會結束: 視窗關閉後執行緒仍活著, any_running() 要看得到它 (避免下一個分析
   與還在收尾的分析同時讀寫同一個輸出資料夾)。
 - 背景例外不會自己出現在畫面上: 先完整寫進 log (含 stack), 再交給主執行緒。

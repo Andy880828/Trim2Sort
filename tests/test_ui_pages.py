@@ -13,12 +13,14 @@ import re
 import threading
 import time
 
+from openpyxl import load_workbook
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton, QWidget
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton, QWidget
 
 from src.ngs import AnalysisReport, NGSConfig, NGSRequest, Sample, SampleOutcome, SampleStatus
 from src.sanger import SangerReport
@@ -45,6 +47,7 @@ from src.ui.theme import apply_theme
 from src.ui.worker import TaskRunner
 from src.utils import i18n, ui_state
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
+from src.utils.excel_utils import REF_COLUMNS
 from src.utils.subprocess_utils import describe_error
 from src.utils.tools import AppVersion, ToolStatus
 
@@ -70,6 +73,15 @@ def state_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "ui_state.json"
     monkeypatch.setattr(ui_state, "STATE_FILE", path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def _close_stray_dialogs() -> Iterator[None]:
+    """測試結束時關掉還開著的對話框: 開著的 (模態) 對話框會讓後面測試的鍵盤事件到不了主視窗"""
+    yield
+    for widget in QApplication.topLevelWidgets():
+        if isinstance(widget, QDialog) and widget.isVisible():
+            widget.close()
 
 
 @pytest.fixture(autouse=True)
@@ -1071,6 +1083,225 @@ def test_enter_in_path_field_validates(ngs: NgsPage, folders: dict[str, str]) ->
     field.setText(folders["samples"])
     field.returnPressed.emit()
     assert ngs.samples_row.feedback_text == "找到 2 個樣本"
+
+
+# --- 主視窗: 關閉確認、Tab 順序、快捷鍵、左欄對照表 ---
+
+
+@pytest.fixture
+def window(
+    app: QApplication, state_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[MainWindow]:
+    ref = tmp_path / "ref_20261212.xlsx"
+    ref.write_bytes(b"")
+    monkeypatch.setattr(main_window, "find_latest_ref_file", lambda: str(ref))
+    monkeypatch.setattr(main_window, "read_reference_date", lambda _p: datetime.now())
+    info = main_window.StartupInfo(
+        AppVersion("abc1234", "main", 0, (), "4.5.0"),
+        [ToolStatus(n, Path(n), None, "1", None) for n in ("cutadapt", "vsearch", "blastn")],
+        [],
+    )
+    win = MainWindow(info)
+    win.show()
+    yield win
+    win._rebuilding = True  # 收尾: 不跳確認框
+    win.close()
+    QCoreApplication.processEvents()
+
+
+def answer_confirm_box(monkeypatch: pytest.MonkeyPatch, choice: str) -> dict[str, object]:
+    """取代 QMessageBox 的 exec (不真的跳框): 記下按鈕與預設鍵, 並假裝使用者按了 choice"""
+    seen: dict[str, object] = {"opened": 0}
+
+    def fake_exec(box: QMessageBox) -> int:
+        seen["opened"] = int(str(seen["opened"])) + 1
+        seen["buttons"] = [b.text() for b in box.buttons()]
+        default, escape = box.defaultButton(), box.escapeButton()
+        seen["default"] = default.text() if default is not None else None
+        seen["escape"] = escape.text() if escape is not None else None
+        return 0
+
+    def fake_clicked(box: QMessageBox) -> object:
+        return next(b for b in box.buttons() if b.text() == choice)
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    monkeypatch.setattr(QMessageBox, "clickedButton", fake_clicked)
+    return seen
+
+
+def test_closing_during_analysis_asks_and_keep_is_default(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ngs_p = window.pages["ngs"]
+    seen = answer_confirm_box(monkeypatch, "繼續分析")
+    stops: list[str] = []
+    monkeypatch.setattr(ngs_p, "is_running", lambda: True)
+    monkeypatch.setattr(ngs_p, "request_stop", lambda: stops.append("stop"))
+    window.close()
+    assert seen["opened"] == 1
+    assert seen["buttons"] == ["繼續分析", "停止並關閉"]
+    assert seen["default"] == "繼續分析", "預設鍵必須是不會中斷分析的那個"
+    assert seen["escape"] == "繼續分析"
+    assert window.isVisible(), "選繼續分析時視窗不可關閉"
+    assert stops == []
+
+
+def test_closing_during_analysis_stop_requests_cancel(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ngs_p = window.pages["ngs"]
+    answer_confirm_box(monkeypatch, "停止並關閉")
+    stops: list[str] = []
+    monkeypatch.setattr(ngs_p, "is_running", lambda: True)
+    monkeypatch.setattr(ngs_p, "request_stop", lambda: stops.append("stop"))
+    window.close()
+    assert stops == ["stop"]
+    assert not window.isVisible()
+
+
+def test_closing_when_idle_does_not_ask(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = answer_confirm_box(monkeypatch, "停止並關閉")
+    window.close()
+    assert seen["opened"] == 0
+    assert not window.isVisible()
+
+
+def focus_chain(window: MainWindow, start: QWidget) -> list[QWidget]:
+    """從 start 起依 Tab 順序走一圈, 只留看得到且 Tab 鍵會停的元件"""
+    chain: list[QWidget] = []
+    current = start.nextInFocusChain()
+    while current is not None and current is not start and len(chain) < 500:
+        if current.isVisibleTo(window) and current.focusPolicy() & Qt.FocusPolicy.TabFocus:
+            chain.append(current)
+        current = current.nextInFocusChain()
+    return [start, *chain]
+
+
+def test_tab_order_in_whole_window_puts_rail_and_status_bar_last(window: MainWindow) -> None:
+    """規格 3.5: 表單 -> 開始 -> 設定 -> 分頁列, 然後才是左欄與狀態列 (實際走一圈焦點鏈)"""
+    ngs_p = window.pages["ngs"]
+    assert isinstance(ngs_p, NgsPage)
+    first = ngs_p.database_row.path_field
+    assert first is not None
+    chain = focus_chain(window, first)
+    page_order = [
+        first,
+        ngs_p.database_row.browse_button,
+        ngs_p.db_combo,
+        ngs_p.samples_row.path_field,
+        ngs_p.samples_row.browse_button,
+        ngs_p.outputs_row.path_field,
+        ngs_p.outputs_row.browse_button,
+        ngs_p.action.start_button,
+        ngs_p.settings_button,
+        ngs_p.tabs,
+    ]
+    positions = [chain.index(w) for w in page_order if w is not None]
+    assert positions == sorted(positions)
+    rail_positions = [i for i, w in enumerate(chain) if window.rail.isAncestorOf(w)]
+    assert len(rail_positions) >= 8, "左欄的類型項、補充表、更換、三個連結、語言鈕都要在焦點鏈上"
+    assert min(rail_positions) > chain.index(ngs_p.tabs)
+    log_position = chain.index(window.log_button)
+    assert log_position > max(rail_positions)
+    assert not any(window.pages["sanger"].isAncestorOf(w) for w in chain), "沒顯示的頁面不可在鏈上"
+    # 焦點鏈走完一圈後, 狀態列的 Log 鈕是最後一個
+    assert chain[-1] is window.log_button or chain[-1] is ngs_p.scroll_area
+
+
+def test_ctrl_enter_key_event_starts_analysis(
+    window: MainWindow, folders: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ngs_p = window.pages["ngs"]
+    assert isinstance(ngs_p, NgsPage)
+    run = FakeRun()
+    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _r: run)
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    field = ngs_p.samples_row.path_field
+    assert field is not None
+    field.setFocus()
+    assert QApplication.focusWidget() is field
+    QTest.keyClick(field, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    assert not ngs_p.is_running(), "欄位還沒填完, Ctrl+Enter 不可開始"
+    ready_ngs(ngs_p, folders)
+    QTest.keyClick(field, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    assert ngs_p.is_running()
+    run.gate.set()
+    wait_until(lambda: not ngs_p.is_running())
+
+
+def test_supplement_button_creates_empty_table_with_headers(
+    window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "docs" / "custom_ref.xlsx"
+    opened: list[object] = []
+    monkeypatch.setattr(main_window, "get_user_ref_path", lambda: target)
+    monkeypatch.setattr(main_window.os, "startfile", opened.append, raising=False)
+    assert not target.exists()
+    window.rail.ref_card.supplement_button.click()
+    assert opened == [target]
+    header = [cell.value for cell in load_workbook(target).active[1]]
+    assert header == list(REF_COLUMNS)
+    assert load_workbook(target).active.max_row == 1, "新建的補充表只有欄名"
+    # 已存在時不可覆蓋
+    target.write_bytes(target.read_bytes())
+    before = target.stat().st_mtime_ns
+    window.rail.ref_card.supplement_button.click()
+    assert target.stat().st_mtime_ns == before
+    assert len(opened) == 2
+
+
+def test_changing_ref_table_reaches_ngs_config_and_sanger_request(
+    window: MainWindow,
+    folders: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    new_ref = tmp_path / "other" / "ref_custom.xlsx"
+    new_ref.parent.mkdir()
+    new_ref.write_bytes(b"")
+    monkeypatch.setattr(
+        main_window.QFileDialog,
+        "getOpenFileName",
+        staticmethod(lambda *_a, **_k: (str(new_ref), "")),
+    )
+    window.rail.ref_card.change_button.click()
+    assert window.current_ref_path() == str(new_ref)
+    assert window.rail.ref_card.name_label.toolTip() == str(new_ref)
+    assert window.rail.ref_card.manual_label.isVisibleTo(window), "手動選擇要標示出來"
+
+    ngs_p, sanger_p = window.pages["ngs"], window.pages["sanger"]
+    assert isinstance(ngs_p, NgsPage) and isinstance(sanger_p, SangerPage)
+    ngs_requests: list[NGSRequest] = []
+    sanger_requests: list[object] = []
+    monkeypatch.setattr(
+        ngs_page, "prepare_ngs_run", lambda request: (ngs_requests.append(request), FakeRun())[1]
+    )
+    monkeypatch.setattr(
+        sanger_page,
+        "prepare_sanger_run",
+        lambda request: (sanger_requests.append(request), FakeRun())[1],
+    )
+    ready_ngs(ngs_p, folders)
+    ngs_p.start_analysis()
+    assert [r.config.ref_path for r in ngs_requests] == [str(new_ref)]
+    ngs_run = ngs_p._run
+    assert isinstance(ngs_run, FakeRun)
+    ngs_run.gate.set()
+    wait_until(lambda: not ngs_p.is_running())
+
+    samples = make_ab1(tmp_path / "ab1", ("S1",))
+    outputs = tmp_path / "sanger_out"
+    outputs.mkdir()
+    sanger_p.fill(samples=str(samples), outputs=str(outputs), database="Teleostei-12S")
+    sanger_p.start_analysis()
+    assert [getattr(r, "ref_path", None) for r in sanger_requests] == [str(new_ref)]
+    sanger_run = sanger_p._run
+    assert isinstance(sanger_run, FakeRun)
+    sanger_run.gate.set()
+    wait_until(lambda: not sanger_p.is_running())
 
 
 # --- 語言 ---

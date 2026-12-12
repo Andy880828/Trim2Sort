@@ -1,11 +1,13 @@
 """src/utils/tools.py 的測試
 
 重點放在「出錯時會不會被擋下來」: 雜湊不符、明確指定卻不存在、斷線續傳、查找順序。
+另含診斷資訊、versions.txt 與視窗標題的版本標示 (介面與流程共用的同一組函式)。
 """
 
 import hashlib
 import io
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -13,6 +15,7 @@ import tarfile
 import pytest
 
 from src.utils import tools
+from src.utils.path_utils import get_log_file
 
 
 def _sha(data: bytes) -> str:
@@ -661,3 +664,78 @@ def test_versions_file_starts_with_the_version_label(
     monkeypatch.setattr(tools, "get_app_version", lambda: app)
     text = tools.write_versions_file(tmp_path / "versions.txt", []).read_text(encoding="utf-8")
     assert "版本: v4.0.0 (abc1234)" in text
+
+
+# ---------- 診斷資訊與版本標示 ----------
+
+
+def _fake_version(monkeypatch: pytest.MonkeyPatch) -> tools.AppVersion:
+    app = tools.AppVersion(
+        commit="abc1234", branch="main", behind=0, modified_files=(), version="9.9.9"
+    )
+    monkeypatch.setattr(tools, "get_app_version", lambda: app)
+    monkeypatch.setattr(tools, "get_version_label", lambda: app.label)
+    return app
+
+
+def _statuses() -> list[tools.ToolStatus]:
+    return [
+        tools.ToolStatus(
+            name="cutadapt",
+            path=Path("C:/tools/cutadapt.exe"),
+            origin=tools.ToolOrigin.VENV,
+            version="5.1",
+            problem=None,
+        ),
+        tools.ToolStatus(
+            name="blastn", path=None, origin=None, version=None, problem="找不到 blastn\n第二行"
+        ),
+    ]
+
+
+def test_diagnostics_contains_version_environment_tools_and_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _fake_version(monkeypatch)
+
+    text = tools.format_diagnostics(_statuses())
+
+    assert f"版本: {app.label}" in text
+    assert "Python:" in text and "作業系統:" in text
+    assert "cutadapt: 5.1" in text
+    assert "C:\\tools\\cutadapt.exe" in text or "C:/tools/cutadapt.exe" in text
+    assert "blastn: 未取得版本" in text
+    assert "問題: 找不到 blastn" in text and "第二行" not in text
+    assert f"log 檔: {get_log_file()}" in text
+
+
+def test_versions_file_and_diagnostics_share_the_same_lines(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """兩處的程式與工具區段由同一組函式產生, 不可各寫一份而漸漸不一致"""
+    _fake_version(monkeypatch)
+    statuses = _statuses()
+    versions = tools.write_versions_file(tmp_path / "versions.txt", statuses).read_text(
+        encoding="utf-8"
+    )
+
+    diagnostics = tools.format_diagnostics(statuses)
+
+    shared = [*tools._program_lines(tools.get_app_version()), *tools._tool_lines(statuses)]
+    assert all(line in versions for line in shared)
+    assert all(line in diagnostics for line in shared)
+
+
+def test_append_version_puts_the_version_label_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = _fake_version(monkeypatch)
+
+    result = tools.append_version("出錯了")
+
+    assert result.startswith("出錯了")
+    assert result.splitlines()[-1] == f"版本: {app.label}"
+
+
+def test_window_title_has_version_number_without_commit() -> None:
+    title = tools.get_window_title("Trim2Sort")
+
+    assert re.fullmatch(r"Trim2Sort v\d+\.\d+\.\d+\S*", title), title

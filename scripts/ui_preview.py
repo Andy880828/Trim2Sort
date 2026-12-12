@@ -3,8 +3,10 @@
 Developer tool: build the main window in a given state and save a screenshot.
 
 用法: uv run python scripts/ui_preview.py --lang en --mode sanger --size 900x540 --state banners --out shots
-狀態寫在 STATES 對照表, 新增畫面狀態時加一列即可。介面記錄 (ui_state) 指到暫存檔,
-不會動到 logs/ui_state.json。
+--help 會列出全部狀態 (含結果分頁、對話框與說明視窗)。狀態寫在 STATES 對照表, 新增畫面狀態時加一列即可。
+介面記錄 (ui_state) 指到暫存檔, 不會動到 logs/ui_state.json。
+
+tests/test_i18n.py 的英文模式稽核也用 STATES 逐一擺出畫面 (open_state), 所以這裡的狀態就是稽核的範圍。
 """
 
 import argparse
@@ -27,7 +29,8 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QWidget
 
-from src.ngs import NGS_STEPS
+from src.ngs import NGS_STEPS, AnalysisReport, SampleOutcome, SampleStatus
+from src.sanger import SangerReport
 from src.ui import main_window
 from src.ui.analysis import AnalysisPage, BarMode, StripMode, _Sticky
 from src.ui.main_window import BannerSpec, MainWindow, StartupInfo
@@ -265,6 +268,127 @@ def _settings_error_dialog(window: MainWindow) -> QWidget:
     return dialog
 
 
+def _sanger_empty(window: MainWindow) -> None:
+    _sanger(window)
+
+
+def _sanger_preflight(window: MainWindow) -> None:
+    page = _sanger(window)
+    page.fill(**_make_sanger_folders())
+    message = tr(
+        "找不到資料庫 {name}。\nSanger 分析的資料庫需放在專案資料夾下的 {folder}\\ :\n{path}",
+        name="Teleostei-12S",
+        folder="db-12S",
+        path="D:\\Trim2Sort\\db-12S\\12S_Osteichthyes_db",
+    )
+    page._show_preflight(PreflightError("database", tr("找不到資料庫"), message))
+
+
+def _sanger_cancelled(window: MainWindow) -> None:
+    page = _sanger(window)
+    page.fill(**_make_sanger_folders())
+    page._sticky = _Sticky(
+        BarMode.CANCELLED, tr("分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"), "warning"
+    )
+    page._refresh_action()
+
+
+def _guide(window: MainWindow) -> QWidget:
+    window.open_guide()
+    return window._viewers["README.md"]
+
+
+def _changelog(window: MainWindow) -> QWidget:
+    window.open_changelog()
+    return window._viewers["docs/CHANGELOG.md"]
+
+
+# --- 結果分頁 (假的報告; 不開檔、不分析) ---
+
+RESULT_DIR = Path(r"D:\eDNA_Data\out_1203\I_sorted_blasts")  # 假路徑: 不會被開啟
+LONG_ERROR = (
+    "Command 'blastn -query site7.fasta -db 12S_fish_v3' returned non-zero exit status 1\n"
+    "BLAST Database error: No alias or index file found for nucleotide database "
+    "[D:\\eDNA_Data\\db\\12S_fish_v3] in search path\n"
+    + "\n".join(f"  traceback line {i}: example frame" for i in range(1, 25))
+)
+
+
+def _ok(name: str, otus: int | None, species: int | None, reads: int | None) -> SampleOutcome:
+    return SampleOutcome(
+        name, SampleStatus.OK, "", otus, species, reads, RESULT_DIR / f"{name}_zh_added.xlsx"
+    )
+
+
+def _ngs_ok_rows(with_counts: bool) -> list[SampleOutcome]:
+    counts = [(69, 39, 48210), (12, 8, 9_876), (101, 55, 120_345), (3, 2, 410), (47, 30, 22_001)]
+    names = ["site1", "site2", "site10", "site4", "site5", "site6", "site8", "site9"]
+    return [
+        _ok(name, *(counts[i % len(counts)] if with_counts else (None, None, None)))
+        for i, name in enumerate(names)
+    ]
+
+
+def ngs_report(state: str) -> AnalysisReport:
+    """NGS 結果分頁的假報告; state 是 results-ngs-* 的狀態名稱"""
+    if state == "results-ngs-all-failed":
+        outcomes = tuple(
+            SampleOutcome(f"site{i}", SampleStatus.FAILED, "BLAST step: exit status 1")
+            for i in range(1, 5)
+        )
+        return AnalysisReport(outcomes, (), RESULT_DIR.parent)
+    ok = _ngs_ok_rows(with_counts=state != "results-ngs-no-counts")
+    if state == "results-ngs-all-ok":
+        return AnalysisReport(tuple(ok), (), RESULT_DIR)
+    outcomes = [
+        *ok,
+        SampleOutcome("site7", SampleStatus.FAILED, "BLAST step: " + LONG_ERROR.splitlines()[0]),
+        SampleOutcome("site3", SampleStatus.EMPTY, "No read pair merged"),
+    ]
+    if state == "results-ngs-no-counts":
+        return AnalysisReport(tuple(outcomes), (), RESULT_DIR)
+    stale = (datetime.now() - timedelta(days=437)).date().isoformat()
+    warnings = (
+        ("No Chinese-name version was produced: reference table not found",)
+        if state == "results-ngs-partial"
+        else ()
+    )
+    notes = (f"Reference table generated {stale}, 437 days old",)
+    return AnalysisReport(tuple(outcomes), warnings, RESULT_DIR, notes)
+
+
+def sanger_report(state: str) -> SangerReport:
+    """Sanger 結果分頁的假報告; state 是 results-sanger-* 的狀態名稱"""
+    unmatched = () if state == "results-sanger-all-matched" else ("A03", "B12", "C07")
+    return SangerReport(
+        total=24,
+        matched=24 - len(unmatched),
+        unmatched=unmatched,
+        result_file=RESULT_DIR.parent / "12.12_N=24.xlsx",
+        zh_file=RESULT_DIR.parent / "12.12_N=24_zh.xlsx",
+        warnings=(),
+    )
+
+
+def _results(mode: str, show: Callable[[AnalysisPage], None]) -> Callable[[MainWindow], None]:
+    """在完整主視窗的「結果」分頁擺出結果 (與分析結束後使用者看到的相同)"""
+
+    def apply(window: MainWindow) -> None:
+        page = _ngs(window) if mode == "ngs" else _sanger(window)
+        show(page)
+        page._show_results_tab()
+
+    return apply
+
+
+def _show_ngs(state: str) -> Callable[[AnalysisPage], None]:
+    return lambda page: page.results.show_ngs_report(ngs_report(state))
+
+
+def _show_sanger(state: str) -> Callable[[AnalysisPage], None]:
+    return lambda page: page.results.show_sanger_report(sanger_report(state))
+
+
 # 狀態名稱 → 畫面狀態 (新增狀態時在這裡加一列)
 STATES: dict[str, State] = {
     "default": State(),
@@ -280,8 +404,24 @@ STATES: dict[str, State] = {
     "ngs-running": State(apply=_ngs_running),
     "ngs-cancelling": State(apply=_ngs_cancelling),
     "ngs-cancelled": State(apply=_ngs_cancelled),
+    "sanger-empty": State(apply=_sanger_empty),
     "sanger-ready": State(apply=_sanger_ready),
+    "sanger-preflight-error": State(apply=_sanger_preflight),
     "sanger-running": State(apply=_sanger_running),
+    "sanger-cancelled": State(apply=_sanger_cancelled),
+    "results-ngs-all-ok": State(apply=_results("ngs", _show_ngs("results-ngs-all-ok"))),
+    "results-ngs-partial": State(apply=_results("ngs", _show_ngs("results-ngs-partial"))),
+    "results-ngs-no-counts": State(apply=_results("ngs", _show_ngs("results-ngs-no-counts"))),
+    "results-ngs-all-failed": State(apply=_results("ngs", _show_ngs("results-ngs-all-failed"))),
+    "results-sanger-partial": State(
+        apply=_results("sanger", _show_sanger("results-sanger-partial"))
+    ),
+    "results-sanger-all-matched": State(
+        apply=_results("sanger", _show_sanger("results-sanger-all-matched"))
+    ),
+    "results-error": State(apply=_results("ngs", lambda page: page.results.show_error(LONG_ERROR))),
+    "guide": State(grab=_guide),
+    "changelog": State(grab=_changelog),
     "settings": State(apply=_ngs_empty, grab=_settings_dialog),
     "settings-error": State(apply=_ngs_empty, grab=_settings_error_dialog),
 }
@@ -292,12 +432,51 @@ def parse_size(text: str) -> tuple[int, int]:
     return int(width), int(height)
 
 
+def open_state(name: str) -> tuple[MainWindow, QWidget]:
+    """建立主視窗並擺到指定狀態; 回傳 (主視窗, 要截圖或稽核的元件)
+
+    呼叫前要先建好 QApplication、套用主題、設定語言並把 ui_state.STATE_FILE 指到暫存檔。
+    對照表的資料來源會換成假資料 (換掉 main_window 模組內的名稱, 呼叫端不需還原)。
+    """
+    temp = Path(tempfile.mkdtemp(prefix="trim2sort_preview_"))
+    ref_file = temp / "ref_20261212.xlsx"
+    ref_file.write_bytes(b"")
+    env = PreviewEnv(str(ref_file), datetime.now() - timedelta(days=3))
+    state = STATES[name]
+    if state.prepare:
+        state.prepare(env)
+    mock.patch.object(main_window, "find_latest_ref_file", lambda: env.ref_path).start()
+    mock.patch.object(main_window, "read_reference_date", lambda _path: env.generated_at).start()
+    window = MainWindow(startup=state.startup() if state.startup else fake_startup())
+    window.show()
+    target: QWidget = window
+    if state.apply:
+        state.apply(window)
+    if state.grab:
+        target = state.grab(window)
+    return window, target
+
+
+def settle(milliseconds: int = SETTLE_MS) -> None:
+    """處理事件一小段時間, 讓排版與動畫穩定"""
+    deadline = datetime.now() + timedelta(milliseconds=milliseconds)
+    while datetime.now() < deadline:
+        QCoreApplication.processEvents()
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawTextHelpFormatter
+    )
     parser.add_argument("--lang", choices=("zh", "en"), default="zh")
     parser.add_argument("--mode", choices=("ngs", "sanger"), default="ngs")
     parser.add_argument("--size", default="1040x660", help="window size, e.g. 1040x660")
-    parser.add_argument("--state", choices=sorted(STATES), default="default")
+    parser.add_argument(
+        "--state",
+        choices=sorted(STATES),
+        default="default",
+        help="screen state (default: %(default)s)",
+    )
     parser.add_argument("--out", default="ui_shots", help="output folder")
     parser.add_argument(
         "--offscreen",
@@ -312,32 +491,13 @@ def main() -> int:
     ui_state.STATE_FILE = temp / "ui_state.json"  # 不可寫到專案的 logs/ui_state.json
     ui_state.save_mode(args.mode)
 
-    ref_file = temp / "ref_20261212.xlsx"
-    ref_file.write_bytes(b"")
-    env = PreviewEnv(str(ref_file), datetime.now() - timedelta(days=3))
-    state = STATES[args.state]
-    if state.prepare:
-        state.prepare(env)
-    # 把對照表的資料來源換成假資料 (換掉 main_window 模組內的名稱)
-    mock.patch.object(main_window, "find_latest_ref_file", lambda: env.ref_path).start()
-    mock.patch.object(main_window, "read_reference_date", lambda _path: env.generated_at).start()
-
     app = QApplication(sys.argv[:1])
     app.setWindowIcon(QIcon(str(get_window_icon_path())))
     apply_theme(app)
-    window = MainWindow(startup=state.startup() if state.startup else fake_startup())
     width, height = parse_size(args.size)
+    window, target_widget = open_state(args.state)
     window.setGeometry(20, 20, width, height)
-    window.show()
-    target_widget: QWidget = window
-    if state.apply:
-        state.apply(window)
-    if state.grab:
-        target_widget = state.grab(window)
-    # 等排版與動畫穩定
-    deadline = datetime.now() + timedelta(milliseconds=SETTLE_MS)
-    while datetime.now() < deadline:
-        QCoreApplication.processEvents()
+    settle()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     target = out / f"{args.state}_{args.mode}_{args.lang}_{width}x{height}.png"
