@@ -4,8 +4,17 @@ Shared widgets. Look and feel comes from theme.py's QSS through dynamic properti
 (role / kind / error); this file only sets the properties and the behavior.
 """
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QEnterEvent, QMouseEvent, QPainter, QPaintEvent
+from PySide6.QtCore import QDir, QEvent, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import (
+    QColor,
+    QEnterEvent,
+    QIcon,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
@@ -21,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.ui import icons, theme, tokens
-from src.ui.tokens import SIZE, SPACE
+from src.ui.tokens import ANALYSIS_SIZE, SIZE, SPACE
 from src.utils.i18n import tr
 
 # 橫幅種類 → 圖示與標題顏色 (唯一決定點)
@@ -63,7 +72,10 @@ def divider() -> QFrame:
 
 
 class PrimaryButton(QPushButton):
-    """主要按鈕 (黃色): hover 時底色以 100ms 插值; 其餘狀態由 QSS 直接切換"""
+    """主要按鈕 (黃色): hover 時底色以 100ms 插值; 其餘狀態由 QSS 直接切換
+
+    插值期間由 paintEvent 自繪底色, 不改樣式表 (每格 setStyleSheet 會重算整顆按鈕的樣式)。
+    """
 
     def __init__(self, text: str, parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
@@ -73,16 +85,17 @@ class PrimaryButton(QPushButton):
         self._anim = QVariantAnimation(self)
         self._anim.setEasingCurve(theme.EASE)
         self._anim.valueChanged.connect(self._apply)
-        self._anim.finished.connect(self._clear)
+        self._anim.finished.connect(self.update)
+
+    @property
+    def fading(self) -> bool:
+        """是否正在做 hover 底色插值"""
+        return self._anim.state() == QVariantAnimation.State.Running
 
     def _apply(self, value: object) -> None:
         if isinstance(value, QColor):
             self._color = value
-            # 動畫期間暫時蓋過 QSS 的底色; 結束後清掉, 交回 QSS 的 hover / pressed / disabled
-            self.setStyleSheet(f"background: {value.name()};")
-
-    def _clear(self) -> None:
-        self.setStyleSheet("")
+            self.update()
 
     def _fade_to(self, target: str) -> None:
         ms = theme.motion_ms("hover")
@@ -94,6 +107,27 @@ class PrimaryButton(QPushButton):
         self._anim.setEndValue(QColor(target))
         self._anim.start()
 
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if not self.fading:
+            super().paintEvent(event)  # 靜止時完全交給 QSS (含 hover / pressed / focus / disabled)
+            return
+        # 插值期間 (只在可用且未按下時發生): 自繪底色、框線與文字, 外觀與 QSS 的 primary 相同
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        focused = self.hasFocus()
+        width = float(SIZE["focus_border"] if focused else SIZE["border"])
+        rect = QRectF(self.rect()).adjusted(width / 2, width / 2, -width / 2, -width / 2)
+        painter.setBrush(self._color)
+        painter.setPen(QPen(QColor(tokens.FOCUS if focused else tokens.YELLOW_EDGE), width))
+        painter.drawRoundedRect(rect, tokens.RADIUS["control"], tokens.RADIUS["control"])
+        painter.setPen(QColor(tokens.INK))
+        painter.setFont(theme.font("button"))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
+
+    def _stop_fade(self) -> None:
+        self._anim.stop()
+        self.update()
+
     def enterEvent(self, event: QEnterEvent) -> None:
         self._fade_to(tokens.YELLOW_HOVER)
         super().enterEvent(event)
@@ -103,16 +137,31 @@ class PrimaryButton(QPushButton):
         super().leaveEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        self._anim.stop()
-        self._clear()
+        self._stop_fade()
         super().mousePressEvent(event)
 
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.EnabledChange:
-            self._anim.stop()
-            self._clear()
+            self._stop_fade()
             self._color = QColor(tokens.BRAND_YELLOW)
         super().changeEvent(event)
+
+
+def _padded_icon(name: str, color: str) -> QIcon:
+    """圖示右側補透明留白 (圖示與文字的間距 QSS 無法設定, 只能放在圖示本身)"""
+    gap = SIZE["icon_text_gap"]
+    result = QIcon()
+    for mode, tint in ((QIcon.Mode.Normal, color), (QIcon.Mode.Disabled, tokens.TEXT_DISABLED)):
+        source = icons.pixmap(name, tint)
+        ratio = source.devicePixelRatio()
+        canvas = QPixmap(round(source.width() + gap * ratio), source.height())
+        canvas.setDevicePixelRatio(ratio)
+        canvas.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(canvas)
+        painter.drawPixmap(0, 0, source)
+        painter.end()
+        result.addPixmap(canvas, mode)
+    return result
 
 
 def make_button(
@@ -130,11 +179,14 @@ def make_button(
     if role != "primary":
         button.setProperty("role", role)
     if icon_name:
-        button.setIcon(icons.icon(icon_name, icon_color))
-        button.setIconSize(QSize(SIZE["icon"], SIZE["icon"]))
+        button.setIcon(_padded_icon(icon_name, icon_color))
+        button.setIconSize(QSize(SIZE["icon"] + SIZE["icon_text_gap"], SIZE["icon"]))
     if tooltip:
         button.setToolTip(tooltip)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
+    if role != "primary":
+        # 只有鍵盤 Tab 會停在按鈕上: 滑鼠點過不留焦點框 (程式主動 setFocus 仍會顯示)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
     return button
 
 
@@ -174,23 +226,31 @@ class PathField(QLineEdit):
         self.editingFinished.connect(self._on_leave)
 
     def path(self) -> str:
-        """目前文字 (去掉前後空白與貼上時常帶的引號)"""
-        return self.text().strip().strip('"')
+        """目前文字 (去掉前後空白與貼上時常帶的引號; 一律是系統分隔符號, Windows 為反斜線)"""
+        return QDir.toNativeSeparators(self.text().strip().strip('"'))
 
     def set_path(self, text: str) -> None:
-        """程式填值 (不發 committed)"""
-        self.setText(text)
+        """程式填值 (不發 committed); 顯示與回傳都用系統分隔符號, 記錄裡讀回的正斜線也會轉"""
+        self.setText(QDir.toNativeSeparators(text))
         self._committed = self.path()
+
+    def _normalize_display(self) -> None:
+        """使用者貼上正斜線路徑時, 確認後把欄位內容改成系統分隔符號"""
+        native = self.path()
+        if native and self.text() != native:
+            self.setText(native)
 
     def set_error(self, error: bool) -> None:
         """切換錯誤框 (下方的錯誤文字由頁面自己顯示)"""
         set_prop(self, "error", error)
 
     def _on_enter(self) -> None:
+        self._normalize_display()
         self._committed = self.path()
         self.committed.emit(self._committed)
 
     def _on_leave(self) -> None:
+        self._normalize_display()
         if self.path() != self._committed:
             self._committed = self.path()
             self.committed.emit(self._committed)
@@ -270,10 +330,9 @@ class Banner(QFrame):
             self.detail_edit = QPlainTextEdit(detail)
             self.detail_edit.setReadOnly(True)
             self.detail_edit.setFont(self.font())
-            # 高度依行數估算, 最高 SIZE["log_h"] (更長的內容在框內捲動); 此時元件還沒排版, 量不到實際高度
-            lines = detail.count("\n") + 1
-            content_h = lines * tokens.TYPE["body"].line + 2 * SPACE["sm"]
-            self.detail_edit.setFixedHeight(min(SIZE["log_h"], content_h))
+            # 高度依行數估算, 最多 banner_detail_lines 行 (更長的內容在框內捲動); 此時元件還沒排版, 量不到實際高度
+            lines = min(detail.count("\n") + 1, ANALYSIS_SIZE["banner_detail_lines"])
+            self.detail_edit.setFixedHeight(lines * tokens.TYPE["body"].line + 2 * SPACE["sm"])
             self.detail_edit.hide()
             outer.addWidget(self.detail_edit)
 

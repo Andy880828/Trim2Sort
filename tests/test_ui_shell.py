@@ -20,7 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QCoreApplication, QRect
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QPlainTextEdit
 
 from src.ui import main_window, tokens
 from src.ui.log_panel import MAX_LINES, LogPanel, QtLogHandler, color_for_level
@@ -451,7 +451,7 @@ def test_classify_ref_four_states(tmp_path: Path) -> None:
     assert (undated.state, undated.text) == (RefState.UNDATED, "沒有產生日期")
     for missing_path in ("", str(tmp_path / "nope.xlsx")):
         missing = classify_ref(missing_path, now, now)
-        assert (missing.state, missing.text) == (RefState.MISSING, "找不到對照表, 結果不會有中文名")
+        assert (missing.state, missing.text) == (RefState.MISSING, "找不到對照表")
 
 
 def test_ref_card_shows_state_and_manual_suffix(app: QApplication, tmp_path: Path) -> None:
@@ -606,12 +606,7 @@ def test_error_box_appends_version_label(
 
 
 # 直接呼叫 QMessageBox.critical / warning 的位置 → 例外理由。其餘位置的訊息參數都必須是 append_version(...)
-DIRECT_BOX_EXEMPT: dict[tuple[str, str], str] = {
-    (
-        "src/ui/results_view.py",
-        "show_open_error",
-    ): "開檔失敗框尚未附版本標示 (測試可替換的獨立函式)",
-}
+DIRECT_BOX_EXEMPT: dict[tuple[str, str], str] = {}
 
 
 def _direct_box_calls(source: str) -> list[tuple[int, str]]:
@@ -669,3 +664,18 @@ def test_direct_box_detector_finds_probes() -> None:
     good = "def f():\n    QMessageBox.critical(None, 't', append_version(m))"
     assert _direct_box_calls(good) == []
     assert _direct_box_calls("def f():\n    QMessageBox.information(None, 't', 'm')") == []
+
+
+def test_log_panel_wraps_long_lines(app: QApplication) -> None:
+    _logger, _handler, panel = make_panel()
+    assert panel.edit.lineWrapMode() == QPlainTextEdit.LineWrapMode.WidgetWidth
+
+
+def test_missing_ref_is_two_short_lines_not_one_long_sentence(app: QApplication) -> None:
+    """窄欄裡一整句會斷在「中文名」中間: 拆成狀態行與說明行"""
+    status = classify_ref("", None)
+    assert (status.text, status.second_line) == ("找不到對照表", "結果不會有中文名")
+    card = RefTableCard()
+    card.set_ref("", None, manual=False)
+    assert card.status_label.text() == "找不到對照表"
+    assert card.date_label.text() == "結果不會有中文名" and not card.date_label.isHidden()

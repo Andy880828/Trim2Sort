@@ -18,7 +18,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtCore import QCoreApplication, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton, QWidget
 
@@ -44,6 +44,7 @@ from src.ui.settings_dialog import (
     default_values,
 )
 from src.ui.theme import apply_theme
+from src.ui.tokens import MONO_FAMILIES
 from src.ui.worker import TaskRunner
 from src.utils import i18n, ui_state
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
@@ -315,7 +316,7 @@ def test_outputs_feedback(ngs: NgsPage, folders: dict[str, str]) -> None:
     (outputs / "C_quality").mkdir()
     ngs.fill()
     assert ngs.outputs_row.feedback.kind is FeedbackKind.WARNING
-    assert ngs.outputs_row.feedback_text == "內有上一次的結果, 開始分析時會清除"
+    assert ngs.outputs_row.feedback_text == "已有上次的結果, 開始分析時會清除"
     assert ngs.action.start_button.isEnabled()  # 警告不擋開始
     # 其他無關檔案: 沒有提示
     (outputs / "C_quality").rmdir()
@@ -483,6 +484,20 @@ def test_unexpected_error_while_preparing_is_shown_not_raised(
 # --- 開始 → 進度 → 完成 ---
 
 
+def form_locked(page: NgsPage | SangerPage) -> bool:
+    """輸入 (路徑欄、選擇鈕、下拉) 全部停用; 回饋行的「查看清單」維持可用 (唯讀資訊)"""
+    inputs = [
+        w
+        for row in page.rows().values()
+        for w in (row.path_field, row.browse_button, *row._extras)
+        if w is not None
+    ]
+    assert inputs
+    return all(not w.isEnabled() for w in inputs) and all(
+        row.toggle_button.isEnabled() for row in page.rows().values()
+    )
+
+
 def test_run_to_completion_switches_to_results(
     ngs: NgsPage, folders: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -507,7 +522,7 @@ def test_run_to_completion_switches_to_results(
     ngs.action.start_button.click()
     assert running == [True]
     assert ngs.is_running()
-    assert not ngs.form.isEnabled()
+    assert form_locked(ngs)
     assert not ngs.settings_button.isEnabled()
     assert ngs.action.mode is BarMode.RUNNING
     assert ngs.action.cancel_button.isVisibleTo(ngs)
@@ -534,7 +549,7 @@ def test_run_to_completion_switches_to_results(
     assert ngs.stack.currentIndex() == 1
     assert running == [True, False]
     assert finished == [True]
-    assert ngs.form.isEnabled()
+    assert not form_locked(ngs)
     assert ngs.action.status_label.text() == "分析結束, 看「結果」分頁"
     assert ngs.action.mode is BarMode.FINISHED
     assert ngs.action.start_button.isEnabled()
@@ -594,21 +609,21 @@ def test_cancel_flow(
     assert ngs.action.mode is BarMode.CANCELLING
     assert ngs.action.cancel_button.text() == "取消中…"
     assert not ngs.action.cancel_button.isEnabled()
-    assert ngs.action.status_label.text() == "取消中: 目前這個步驟結束後就會停止"
+    assert ngs.action.status_label.text() == "取消中: 本步驟結束後停止"
     assert ngs.action.strip.mode is StripMode.CANCELLING
     assert ngs.is_running()  # 還沒結束: 外殼仍視為分析中
     # 取消中再來進度訊息, 文字不會被蓋掉
     ngs._on_progress("步驟 4/9 過濾長度: a", 0.5)
-    assert ngs.action.status_label.text() == "取消中: 目前這個步驟結束後就會停止"
+    assert ngs.action.status_label.text() == "取消中: 本步驟結束後停止"
     wait_until(lambda: not ngs.is_running())
     assert finished == [False]
     assert running == [True, False]
     assert ngs.tabs.currentIndex() == 0
     assert not ngs.tabs.isTabEnabled(1)
-    assert ngs.action.status_label.text() == "分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"
+    assert ngs.action.status_label.text() == "已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"
     assert ngs.action.mode is BarMode.CANCELLED
     assert ngs.action.start_button.isEnabled()
-    assert ngs.form.isEnabled()
+    assert not form_locked(ngs)
     # 保留到下一次操作
     ngs._refresh_action()
     assert ngs.action.mode is BarMode.CANCELLED
@@ -664,7 +679,7 @@ def test_other_mode_running_disables_start_with_reason(
     ready_ngs(ngs, folders)
     ngs.on_other_mode_running("Sanger")
     assert not ngs.action.start_button.isEnabled()
-    assert ngs.action.status_label.text() == "Sanger 分析進行中, 結束後才能開始"
+    assert ngs.action.status_label.text() == "Sanger 分析進行中"
     assert ngs.action.start_button.toolTip() == ngs.action.status_label.text()
     ngs._start_if_ready()
     assert not ngs.is_running()
@@ -680,7 +695,7 @@ def test_previous_analysis_still_stopping_recovers_by_itself(
     monkeypatch.setattr(TaskRunner, "any_running", staticmethod(lambda: busy[0]))
     ngs._refresh_action()
     assert not ngs.action.start_button.isEnabled()
-    assert ngs.action.status_label.text() == "上一個分析正在停止, 請稍候"
+    assert ngs.action.status_label.text() == "上一個分析停止中"
     busy[0] = False
     wait_until(lambda: ngs.action.start_button.isEnabled())
     assert ngs.action.status_label.text() == "可以開始: 2 個樣本"
@@ -713,12 +728,12 @@ def test_main_window_blocks_other_page_while_one_runs(
         ngs_p.start_analysis()
         assert sanger_p.is_running() is False
         assert isinstance(sanger_p, SangerPage)
-        assert sanger_p.action.status_label.text() == "NGS 分析進行中, 結束後才能開始"
+        assert sanger_p.action.status_label.text() == "NGS 分析進行中"
         assert not sanger_p.action.start_button.isEnabled()
         assert window.windowTitle().endswith("Trim2Sort") or "NGS" in window.windowTitle()
         run.gate.set()
         wait_until(lambda: not ngs_p.is_running())
-        wait_until(lambda: sanger_p.action.status_label.text() != "NGS 分析進行中, 結束後才能開始")
+        wait_until(lambda: sanger_p.action.status_label.text() != "NGS 分析進行中")
     finally:
         window._rebuilding = True
         window.close()
@@ -839,7 +854,7 @@ def test_settings_validation_shows_errors_under_fields_and_stays_open(app: QAppl
     assert "X ! " not in dialog.errors["forward"].text()
     assert "X" in dialog.errors["forward"].text()
     assert "不可空白" in dialog.errors["reverse"].text()
-    assert "必須是整數" in dialog.errors["quality"].text()
+    assert "須為整數" in dialog.errors["quality"].text()
     assert "不可為負數" in dialog.errors["length"].text()
     assert dialog.forward_edit.property("error") is True
     # 修好後可以確定, 錯誤清掉
@@ -1336,3 +1351,397 @@ def test_english_pages_and_dialog_have_no_chinese(
     finally:
         page.close()
         sanger_p.close()
+
+
+# --- 設計審查修正 ---
+
+
+def _results_page(page: NgsPage) -> int:
+    stack = page.results._stack
+    assert stack is not None
+    return stack.currentIndex()
+
+
+def test_new_run_clears_and_disables_results_tab(
+    ngs: NgsPage, folders: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.ui.results_view import PAGE_EMPTY, PAGE_REPORT
+
+    first = FakeRun(result=fake_report(tmp_path))
+    first.gate.set()
+    second = FakeRun(result=fake_report(tmp_path))
+    runs = iter([first, second])
+    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda _r: next(runs))
+    ready_ngs(ngs, folders)
+    ngs.start_analysis()
+    wait_until(lambda: not ngs.is_running())
+    assert ngs.tabs.isTabEnabled(1) and ngs.tabs.currentIndex() == 1
+    assert _results_page(ngs) == PAGE_REPORT
+    # 再開始一次: 結果分頁立刻清空並停用, 畫面回到「分析」分頁
+    ngs.start_analysis()
+    assert ngs.is_running()
+    assert not ngs.tabs.isTabEnabled(1)
+    assert ngs.tabs.currentIndex() == 0
+    assert _results_page(ngs) == PAGE_EMPTY
+    # 取消後維持停用 (輸出資料夾裡只剩未完成的檔案)
+    wait_until(second.started.is_set)
+    ngs.cancel_analysis()
+    wait_until(lambda: not ngs.is_running())
+    assert not ngs.tabs.isTabEnabled(1)
+    assert _results_page(ngs) == PAGE_EMPTY
+    assert ngs.action.strip.mode is StripMode.CANCELLED
+
+
+def test_cancelled_strip_keeps_finished_cells_and_marks_the_stopped_one(app: QApplication) -> None:
+    strip = PipelineStrip([(c, c) for c in "ABCDE"])
+    strip.set_progress(StripMode.CANCELLED, 2)
+    assert strip.cell_states() == [StepState.DONE, StepState.DONE] + [StepState.TODO] * 3
+    assert not strip.breathing
+
+
+def test_idle_strip_uses_quiet_colors_and_running_restores_them(app: QApplication) -> None:
+    from PySide6.QtGui import QColor
+
+    from src.ui import tokens
+
+    strip = PipelineStrip([("A", "a"), ("B", "b")])
+    _bg, text, edge = strip._shown[0]
+    assert (edge, text) == (QColor(tokens.STEP_IDLE_EDGE), QColor(tokens.STEP_IDLE_TEXT))
+    strip.set_progress(StripMode.RUNNING, 0)
+    strip._color_anim.stop()
+    strip._shown = list(strip._to)
+    assert strip._shown[1][2] == QColor(tokens.STEP_TODO_EDGE)
+
+
+def test_strip_pauses_breathing_when_hidden_and_restarts_from_full_opacity(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.ui import theme
+
+    monkeypatch.setattr(theme, "animations_enabled", lambda: True)
+    strip = PipelineStrip([("A", "a"), ("B", "b")])
+    strip.show()
+    strip.set_progress(StripMode.RUNNING, 0)
+    assert strip.breathing
+    strip._on_breathe(0.7)
+    strip.hide()
+    assert not strip.breathing
+    assert strip._opacity == 1.0
+    strip.show()
+    assert strip.breathing
+    assert strip._opacity == 1.0
+    # 視窗最小化 (offscreen 平台不一定送 hide 事件, 直接走視窗狀態分支)
+    monkeypatch.setattr(strip.window(), "isMinimized", lambda: True)
+    strip._sync_breathe()
+    assert not strip.breathing
+
+
+def test_ready_text_is_ink_not_muted(ngs: NgsPage, folders: dict[str, str]) -> None:
+    ready_ngs(ngs, folders)
+    assert ngs.action.status_label.property("tone") == "default"
+    ngs.fill(samples="")
+    assert ngs.action.status_label.property("tone") == "muted"
+
+
+def test_empty_feedback_hides_its_row_and_steps_have_one_gap(
+    ngs: NgsPage, folders: dict[str, str]
+) -> None:
+    from src.ui.tokens import SPACE
+
+    assert ngs.form_layout.spacing() == SPACE["xxl"]
+    assert ngs.samples_row._feedback_box.isHidden()
+    ready_ngs(ngs, folders)
+    assert not ngs.samples_row._feedback_box.isHidden()
+    # 「查看清單」緊接在說明文字後面, 不貼右緣
+    QCoreApplication.processEvents()
+    text, toggle = ngs.samples_row._text, ngs.samples_row.toggle_button
+    assert toggle.geometry().left() - text.geometry().right() <= SPACE["sm"] + 1
+
+
+def test_secondary_buttons_do_not_keep_focus_after_a_mouse_click(
+    ngs: NgsPage, folders: dict[str, str]
+) -> None:
+    from src.ui.widgets import make_button
+
+    for role in ("secondary", "text", "rail", "rail_link", "status"):
+        assert make_button("x", role).focusPolicy() == Qt.FocusPolicy.TabFocus
+    ready_ngs(ngs, folders)
+    toggle = ngs.samples_row.toggle_button
+    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton)
+    assert ngs.samples_row.expanded, "點擊要照常作用"
+    assert ngs.window().focusWidget() is not toggle
+    # 程式主動給焦點 (開始前檢查失敗) 仍然有效
+    toggle.setFocus()
+    assert ngs.window().focusWidget() is toggle
+
+
+def test_primary_button_fades_without_touching_the_style_sheet(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.ui import theme
+    from src.ui.widgets import PrimaryButton
+
+    monkeypatch.setattr(theme, "animations_enabled", lambda: True)
+    button = PrimaryButton("go")
+    button.show()
+    button._fade_to("#FFE45C")
+    assert button.fading
+    button._apply(button._anim.endValue())
+    assert button.styleSheet() == "", "插值不可逐格 setStyleSheet (會重算整顆按鈕的樣式)"
+    QTest.mousePress(button, Qt.MouseButton.LeftButton)
+    QTest.mouseRelease(button, Qt.MouseButton.LeftButton)
+    assert not button.fading
+
+
+def test_path_fields_use_native_separators(ngs: NgsPage, folders: dict[str, str]) -> None:
+    import sys
+
+    if sys.platform != "win32":
+        pytest.skip("分隔符號只在 Windows 轉換")
+    field = ngs.samples_row.path_field
+    assert field is not None
+    forward = Path(folders["samples"]).as_posix()
+    ngs.fill(samples=forward)
+    assert "/" not in field.text() and "/" not in field.path()
+    # 使用者貼上正斜線路徑: 確認後欄位改成反斜線
+    field.setText(forward)
+    field.editingFinished.emit()
+    assert field.text() == field.path() and "/" not in field.text()
+
+
+def test_banner_detail_is_capped_at_four_lines_and_links_are_short(app: QApplication) -> None:
+    from src.ui.tokens import ANALYSIS_SIZE, SIZE, SPACE, TYPE
+    from src.ui.widgets import Banner
+
+    banner = Banner("warning", "t", "\n".join(f"line {i}" for i in range(10)))
+    assert banner.detail_edit is not None and banner.detail_button is not None
+    expected = ANALYSIS_SIZE["banner_detail_lines"] * TYPE["body"].line + 2 * SPACE["sm"]
+    assert banner.detail_edit.height() == expected
+    banner.show()
+    assert banner.detail_button.height() <= SIZE["banner_link_h"] + 2
+
+
+def test_tab_row_has_a_baseline_and_focus_ring_in_the_theme(ngs: NgsPage) -> None:
+    from src.ui import theme, tokens
+
+    tab_row = ngs.tabs.parent()
+    assert tab_row is not None and tab_row.objectName() == "TabRow"
+    assert ngs.tabs.tabRect(0).width() >= tokens.SIZE["tab_min_w"]
+    qss = theme.build_qss()
+    assert "outline: none" not in qss
+    focus_rule = next(line for line in qss.splitlines() if line.startswith("QTabBar::tab:focus"))
+    assert f"solid {tokens.FOCUS}" in focus_rule
+
+
+def test_ctrl_o_opens_the_result_folder_only_on_the_results_tab(
+    ngs: NgsPage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.ui import results_view
+
+    opened: list[Path] = []
+    monkeypatch.setattr(results_view, "open_path", opened.append)
+    ngs.activateWindow()
+    assert QTest.qWaitForWindowActive(ngs)
+    ngs.results.show_ngs_report(fake_report(tmp_path))
+    QTest.keyClick(ngs, Qt.Key.Key_O, Qt.KeyboardModifier.ControlModifier)
+    assert opened == [], "在「分析」分頁不作用"
+    ngs._show_results_tab()
+    QTest.keyClick(ngs, Qt.Key.Key_O, Qt.KeyboardModifier.ControlModifier)
+    assert opened == [tmp_path]
+
+
+def test_database_dir_field_says_what_to_enter(ngs: NgsPage, sanger: SangerPage) -> None:
+    field = ngs.database_row.path_field
+    assert field is not None
+    assert field.placeholderText() == "資料庫所在的資料夾"
+    samples_field = ngs.samples_row.path_field
+    assert samples_field is not None and samples_field.placeholderText() == "尚未選擇"
+
+
+SETTINGS_TOOLS = {"cutadapt": "C:/x/cutadapt.exe", "vsearch": "C:/x/vsearch.exe", "blastn": ""}
+
+
+def test_settings_dialog_scrolls_on_a_shorter_screen(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Short:
+        def availableGeometry(self) -> QRect:
+            return QRect(0, 0, 1366, 400)
+
+    monkeypatch.setattr(SettingsDialog, "screen", lambda _self: Short())
+    dialog = SettingsDialog(default_values(), SETTINGS_TOOLS)
+    dialog.show()
+    QCoreApplication.processEvents()
+    assert dialog.height() <= 400
+    assert dialog._scroll.verticalScrollBar().isVisible()
+    assert (
+        dialog.ok_button.mapTo(dialog, dialog.ok_button.rect().bottomLeft()).y() <= dialog.height()
+    )
+    dialog.close()
+
+
+def test_settings_dialog_tool_rows_and_mono_primers(app: QApplication) -> None:
+    tools = {
+        "cutadapt": "C:\\a\\bin\\cutadapt.exe",
+        "vsearch": "C:\\a\\bin\\vsearch.exe",
+        "blastn": "",
+    }
+    dialog = SettingsDialog(default_values(), tools)
+    dialog.show()
+    QCoreApplication.processEvents()
+    assert dialog.forward_edit.font().family() in MONO_FAMILIES, "Primer 序列要用等寬字型"
+    edit = dialog.tool_fields["cutadapt"]
+    assert edit.cursorPosition() == len(edit.text()), "顯示路徑的結尾 (執行檔名)"
+    assert tools["cutadapt"] in edit.toolTip()
+    assert dialog.tool_status["cutadapt"].isHidden(), "自動偵測是正常狀態, 不佔一行"
+    assert not dialog.tool_status["blastn"].isHidden(), "找不到要顯示"
+    edit.setText("C:\\elsewhere\\cutadapt.exe")
+    assert dialog.tool_status["cutadapt"].isHidden() is False
+    dialog.close()
+
+
+# 版面高度和字型有關, offscreen 平台沒有任何系統字型 (量出來的字寬不是真的), 所以這組檢查在子行程用真實視窗平台量
+REAL_FONT_SCAN = r"""
+import json, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from PySide6.QtCore import QCoreApplication, QRect
+from PySide6.QtWidgets import QApplication
+from src.ui.analysis import BarMode
+from src.ui.ngs_page import NgsPage
+from src.ui.settings_dialog import SettingsDialog, default_values
+from src.ui.theme import apply_theme
+from src.ui.tokens import SIZE
+from src.utils import i18n, ui_state
+
+ui_state.STATE_FILE = Path(tempfile.mkdtemp()) / "s.json"
+app = QApplication([])
+apply_theme(app)
+
+
+class Shell:
+    def toast(self, t): pass
+    def show_log(self): pass
+    def copy_diagnostics(self): pass
+    def current_ref_path(self): return ""
+    def tool_statuses(self): return []
+    def open_guide(self): pass
+
+
+class Screen545:
+    def availableGeometry(self):
+        return QRect(0, 0, 1092, 545)
+
+
+SettingsDialog.screen = lambda self: Screen545()
+result = {"bar": {}, "dialog": {}}
+for lang in ("en", "zh"):
+    i18n.set_language(lang)
+    page = NgsPage(Shell())
+    page.resize(SIZE["window_min_w"] - SIZE["rail_w"], 480)
+    page.show()
+    texts = {
+        "running": i18n.tr("步驟 {number}/{total} {label}: {name}", number=8, total=9,
+                           label=i18n.tr("BLAST 比對"), name="site10"),
+        "cancelling": i18n.tr("取消中: 本步驟結束後停止"),
+        "cancelled": i18n.tr("已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"),
+    }
+    modes = {"running": BarMode.RUNNING, "cancelling": BarMode.CANCELLING, "cancelled": BarMode.CANCELLED}
+    for name, mode in modes.items():
+        page.action.set_mode(mode, texts[name], "warning")
+        if mode is BarMode.RUNNING:
+            page.action.start_clock(252)
+        QCoreApplication.processEvents()
+        label = page.action.status_label
+        extra = page.action.elapsed_label.sizeHint().height() if mode is not BarMode.CANCELLED else 0
+        result["bar"][f"{lang}-{name}"] = [label.heightForWidth(label.width()), extra]
+    page.close()
+    tools = {"cutadapt": "C:/x/cutadapt.exe", "vsearch": "C:/x/vsearch.exe", "blastn": ""}
+    dialog = SettingsDialog(default_values(), tools)
+    dialog.show()
+    QCoreApplication.processEvents()
+    plain = [dialog.height(), dialog._scroll.verticalScrollBar().isVisible()]
+    dialog.mode_combo.setCurrentIndex(1)
+    dialog.forward_edit.setText("GTC!X"); dialog.reverse_edit.setText("AC#")
+    dialog.quality_edit.setText("abc"); dialog.length_edit.setText("-")
+    dialog.accept()
+    QCoreApplication.processEvents()
+    shown = all(not dialog.errors[k].isHidden() for k in ("forward", "reverse", "quality", "length"))
+    result["dialog"][lang] = [plain, [dialog.height(), shown, dialog.ok_button.mapTo(dialog, dialog.ok_button.rect().bottomLeft()).y()]]
+    dialog.close()
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtWidgets import QPushButton
+from PySide6.QtCore import Qt
+from src.ui import theme
+
+
+def ink(image):
+    return sum(255 - image.pixelColor(x, y).red() for x in range(image.width()) for y in range(image.height()))
+
+
+result["ink"] = {}
+for text in ("開啟", "選擇", "log", "Open"):
+    button = QPushButton(text)
+    button.setFixedSize(200, 30)
+    button.setStyleSheet("QPushButton{border:none;background:white;color:black;font-size:13px;font-weight:600}")
+    button.ensurePolished()
+    qss = QImage(200, 30, QImage.Format.Format_RGB32)
+    qss.fill(QColor("white"))
+    button.render(qss)
+    painted = QImage(200, 30, QImage.Format.Format_RGB32)
+    painted.fill(QColor("white"))
+    painter = QPainter(painted)
+    painter.setFont(theme.font("button"))
+    painter.setPen(QColor("black"))
+    painter.drawText(painted.rect(), Qt.AlignmentFlag.AlignCenter, text)
+    painter.end()
+    result["ink"][text] = [ink(qss), ink(painted)]
+print("RESULT=" + json.dumps(result))
+"""
+
+
+def test_real_font_layout_action_bar_dialog_and_text_weight(tmp_path: Path) -> None:
+    """英文 900 寬: 動作列狀態文字最多兩行 (含第二行的經過時間放得進動作列); 設定對話框在可用高 545 的螢幕放得下;
+    自繪按鈕字的粗細與 QSS 按鈕相同
+
+    用真實視窗平台在子行程量 (見上方說明); 沒有桌面可用時略過。
+    """
+    import json
+    import subprocess
+    import sys
+
+    from src.ui.tokens import SIZE, SPACE
+
+    root = Path(__file__).resolve().parent.parent
+    env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+    run = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", REAL_FONT_SCAN, str(root)],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        check=False,
+    )
+    if run.returncode != 0:
+        pytest.skip(f"真實視窗平台不可用: {run.stderr[-200:]}")
+    line = next(ln for ln in run.stdout.splitlines() if ln.startswith("RESULT="))
+    result = json.loads(line.removeprefix("RESULT="))
+    status_max = SIZE["action_bar_h"] - 2 * SPACE["md"]
+    assert result["bar"], "沒量到任何狀態: 檢查可能沒有真的在量"
+    for name, (status_h, elapsed_h) in result["bar"].items():
+        assert status_h <= status_max, (name, status_h)
+        assert status_h + elapsed_h <= SIZE["action_bar_h"], (name, status_h, elapsed_h)
+    # 自繪 (QPainter) 的 600 字重與 QSS 按鈕的筆畫墨量相同 (審查懷疑自繪會落回細體; 中英文實測都相同)
+    assert result["ink"]
+    for text, (qss_ink, painted_ink) in result["ink"].items():
+        assert qss_ink > 0 and painted_ink == pytest.approx(qss_ink, rel=0.05), text
+    for language, (plain, broken) in result["dialog"].items():
+        assert plain[0] <= 545, (
+            language,
+            plain,
+        )  # 超過螢幕可用高度時表單自己捲動, 按鈕不會被擠出去
+        height, errors_shown, ok_bottom = broken
+        assert errors_shown and height <= 545 and ok_bottom <= height, (language, broken)

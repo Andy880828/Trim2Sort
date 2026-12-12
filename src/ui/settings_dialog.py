@@ -1,4 +1,4 @@
-"""NGS 設定對話框: 引子與門檻、工具路徑
+"""NGS 設定對話框: Primer 與門檻、工具路徑
 
 NGS settings dialog: primers, thresholds and tool paths.
 
@@ -10,26 +10,28 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from src.ngs import NGS_TOOLS, NGSConfig, validate_config_values
-from src.ui import theme
 from src.ui.tokens import ANALYSIS_SIZE, SIZE, SPACE
 from src.ui.widgets import PathField, divider, label, secondary_button, set_prop, set_role
 from src.utils.i18n import tr
 
-# primer_mode 的值 (NGSConfig.primer_mode): 內建引子與自訂
+# primer_mode 的值 (NGSConfig.primer_mode): 內建 Primer 與自訂
 PRIMER_MIFISH = "MiFish-U"
 PRIMER_CUSTOM = "Manual"
 # 工具狀態
@@ -40,7 +42,7 @@ TOOL_MISSING = "missing"
 
 @dataclass(frozen=True)
 class SettingsValues:
-    """對話框的值 (引子已整理成大寫、門檻已轉成整數); tool_overrides 只含手動指定的工具"""
+    """對話框的值 (Primer 已整理成大寫、門檻已轉成整數); tool_overrides 只含手動指定的工具"""
 
     primer_mode: str
     forward_primer: str
@@ -83,7 +85,7 @@ def tool_state(text: str, auto_path: str) -> str:
 
 
 class SettingsDialog(QDialog):
-    """NGS 設定 (引子與門檻、工具); 確定時驗證, 有錯不關閉"""
+    """NGS 設定 (Primer 與門檻、工具); 確定時驗證, 有錯不關閉"""
 
     def __init__(
         self,
@@ -99,11 +101,24 @@ class SettingsDialog(QDialog):
         self._custom_primers = (current.forward_primer, current.reverse_primer)
         self._defaults = default_values()
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(SPACE["xxl"], SPACE["xxl"], SPACE["xxl"], SPACE["xxl"])
+        outer = self._outer = QVBoxLayout(self)
+        outer.setContentsMargins(SPACE["xxl"], SPACE["xxl"], SPACE["xxl"], SPACE["xxl"])
+        outer.setSpacing(SPACE["md"])
+        # 表單放進捲動區, 按鈕列固定貼底: 螢幕可用高度不夠時只有表單捲動, 「確定」一定看得到
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        form = QWidget()
+        form.setObjectName("WorkArea")
+        self._form = form
+        root = QVBoxLayout(form)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(SPACE["md"])
+        self._scroll.setWidget(form)
+        outer.addWidget(self._scroll, 1)
 
-        root.addWidget(label(tr("引子與門檻"), "section"))
+        root.addWidget(label(tr("Primer 與門檻"), "section"))
         grid = QGridLayout()
         grid.setHorizontalSpacing(SPACE["md"])
         grid.setVerticalSpacing(SPACE["xs"])
@@ -121,15 +136,15 @@ class SettingsDialog(QDialog):
         self.errors: dict[str, QLabel] = {}
         row = 0
         row = self._add_field(grid, row, "mode", tr("Primer 組合"), self.mode_combo)
-        row = self._add_field(grid, row, "forward", tr("正向 Primer (Forward)"), self.forward_edit)
-        row = self._add_field(grid, row, "reverse", tr("反向 Primer (Reverse)"), self.reverse_edit)
+        row = self._add_field(grid, row, "forward", tr("正向 Primer"), self.forward_edit)
+        row = self._add_field(grid, row, "reverse", tr("反向 Primer"), self.reverse_edit)
         row = self._add_field(
             grid,
             row,
             "quality",
             tr("品質門檻"),
             self.quality_edit,
-            tr("第一個低於此品質的位置截斷"),
+            tr("自第一個低於此品質的鹼基截斷"),
         )
         row = self._add_field(
             grid,
@@ -137,7 +152,7 @@ class SettingsDialog(QDialog):
             "length",
             tr("長度門檻"),
             self.length_edit,
-            tr("bp, 短於此長度的序列捨棄"),
+            tr("bp, 較短的序列捨棄"),
         )
 
         root.addSpacing(SPACE["sm"])
@@ -155,8 +170,8 @@ class SettingsDialog(QDialog):
         self.tool_buttons: dict[str, QPushButton] = {}
         for index, name in enumerate(NGS_TOOLS):
             edit = PathField(tr("找不到"))
-            edit.setText(current.tool_overrides.get(name) or self._auto_tools.get(name, ""))
-            edit.setCursorPosition(0)
+            edit.set_path(current.tool_overrides.get(name) or self._auto_tools.get(name, ""))
+            edit.setCursorPosition(len(edit.text()))  # 路徑有意義的是結尾 (執行檔名)
             edit.textChanged.connect(lambda _t, n=name: self._update_tool_status(n))
             button = secondary_button(tr("選擇"))
             button.setFixedWidth(SIZE["browse_w"])
@@ -174,7 +189,6 @@ class SettingsDialog(QDialog):
             tools.addWidget(status, index * 2 + 1, 1)
             self._update_tool_status(name)
 
-        root.addSpacing(SPACE["sm"])
         buttons = QHBoxLayout()
         buttons.setSpacing(SPACE["sm"])
         self.restore_button = secondary_button(tr("還原預設"))
@@ -190,16 +204,35 @@ class SettingsDialog(QDialog):
         buttons.addStretch(1)
         buttons.addWidget(self.cancel_button)
         buttons.addWidget(self.ok_button)
-        root.addLayout(buttons)
+        outer.addLayout(buttons)
 
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         self.set_values(current)
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        """表單全部放得下就不捲動; 超過螢幕可用高度 (比照主視窗取 screen_fraction_pct) 才捲動"""
+        screen = self.screen()
+        limit = (
+            screen.availableGeometry().height() * SIZE["screen_fraction_pct"] // 100
+            if screen is not None
+            else 0
+        )
+        margins, spacing = self._outer.contentsMargins(), self._outer.spacing()
+        fixed = margins.top() + margins.bottom() + spacing + self.ok_button.sizeHint().height()
+        # 多留一點: 顯示後的排版可能比顯示前量到的高 1 px, 會讓捲軸為了 1 px 冒出來
+        wanted = self._form.sizeHint().height() + 2 * SIZE["border"]
+        room = limit - fixed if limit else wanted
+        self._scroll.setMinimumHeight(min(wanted, room))
+        if limit:
+            self.setMaximumHeight(limit)
+        self.adjustSize()
 
     # --- 建構輔助 ---
 
     def _primer_edit(self) -> QLineEdit:
         edit = QLineEdit()
-        edit.setFont(theme.mono_font())
+        set_role(edit, "mono")  # 等寬字型由 QSS 指定 (widget 字型會被 app 樣式表蓋掉)
         return edit
 
     def _number_edit(self) -> QLineEdit:
@@ -246,10 +279,10 @@ class SettingsDialog(QDialog):
         self.length_edit.setText(str(values.length_threshold))
         self._apply_mode_lock()
         for name in NGS_TOOLS:
-            self.tool_fields[name].setText(
+            self.tool_fields[name].set_path(
                 values.tool_overrides.get(name) or self._auto_tools.get(name, "")
             )
-            self.tool_fields[name].setCursorPosition(0)
+            self.tool_fields[name].setCursorPosition(len(self.tool_fields[name].text()))
             self._update_tool_status(name)
         self._clear_errors()
 
@@ -277,7 +310,7 @@ class SettingsDialog(QDialog):
         locked = self.primer_mode() == PRIMER_MIFISH
         for edit in (self.forward_edit, self.reverse_edit):
             edit.setReadOnly(locked)
-            edit.setToolTip(tr("MiFish-U 的引子固定, 要修改請選「自訂」") if locked else "")
+            edit.setToolTip(tr("MiFish-U 的 Primer 固定, 要修改請選「自訂」") if locked else "")
         if locked:
             self.forward_edit.setText(self._defaults.forward_primer)
             self.reverse_edit.setText(self._defaults.reverse_primer)
@@ -345,6 +378,7 @@ class SettingsDialog(QDialog):
             set_prop(edits[key], "error", True)
         first = next(iter(problems))
         edits[first].setFocus()
+        self._fit_height()
 
     def accept(self) -> None:
         """確定: 驗證通過才關閉; 錯誤顯示在欄位下方"""
@@ -366,6 +400,12 @@ class SettingsDialog(QDialog):
         status = self.tool_status[name]
         status.setText(text)
         set_role(status, "error" if state == TOOL_MISSING else "small")
+        # 「自動偵測」是正常狀態, 不佔一行: 改放在路徑欄的 tooltip; 只有手動指定與找不到才顯示狀態列
+        path = self.tool_fields[name].path()
+        status.setVisible(state != TOOL_AUTO)
+        self.tool_fields[name].setToolTip(
+            tr("自動偵測: {path}", path=path) if state == TOOL_AUTO else path
+        )
 
     def tool_status_text(self, name: str) -> str:
         return self.tool_status[name].text()
@@ -375,4 +415,5 @@ class SettingsDialog(QDialog):
             self, tr("選擇 {name} 執行檔", name=name.capitalize()), self.tool_fields[name].path()
         )
         if path:
-            self.tool_fields[name].setText(path)
+            self.tool_fields[name].set_path(path)
+            self.tool_fields[name].setCursorPosition(len(self.tool_fields[name].text()))

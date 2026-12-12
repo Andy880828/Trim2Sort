@@ -50,10 +50,12 @@ STEP_NOW_TEXT = INK  # 目前步驟字
 STEP_TODO_BG = SURFACE  # 未到步驟色塊
 STEP_TODO_EDGE = BORDER_INPUT  # 未到步驟框
 STEP_TODO_TEXT = TEXT_MUTED  # 未到步驟字
+STEP_IDLE_EDGE = BORDER_SUBTLE  # 還沒開始分析時的色塊框 (九格全是框, 降低雜訊)
+STEP_IDLE_TEXT = TEXT_DISABLED  # 還沒開始分析時的色塊字 (步驟名稱在 tooltip)
 
 # --- 字型 (Qt 6 QFont.setFamilies: 英數用 Segoe UI, 缺字自動落到正黑體) ---
 UI_FAMILIES = ["Segoe UI", "Microsoft JhengHei UI"]  # 介面字型
-MONO_FAMILIES = ["Cascadia Mono", "Consolas"]  # 只用於引子序列、log、版本雜湊
+MONO_FAMILIES = ["Cascadia Mono", "Consolas"]  # 只用於 Primer 序列、log、版本雜湊
 
 
 class TypeStyle(NamedTuple):
@@ -128,6 +130,9 @@ SIZE = {
     "row_button_min_w": 56,  # 結果表列尾按鈕最小寬
     "error_icon": 32,  # 結果分頁流程錯誤狀態的圖示邊長
     "error_text_min_h": 120,  # 結果分頁錯誤原文框最小高
+    "tab_min_w": 48,  # 分頁最小寬 (停用的「結果」也要像一個分頁)
+    "banner_link_h": 20,  # 橫幅內文字按鈕最小高 (比一般連結矮, 橫幅才不會被撐高)
+    "icon_text_gap": 4,  # 按鈕內圖示右側補的留白 (QSS 無法設定圖示與文字的間距)
 }
 
 # --- 動效時間 (毫秒); easing 曲線在 theme.py ---
@@ -156,13 +161,14 @@ ANALYSIS_SIZE = {
     "feedback_h": 20,  # 回饋行最小高
     "combo_w": 360,  # 資料庫下拉寬
     "combo_label_w": 56,  # 「資料庫」小標籤寬 (中英文都放得下)
+    "feedback_text_max_w": 600,  # 回饋文字最大寬 (路徑欄最大寬扣掉「查看清單」, 文字折行才不會把它推到右緣)
     "list_max_rows": 8,  # 展開清單最多顯示的列數 (其餘捲動)
     "detail_lines": 6,  # 動作列「詳細」展開的文字行數
+    "banner_detail_lines": 4,  # 橫幅「詳細」展開的文字行數 (更多就在框內捲動)
     "dialog_w": 600,  # 設定對話框寬
     "dialog_label_w": 168,  # 設定對話框的欄位標籤寬
     "number_field_w": 96,  # 設定對話框門檻欄寬
     "tab_gap": 4,  # 分頁列與表單的間距
-    "elapsed_min_w": 120,  # 經過時間標籤最小寬 (英文 "Elapsed 00:00:00" 放得下)
     "status_min_w": 96,  # 動作列狀態文字最小寬
 }
 # 動效時間 (毫秒) 與數值

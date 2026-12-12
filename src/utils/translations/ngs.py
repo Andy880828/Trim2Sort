@@ -13,12 +13,10 @@ NGS: dict[str, str] = {
     "品質門檻": "Quality threshold",
     "長度門檻": "Length threshold",
     "{label} 不可空白。": "{label} cannot be empty.",
-    "{label} 含有不是核苷酸代碼的字元: {chars}": (
-        "{label} contains characters that are not nucleotide codes: {chars}"
-    ),
-    "{label} 必須是整數, 目前輸入的是: {entered!r}": (
-        "{label} must be an integer. You entered: {entered!r}"
-    ),
+    "正向 Primer": "Forward primer",
+    "反向 Primer": "Reverse primer",
+    "{label} 含有非 IUPAC 鹼基代碼: {chars}": "{label} has non-IUPAC base codes: {chars}",
+    "{label}須為整數 (目前: {entered})": "{label} must be a whole number (entered: {entered})",
     "{label} 不可為負數: {value}": "{label} cannot be negative: {value}",
     # NGS 設定對話框
     "NGS 設定": "NGS Settings",
@@ -30,7 +28,7 @@ NGS: dict[str, str] = {
     ", 另有 {extra} 個問題": ", plus {extra} more problems",
     "無法讀取樣本資料夾: {error}": "Cannot read the samples folder: {error}",
     # 開始 / 取消 / 結束分析
-    "取消中: 目前這個步驟結束後就會停止": "Cancelling: will stop after the current step finishes",
+    "取消中: 本步驟結束後停止": "Cancelling: stops after this step",
     "資料夾不存在": "Folder not found",
     "樣本檔案無法配對": "Sample files cannot be paired",
     "工具檢查失敗": "Tool check failed",
@@ -38,7 +36,7 @@ NGS: dict[str, str] = {
         "{name} was not found in the database folder:\n{directory}\nPlease select a database again."
     ),
     "找不到資料庫": "Database not found",
-    "無法清空輸出資料夾": "Cannot clear the output folder",
+    "輸出資料夾有檔案被占用": "files in the output folder are in use",
     "樣本數": "Number of samples",
     "品質截尾門檻": "Quality truncation threshold",
     "最短長度": "Minimum length",
@@ -48,9 +46,8 @@ NGS: dict[str, str] = {
     "未設定": "Not set",
     "開始分析 {count} 個樣本": "Analyzing {count} samples",
     "分析失敗": "Analysis failed",
-    "分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。": (
-        "Analysis cancelled. The output folder contains unfinished intermediate files. "
-        "Do not use them."
+    "已取消。輸出資料夾內是未完成的中間檔, 請勿使用。": (
+        "Cancelled. Output files are incomplete; do not use them."
     ),
     # 樣本配對
     "資料夾內沒有序列檔 (支援的副檔名: {suffixes})。": (
@@ -71,9 +68,9 @@ NGS: dict[str, str] = {
         "{problems}"
     ),
     "\n… 另有 {extra} 個": "\n… and {extra} more",
-    "以下檔案或資料夾刪不掉, 請關閉正在使用它們的程式 (例如 Excel) 後再試:\n\n{files}": (
-        "These files or folders could not be deleted. "
-        "Close any program using them (such as Excel) and try again:\n\n{files}"
+    "以下檔案無法刪除, 請先關閉使用中的程式 (如 Excel) 再試:\n\n{files}": (
+        "These files are in use and cannot be deleted. "
+        "Close the program using them (such as Excel) and try again:\n\n{files}"
     ),
     # 分析流程
     "修剪 Primers": "Trimming primers",
@@ -96,7 +93,7 @@ NGS: dict[str, str] = {
     ),
     "{name}: 步驟「{label}」失敗": '{name}: step "{label}" failed',
     "步驟「{label}」: {error}": 'Step "{label}": {error}',
-    "修剪後沒有任何 read: 找不到引子, 請確認引子設定與樣本是否相符": (
+    "修剪後沒有任何 read: 找不到 Primer, 請確認 Primer 設定與樣本是否相符": (
         "No reads left after trimming: primers were not found. "
         "Check that the primer settings match the sample"
     ),

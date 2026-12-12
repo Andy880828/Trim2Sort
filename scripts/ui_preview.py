@@ -25,13 +25,14 @@ if "--offscreen" in sys.argv:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QIcon
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from src.ngs import NGS_STEPS, AnalysisReport, SampleOutcome, SampleStatus
 from src.sanger import SangerReport
-from src.ui import main_window
+from src.ui import main_window, results_view
 from src.ui.analysis import AnalysisPage, BarMode, StripMode, _Sticky
 from src.ui.main_window import BannerSpec, MainWindow, StartupInfo
 from src.ui.ngs_page import NgsPage
@@ -179,10 +180,10 @@ def _ngs_preflight(window: MainWindow) -> None:
     page = _ngs(window)
     page.fill(**_make_ngs_folders())
     message = tr(
-        "以下檔案或資料夾刪不掉, 請關閉正在使用它們的程式 (例如 Excel) 後再試:\n\n{files}",
+        "以下檔案無法刪除, 請先關閉使用中的程式 (如 Excel) 再試:\n\n{files}",
         files="D:\\out_1203\\I_sorted_blasts\\site1.xlsx\nD:\\out_1203\\I_sorted_blasts\\site2.xlsx",
     )
-    page._show_preflight(PreflightError("outputs", tr("無法清空輸出資料夾"), message))
+    page._show_preflight(PreflightError("outputs", tr("輸出資料夾有檔案被占用"), message))
     page.outputs_row.toggle_list()
 
 
@@ -190,13 +191,11 @@ def _show_running(page: AnalysisPage, text: str, fraction: float, cancelling: bo
     """直接把元件擺成執行中 (只設定畫面, 沒有真的分析)"""
     steps = len(page.action.strip._steps)
     mode = StripMode.CANCELLING if cancelling else StripMode.RUNNING
-    page.form.setEnabled(False)
+    page._set_form_locked(True)
     page.on_running_ui(True)
     page.action.strip.set_progress(mode, min(int(fraction * steps), steps - 1))
     if cancelling:
-        page.action.set_mode(
-            BarMode.CANCELLING, tr("取消中: 目前這個步驟結束後就會停止"), "warning"
-        )
+        page.action.set_mode(BarMode.CANCELLING, tr("取消中: 本步驟結束後停止"), "warning")
     else:
         page.action.set_mode(BarMode.RUNNING, text, "muted")
     page.action.set_progress(fraction, animate=False)
@@ -220,13 +219,19 @@ def _ngs_cancelling(window: MainWindow) -> None:
     _show_running(page, "", 0.3, cancelling=True)
 
 
+def _show_cancelled(page: AnalysisPage, stopped_at: int) -> None:
+    """取消後的畫面: 已完成的色塊保留, 停止的那一格標警告框"""
+    page.action.strip.set_progress(StripMode.CANCELLED, stopped_at)
+    page._sticky = _Sticky(
+        BarMode.CANCELLED, tr("已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"), "warning"
+    )
+    page._refresh_action()
+
+
 def _ngs_cancelled(window: MainWindow) -> None:
     page = _ngs(window)
     page.fill(**_make_ngs_folders())
-    page._sticky = _Sticky(
-        BarMode.CANCELLED, tr("分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"), "warning"
-    )
-    page._refresh_action()
+    _show_cancelled(page, 3)
 
 
 def _make_sanger_folders() -> dict[str, str]:
@@ -287,10 +292,7 @@ def _sanger_preflight(window: MainWindow) -> None:
 def _sanger_cancelled(window: MainWindow) -> None:
     page = _sanger(window)
     page.fill(**_make_sanger_folders())
-    page._sticky = _Sticky(
-        BarMode.CANCELLED, tr("分析已取消。輸出資料夾內是未完成的中間檔, 請勿使用。"), "warning"
-    )
-    page._refresh_action()
+    _show_cancelled(page, 2)
 
 
 def _guide(window: MainWindow) -> QWidget:
@@ -389,6 +391,34 @@ def _show_sanger(state: str) -> Callable[[AnalysisPage], None]:
     return lambda page: page.results.show_sanger_report(sanger_report(state))
 
 
+def _tab_focus(window: MainWindow) -> None:
+    """「結果」分頁開著, 鍵盤焦點停在分頁列 (確認焦點框看得到)"""
+    _results("ngs", _show_ngs("results-ngs-all-ok"))(window)
+    page = _ngs(window)
+    window.activateWindow()
+    page.tabs.setFocus(Qt.FocusReason.TabFocusReason)
+
+
+def _clicked_button(window: MainWindow) -> None:
+    """滑鼠點過次要按鈕後: 不可留下焦點框 (開資料夾的動作已換成只記錄)"""
+    _results("ngs", _show_ngs("results-ngs-all-ok"))(window)
+    window.setGeometry(20, 20, 1040, 660)  # 先放到最終位置, 點擊座標才準
+    window.activateWindow()
+    settle(400)
+    # 視窗啟用時 Qt 會把焦點給第一個可 Tab 的元件; 先清掉, 才看得出「點一下」有沒有留下焦點框
+    focused = QApplication.focusWidget()
+    if focused is not None:
+        focused.clearFocus()
+    button = _ngs(window).results.open_folder_button
+    # 開檔換成只記錄 (不真的開資料夾), 用來確認這一下真的點到按鈕
+    opened: list[Path] = []
+    with mock.patch.object(results_view, "open_path", opened.append):
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)  # 與真的點擊相同的路徑 (含給焦點的判斷)
+    print(
+        f"clicked-button: open_path called {len(opened)} time(s), focus on button: {button.hasFocus()}"
+    )
+
+
 # 狀態名稱 → 畫面狀態 (新增狀態時在這裡加一列)
 STATES: dict[str, State] = {
     "default": State(),
@@ -422,6 +452,8 @@ STATES: dict[str, State] = {
     "results-error": State(apply=_results("ngs", lambda page: page.results.show_error(LONG_ERROR))),
     "guide": State(grab=_guide),
     "changelog": State(grab=_changelog),
+    "tab-focus": State(apply=_tab_focus),
+    "clicked-button": State(apply=_clicked_button),
     "settings": State(apply=_ngs_empty, grab=_settings_dialog),
     "settings-error": State(apply=_ngs_empty, grab=_settings_error_dialog),
 }

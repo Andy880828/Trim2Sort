@@ -48,6 +48,9 @@ from src.utils import ui_state
 from src.utils.i18n import tr
 from src.utils.tools import find_tool
 
+STEP_TIP_FORMAT = "{letter} {label} → {folder}"  # 色塊 tooltip
+SUMMARY_FORMAT = "{primer} · Q{quality} · ≥{length} bp"  # 標題列的設定摘要
+
 
 class NgsPage(AnalysisPage):
     """NGS 分析頁"""
@@ -88,11 +91,9 @@ class NgsPage(AnalysisPage):
         return [
             (
                 step.letter,
-                tr(
-                    "{letter} {label} → {folder}",
-                    letter=step.letter,
-                    label=tr(step.label),
-                    folder=step.folder,
+                # 純格式字串 (不是給人讀的句子) 不經 tr(); 步驟名稱本身有翻譯
+                STEP_TIP_FORMAT.format(
+                    letter=step.letter, label=tr(step.label), folder=step.folder
                 ),
             )
             for step in NGS_STEPS
@@ -102,6 +103,9 @@ class NgsPage(AnalysisPage):
 
     def build_database_row(self) -> StepRow:
         row = StepRow(1, tr("資料庫"), tr("BLAST 資料庫所在的資料夾, 路徑不可有中文"))
+        assert row.path_field is not None
+        # 下方小標也叫「資料庫」, 這裡講清楚放的是資料夾
+        row.path_field.setPlaceholderText(tr("資料庫所在的資料夾"))
         self._preferred_selector = ""
         self.db_combo = QComboBox()
         self.db_combo.setFixedWidth(ANALYSIS_SIZE["combo_w"])
@@ -216,7 +220,7 @@ class NgsPage(AnalysisPage):
     def outputs_note(self, folder: Path, sample_count: int | None) -> Feedback:
         try:
             if find_previous_outputs(folder):
-                return Feedback(FeedbackKind.WARNING, tr("內有上一次的結果, 開始分析時會清除"))
+                return Feedback(FeedbackKind.WARNING, tr("已有上次的結果, 開始分析時會清除"))
             if not any(folder.iterdir()):
                 return Feedback(FeedbackKind.MUTED, tr("資料夾是空的"))
         except OSError as error:
@@ -242,15 +246,14 @@ class NgsPage(AnalysisPage):
     # --- 設定 ---
 
     def settings_modified(self) -> bool:
-        """設定是否和預設不同 (引子、門檻或手動指定的工具)"""
+        """設定是否和預設不同 (Primer、門檻或手動指定的工具)"""
         return values_from_config(self.config, self.tool_overrides) != default_values() or bool(
             self.tool_overrides
         )
 
     def refresh_summary(self) -> None:
         primer = "MiFish-U" if self.config.primer_mode == PRIMER_MIFISH else tr("自訂")
-        text = tr(
-            "{primer} · Q{quality} · ≥{length} bp",
+        text = SUMMARY_FORMAT.format(
             primer=primer,
             quality=self.config.quality_threshold,
             length=self.config.length_threshold,

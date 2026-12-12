@@ -32,7 +32,7 @@
 - **結果**：結束後自動切到「結果」分頁，工作列閃爍。表格列出每個樣本的狀態與原因（NGS 另有 OTU、物種、讀數），可開啟該樣本的結果檔、結果資料夾、複製路徑。流程中斷（不是單一樣本失敗）時整頁改顯示錯誤，附「開啟 log」「回報問題」。
 - **狀態列**：外部工具是否齊全；「Log」展開即時 log（最近 5000 行，完整紀錄在 `logs/trim2sort.log`）。
 - 錯誤與提醒顯示在欄位下方或視窗上方的橫幅，不跳對話框。例外：分析中關視窗會確認，系統錯誤（例如開不了檔案）會跳錯誤框。
-- **快捷鍵**：`Ctrl+Enter` 開始分析（欄位齊全時）、`Ctrl+1`／`Ctrl+2` 切到 NGS／Sanger、`Ctrl+,` NGS 設定、`Ctrl+L` 開關 Log、`F1` 使用說明。
+- **快捷鍵**：`Ctrl+Enter` 開始分析（欄位齊全時）、`Ctrl+O` 在「結果」分頁開啟結果資料夾、`Ctrl+1`／`Ctrl+2` 切到 NGS／Sanger、`Ctrl+,` NGS 設定、`Ctrl+L` 開關 Log、`F1` 使用說明。
 - **Tab 鍵的順序**：表單 → 開始／取消 → 設定 → 分頁列 → 左欄 → 狀態列。分析中沒有綁 `Esc` 取消，取消只能按按鈕。
 
 ## NGS 分析
@@ -41,10 +41,10 @@
 2. **步驟 1 資料庫**：選擇 BLAST 資料庫所在的資料夾（按「選擇」或直接貼上路徑），再從「資料庫」下拉選資料庫。路徑不可以有中文。缺 taxdb 檔時欄位下方會警告，不擋開始。
 3. **步驟 2 樣本資料夾**：選完立刻顯示找到幾個樣本，或是第一個有問題的檔案；可展開看完整清單。有檔案配不上對時不能開始。
 4. **步驟 3 輸出資料夾**：**這個資料夾裡上一次的結果會被清掉**，有舊結果時欄位下方會先警告。不可以與樣本資料夾相同。
-5. 按「開始分析」。「取消」要等目前這一步跑完才會停；取消後輸出資料夾裡是未完成的中間檔，不要使用。
-6. 結束後在「結果」分頁看每個樣本是「完成」「沒有結果」還是「失敗」與原因。
+5. 按「開始分析」。「取消」要等目前這一步跑完才會停；取消後輸出資料夾裡是未完成的中間檔，不要使用（「結果」分頁也會維持停用）。
+6. 開始分析時會清空上一輪的結果並停用「結果」分頁；結束後在該分頁看每個樣本是「完成」「沒有結果」還是「失敗」與原因。
 
-上次選的資料夾會被記住。引子、品質門檻、長度門檻與三個外部工具的路徑在右上角「設定」調整（只對這次執行有效，可「還原預設」）。中文名對照表在左欄「更換」。
+上次選的資料夾會被記住。Primer、品質門檻、長度門檻與三個外部工具的路徑在右上角「設定」調整（只對這次執行有效，可「還原預設」）。中文名對照表在左欄「更換」。
 
 **樣本檔案怎麼命名**
 
@@ -57,7 +57,7 @@
 
 | 步驟 | 內容 | 輸出資料夾 |
 | --- | --- | --- |
-| 1 | 移除引子；找不到引子、或修剪後沒有剩下序列的讀序會被丟棄（數量記在 log） | `A_primer_trimming` |
+| 1 | 移除 Primer；找不到 Primer、或修剪後沒有剩下序列的讀序會被丟棄（數量記在 log） | `A_primer_trimming` |
 | 2 | 合併配對的正向與反向讀序 | `B_merged` |
 | 3 | 品質控制：在第一個品質低於門檻（預設 20）的位置截斷 | `C_quality` |
 | 4 | 保留長度達到門檻（預設 150 bp）的序列 | `D_length` |
@@ -89,17 +89,17 @@
 | `*FILTERED*` | 綠 | Identity 未達 97% |
 | `*NO HIT*` | 灰 | 有讀數，但資料庫裡沒有任何相近的序列 |
 
-輸出資料夾另有 `versions.txt`，記錄這次分析的程式版本、工具版本、引子、門檻與資料庫。
+輸出資料夾另有 `versions.txt`，記錄這次分析的程式版本、工具版本、Primer、門檻與資料庫。
 
 ## Sanger 分析
 
 1. 左欄按「Sanger」。
-2. **步驟 1 資料庫**：`Teleostei-12S`（MiFish 引子）或 `Teleostei-COI`。
+2. **步驟 1 資料庫**：`Teleostei-12S`（MiFish Primer）或 `Teleostei-COI`。
 3. **步驟 2 樣本資料夾**：放 `.ab1` 檔的資料夾。顯示找到幾個檔案；沒有 ab1 或樣本編號重複時不能開始。
 4. **步驟 3 輸出資料夾**：欄位下方顯示結果檔名。按「開始分析」；步驟之間可以取消。
 
 - **準備工作**：Sanger 用的資料庫要放在程式資料夾底下——`db-12S\12S_Osteichthyes_db` 與 `db-CO1\CO1_Osteichthyes_db`。找不到時會在開始前說明。
-- **流程**：讀取 ab1 → 用 cutadapt 移除引子（與引子之外的序列）並修剪兩端品質低於 30 的鹼基 → BLAST（每個樣本取最佳的一筆）→ Excel。
+- **流程**：讀取 ab1 → 用 cutadapt 移除 Primer（與 Primer 之外的序列）並修剪兩端品質低於 30 的鹼基 → BLAST（每個樣本取最佳的一筆）→ Excel。
 - **輸出**：檔名以「月.日_N=樣本數」開頭，例如 `12.12_N=24.xlsx` 與含中文名的 `12.12_N=24_zh.xlsx`；同一天同樣本數再跑一次會自動加上時間，不會蓋掉前一次。
   樣本編號取自 ab1 的檔名（去掉 `_Primer-Added`）。修剪後沒有剩下序列、或沒有任何比對結果的樣本，會列在表格最前面（只有編號）。
 
@@ -204,7 +204,7 @@ uv run python scripts/make_blastndb_helper.py
 
 **本程式**
 
-> Lin, C.-H., & Chang, C.-C. (2026). *Trim2Sort* (version 4.5.0) [Computer software]. https://github.com/Andy880828/Trim2Sort
+> Lin, C.-H., & Chang, C.-C. (2026). *Trim2Sort* (version 5.0.0) [Computer software]. https://github.com/Andy880828/Trim2Sort
 
 版本請改成 `versions.txt` 記錄的那一版。
 
@@ -212,7 +212,7 @@ uv run python scripts/make_blastndb_helper.py
 
 | 步驟 | 工具與做法 | 引用 |
 | --- | --- | --- |
-| 修剪引子 | cutadapt，成對的 linked adapter，找不到引子的 read 捨棄；預設引子為 MiFish-U | Martin 2011；Miya et al. 2015 |
+| 修剪 Primer | cutadapt，成對的 linked adapter，找不到 Primer 的 read 捨棄；預設 Primer 為 MiFish-U | Martin 2011；Miya et al. 2015 |
 | 合併配對 | VSEARCH `--fastq_mergepairs`（最多 5 個錯配、錯配率 ≤ 10%、重疊 ≥ 16 bp、允許交錯） | Rognes et al. 2016 |
 | 品質與長度 | VSEARCH `--fastq_filter`：在第一個品質 ≤ 20 的位置截斷，捨棄短於 150 bp 的序列 | Rognes et al. 2016 |
 | 去重複 | VSEARCH `--fastx_uniques` | Rognes et al. 2016 |
@@ -226,7 +226,7 @@ uv run python scripts/make_blastndb_helper.py
 | 步驟 | 工具與做法 | 引用 |
 | --- | --- | --- |
 | 讀取 ab1 | Biopython `SeqIO` | Cock et al. 2009 |
-| 修剪 | cutadapt：移除兩端的引子（`-g`／`-a`，最多兩個），兩端品質修剪 Q30 | Martin 2011 |
+| 修剪 | cutadapt：移除兩端的 Primer（`-g`／`-a`，最多兩個），兩端品質修剪 Q30 | Martin 2011 |
 | 物種比對 | BLAST+ `blastn` | Camacho et al. 2009 |
 
 **資料來源**：參考序列資料庫請依實際使用的來源引用（例如 MitoFish：Zhu et al. 2023；NCBI GenBank）。
@@ -288,7 +288,7 @@ Trim2Sort/
 ├── src/utils/               # 工具管理、語言與翻譯、介面記錄、Excel 與對照表等
 ├── scripts/                 # 建庫、對照表更新、截圖、Git 安裝引導、標誌產生
 ├── tests/  dependencies/    # 測試; 外部工具清單 tools.toml
-└── static/  docs/  logs/    # 標誌與引子; 更新日誌、對照表、介面規格; 執行紀錄與上次的選擇
+└── static/  docs/  logs/    # 標誌與 Primer; 更新日誌、對照表、介面規格; 執行紀錄與上次的選擇
 ```
 
 ## 未來規劃

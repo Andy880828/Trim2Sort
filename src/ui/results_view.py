@@ -59,6 +59,7 @@ from src.ui.widgets import (
     text_button,
 )
 from src.utils.i18n import N_, tr
+from src.utils.tools import append_version
 
 logger = logging.getLogger(__name__)
 
@@ -470,7 +471,7 @@ def show_open_error(parent: QWidget, path: Path, error: BaseException) -> None:
     QMessageBox.critical(
         parent,
         tr("無法開啟檔案"),
-        tr("無法開啟:\n{path}\n\n{error}", path=path, error=error),
+        append_version(tr("無法開啟:\n{path}\n\n{error}", path=path, error=error)),
     )
 
 
@@ -517,9 +518,8 @@ class ResultsView(QWidget):
     def _build_report_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(
-            tokens.WORK_PAD_X, tokens.SPACE["md"], tokens.WORK_PAD_X, tokens.SPACE["md"]
-        )
+        # 外距只在分析頁的結果分頁外框 (analysis.py), 這裡不再疊一層
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(tokens.SPACE["sm"])
 
         # 標題列
@@ -538,7 +538,7 @@ class ResultsView(QWidget):
             self.open_folder_button = secondary_button(tr("開啟資料夾"), "folder")
         else:
             self.open_folder_button = secondary_button(tr("開啟結果資料夾"), "folder")
-        self.open_folder_button.clicked.connect(self._open_result_folder)
+        self.open_folder_button.clicked.connect(self.open_result_folder)
         header.addWidget(self.open_folder_button)
         layout.addLayout(header)
 
@@ -567,7 +567,7 @@ class ResultsView(QWidget):
         footer.addWidget(self.path_label, 1)
         footer.addWidget(self.copy_button)
         layout.addLayout(footer)
-        self.log_hint_button = text_button(tr("失敗的詳細原因: 開啟 log"), "log")
+        self.log_hint_button = text_button(tr("開啟 log 看失敗原因"), "log")
         self.log_hint_button.clicked.connect(self.open_log_requested)
         hint_row = QHBoxLayout()
         hint_row.addWidget(self.log_hint_button)
@@ -620,9 +620,7 @@ class ResultsView(QWidget):
     def _build_error_page(self) -> QWidget:
         page = QWidget()
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(
-            tokens.WORK_PAD_X, tokens.SPACE["xl"], tokens.WORK_PAD_X, tokens.SPACE["md"]
-        )
+        outer.setContentsMargins(0, 0, 0, 0)  # 同報表頁: 外距由外框決定
         outer.setSpacing(tokens.SPACE["md"])
         title_row = QHBoxLayout()
         title_row.setSpacing(tokens.SPACE["md"])
@@ -633,6 +631,11 @@ class ResultsView(QWidget):
         title_row.addWidget(label(tr("分析失敗"), "page_title"), 0, Qt.AlignmentFlag.AlignVCenter)
         title_row.addStretch(1)
         outer.addLayout(title_row)
+        # 第一行 (通常就是原因) 用粗體放在上面, 完整原文 (含指令與堆疊) 在下方框內
+        self.error_summary = label("", "section", wrap=True)
+        self.error_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.error_summary.setMaximumWidth(tokens.SIZE["field_max_w"])
+        outer.addWidget(self.error_summary)
         self.error_text = QPlainTextEdit()
         self.error_text.setReadOnly(True)
         self.error_text.setMinimumHeight(tokens.SIZE["error_text_min_h"])
@@ -691,7 +694,7 @@ class ResultsView(QWidget):
         self.open_folder_button.setEnabled(True)
         self.open_folder_button.setToolTip("")
         self._set_notices(report.warnings, report.notes)
-        reason = tr("修剪後沒有剩下序列, 或 BLAST 沒有比對")
+        reason = tr("修剪後無序列, 或 BLAST 無比對結果")
         outcomes = tuple(
             SampleOutcome(name, SampleStatus.EMPTY, reason) for name in report.unmatched
         )
@@ -704,6 +707,9 @@ class ResultsView(QWidget):
         """流程錯誤 (不是單一樣本失敗): 整頁換成錯誤狀態"""
         self._report, self._error = None, message
         self.error_text.setPlainText(message)
+        self.error_summary.setText(
+            next((ln.strip() for ln in message.splitlines() if ln.strip()), "")
+        )
         self._show_page(PAGE_ERROR)
 
     def clear(self) -> None:
@@ -808,7 +814,12 @@ class ResultsView(QWidget):
         elif action == "open" and outcome.result_file is not None:
             self._open(outcome.result_file)
 
-    def _open_result_folder(self) -> None:
+    def can_open_folder(self) -> bool:
+        """「開啟結果資料夾」現在能不能用 (沒有報告或沒有任何結果時不行)"""
+        return self._report is not None and self.open_folder_button.isEnabled()
+
+    def open_result_folder(self) -> None:
+        """開啟結果資料夾 (按鈕與 Ctrl+O 共用)"""
         report = self._report
         if isinstance(report, AnalysisReport):
             self._open(report.result_dir)

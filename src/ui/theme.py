@@ -69,12 +69,13 @@ def font(role: str) -> QFont:
     style = TYPE[role]
     result = ui_font()
     result.setPixelSize(style.px)
+    # 600 字重: 實測自繪 (QPainter) 與 QSS 的筆畫墨量相同 (中英文都是, 見 tests/test_ui_shell.py), 不需特別處理
     result.setWeight(QFont.Weight(style.weight))
     return result
 
 
 def mono_font() -> QFont:
-    """等寬字型 (log、引子序列、版本雜湊)"""
+    """等寬字型 (log、Primer 序列、版本雜湊)"""
     font = QFont()
     font.setFamilies(MONO_FAMILIES)
     font.setPixelSize(TYPE["mono"].px)
@@ -128,6 +129,7 @@ def build_qss() -> str:
     r = RADIUS["control"]
     arrow, arrow_disabled = _arrow_files()
     sort_up, sort_down = _sort_arrow_files()
+    mono_families = ", ".join(f'"{name}"' for name in MONO_FAMILIES)
     return f"""
 QWidget {{ color: {t.INK}; }}
 QMainWindow, QDialog, QMessageBox {{ background: {t.BG}; }}
@@ -147,6 +149,7 @@ QLabel[tone="ok"] {{ color: {t.SUCCESS}; }}
 QLabel[tone="warning"] {{ color: {t.WARNING}; }}
 QLabel[tone="error"] {{ color: {t.ERROR}; }}
 QLabel[tone="muted"] {{ color: {t.TEXT_MUTED}; }}
+QLabel[tone="default"] {{ color: {t.INK}; }}
 
 /* buttons: no role means secondary (dialog buttons) */
 QPushButton {{ background: {t.SURFACE}; color: {t.INK}; border: {border}px solid {t.BORDER_INPUT};
@@ -213,6 +216,7 @@ QPushButton[role="status"]:focus {{ border: {focus}px solid {t.FOCUS}; padding: 
 QLineEdit, QComboBox {{ background: {t.SURFACE}; color: {t.INK}; border: {border}px solid {t.BORDER_INPUT};
     border-radius: {r}px; padding: 0 {t.SPACE["md"] - 2 - border}px; min-height: {SIZE["field_h"] - 2 * border}px;
     selection-background-color: {t.SELECTION_BG}; selection-color: {t.INK}; {_font("body")} }}
+QLineEdit[role="mono"] {{ font-family: {mono_families}; font-size: {TYPE["mono"].px}px; }}
 QLineEdit:hover, QComboBox:hover {{ border-color: {t.INK}; }}
 QLineEdit:focus, QComboBox:focus {{ border: {focus}px solid {t.FOCUS}; padding: 0 {t.SPACE["md"] - 2 - focus}px; }}
 QLineEdit[error="true"], QComboBox[error="true"] {{ border-color: {t.ERROR}; }}
@@ -232,6 +236,7 @@ QFrame#Banner[kind="error"] {{ background: {t.ERROR_BG}; border-color: {t.ERROR_
 QFrame#Banner QLabel {{ background: transparent; }}
 QFrame#Banner[kind="warning"] QLabel[role="title"] {{ color: {t.WARNING}; {_font("section")} }}
 QFrame#Banner[kind="error"] QLabel[role="title"] {{ color: {t.ERROR}; {_font("section")} }}
+QFrame#Banner QPushButton[role="text"] {{ min-height: {SIZE["banner_link_h"]}px; }}
 QFrame#Banner QPlainTextEdit {{ background: {t.SURFACE}; border: {border}px solid {t.BORDER_SUBTLE}; }}
 
 #LogPanel {{ background: {t.BG}; border-top: {border}px solid {t.BORDER_SUBTLE}; }}
@@ -275,13 +280,15 @@ QHeaderView::up-arrow {{ image: url({sort_up}); width: {SIZE["icon"]}px; height:
 QHeaderView::down-arrow {{ image: url({sort_down}); width: {SIZE["icon"]}px; height: {SIZE["icon"]}px; }}
 
 /* tab bar */
+QFrame#TabRow {{ background: transparent; border: none; border-bottom: {border}px solid {t.BORDER_SUBTLE}; }}
 QTabBar {{ background: transparent; }}
-QTabBar::tab {{ color: {t.TEXT_MUTED}; padding: 0 {t.SPACE["md"]}px; min-height: {SIZE["tab_h"] - 2}px;
+QTabBar::tab {{ color: {t.TEXT_MUTED}; padding: 0 {t.SPACE["md"]}px; min-height: {SIZE["tab_h"] - 3}px;
+    min-width: {SIZE["tab_min_w"]}px;
     border-bottom: 2px solid transparent; {_font("body")} }}
 QTabBar::tab:hover {{ color: {t.INK}; }}
 QTabBar::tab:selected {{ color: {t.INK}; border-bottom: 2px solid {t.INK}; font-weight: 600; }}
 QTabBar::tab:disabled {{ color: {t.TEXT_DISABLED}; }}
-QTabBar::tab:focus {{ outline: none; }}
+QTabBar::tab:focus {{ border: {focus}px solid {t.FOCUS}; border-radius: {RADIUS["step"]}px; }}
 
 /* progress bar */
 QProgressBar {{ background: {t.PROGRESS_TRACK}; border: none; max-height: {SIZE["progress_h"]}px;

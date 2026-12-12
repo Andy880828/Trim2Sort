@@ -203,6 +203,20 @@ from src.ui.rail import ModeItem
 from src.ui.theme import apply_theme
 from src.utils import i18n, ui_state
 
+import logging
+
+missing_warnings = []
+
+
+class _MissingCollector(logging.Handler):
+    # 純格式字串 (不是句子) 丟進 tr() 會在這裡留下警告, 使用者打開 Log 就會看到黃色警告
+    def emit(self, record):
+        message = record.getMessage()
+        if "missing English translation" in message:
+            missing_warnings.append(message)
+
+
+logging.getLogger().addHandler(_MissingCollector())
 ui_state.STATE_FILE = Path(sys.argv[2]) / "ui_state.json"
 i18n.set_language("en")
 app = QApplication([])
@@ -277,6 +291,7 @@ for name in sorted(ui_preview.STATES):
 print(f"STATES={len(ui_preview.STATES)}")
 print(f"WIDGET_TEXTS={seen}")
 print(f"OFFENDING={sorted(set(offending))}")
+print(f"MISSING={sorted(set(missing_warnings))}")
 """
 
 
@@ -314,3 +329,5 @@ def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
     assert int(lines["STATES"]) >= 25, "掃到的畫面狀態太少: 稽核可能沒有真的在掃"
     assert int(lines["WIDGET_TEXTS"]) > 2000, "掃到的元件文字太少: 稽核可能沒有真的在掃"
     assert lines["OFFENDING"] == "[]", lines["OFFENDING"]
+    # 擺過所有畫面後 log 裡不可有「missing English translation」警告 (純格式字串不可經過 tr())
+    assert lines["MISSING"] == "[]", lines["MISSING"]

@@ -165,11 +165,11 @@ class RefState(StrEnum):
 
 @dataclass(frozen=True)
 class RefStatus:
-    """對照表區要顯示的內容 (已翻譯): 主文字、可選的產生日期行、tooltip"""
+    """對照表區要顯示的內容 (已翻譯): 主文字、可選的第二行 (產生日期, 或找不到時的後果說明)、tooltip"""
 
     state: RefState
     text: str
-    date_text: str | None
+    second_line: str | None
     tooltip: str | None
 
 
@@ -187,7 +187,8 @@ def classify_ref(
 ) -> RefStatus:
     """判斷對照表狀態: 路徑空白或檔案不在 → 找不到; 沒有日期 → 無日期; 超過 REF_STALE_AFTER_DAYS → 過期"""
     if not path or not Path(path).is_file():
-        return RefStatus(RefState.MISSING, tr("找不到對照表, 結果不會有中文名"), None, None)
+        # 拆成兩行: 窄欄裡一整句會斷在「中文名」中間
+        return RefStatus(RefState.MISSING, tr("找不到對照表"), tr("結果不會有中文名"), None)
     if generated_at is None:
         return RefStatus(RefState.UNDATED, tr("沒有產生日期"), None, None)
     date_text = tr("產生於 {date}", date=generated_at.strftime("%Y-%m-%d"))
@@ -241,12 +242,12 @@ class RefTableCard(QWidget):
         self.supplement_button = make_button(
             tr("補充表"),
             "rail",
-            tooltip=tr("開啟你自己的補充表 (docs/custom_ref.xlsx); 有填的格子會蓋過對照表"),
+            tooltip=tr("開啟補充表 (docs/custom_ref.xlsx); 已填的欄位優先於對照表"),
         )
         self.change_button = make_button(
             tr("更換"),
             "rail",
-            tooltip=tr("這次執行改用另一份對照表 (NGS 與 Sanger 都適用, 關閉程式後恢復自動選擇)"),
+            tooltip=tr("本次改用其他對照表 (NGS 與 Sanger 共用, 重開程式後恢復自動選擇)"),
         )
         buttons.addWidget(self.supplement_button, 1)
         buttons.addWidget(self.change_button, 1)
@@ -277,8 +278,8 @@ class RefTableCard(QWidget):
         self.status_label.setText(status.text)
         self.status_label.setToolTip(status.tooltip or "")
         self.dot.setToolTip(status.tooltip or "")
-        self.date_label.setText(status.date_text or "")
-        self.date_label.setVisible(bool(status.date_text))
+        self.date_label.setText(status.second_line or "")
+        self.date_label.setVisible(bool(status.second_line))
         return status
 
 

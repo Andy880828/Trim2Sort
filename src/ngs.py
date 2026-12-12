@@ -71,16 +71,16 @@ def validate_config_values(
         ValueError: 有欄位無效, 訊息為可直接顯示給使用者的中文 / Invalid input.
     """
     primers = []
-    for label, text in (("Forward primer", forward_primer), ("Reverse primer", reverse_primer)):
+    for label, text in ((N_("正向 Primer"), forward_primer), (N_("反向 Primer"), reverse_primer)):
         primer = "".join(text.split()).upper()
         invalid = sorted(set(primer) - IUPAC_BASES)
         if not primer:
-            raise ValueError(tr("{label} 不可空白。", label=label))
+            raise ValueError(tr("{label} 不可空白。", label=tr(label)))
         if invalid:
             raise ValueError(
                 tr(
-                    "{label} 含有不是核苷酸代碼的字元: {chars}",
-                    label=label,
+                    "{label} 含有非 IUPAC 鹼基代碼: {chars}",
+                    label=tr(label),
                     chars=" ".join(invalid),
                 )
             )
@@ -92,7 +92,7 @@ def validate_config_values(
             value = int(str(text).strip())
         except ValueError:
             raise ValueError(
-                tr("{label} 必須是整數, 目前輸入的是: {entered!r}", label=tr(label), entered=text)
+                tr("{label}須為整數 (目前: {entered})", label=tr(label), entered=text)
             ) from None
         if value < 0:
             raise ValueError(tr("{label} 不可為負數: {value}", label=tr(label), value=value))
@@ -220,7 +220,7 @@ class SampleStatus(StrEnum):
     """樣本的分析結果, 分類依據是「使用者接下來該做什麼」"""
 
     OK = N_("完成")  # 不用做任何事
-    EMPTY = N_("沒有結果")  # 流程沒出錯, 但這個樣本沒有資料: 檢查樣本或引子設定
+    EMPTY = N_("沒有結果")  # 流程沒出錯, 但這個樣本沒有資料: 檢查樣本或 Primer 設定
     FAILED = N_("失敗")  # 流程出錯: 看 log
 
 
@@ -406,7 +406,7 @@ def prepare_output_folders(outputs_dir: Path) -> dict[str, Path]:
         extra = tr("\n… 另有 {extra} 個", extra=len(failed) - 10) if len(failed) > 10 else ""
         raise OutputFolderError(
             tr(
-                "以下檔案或資料夾刪不掉, 請關閉正在使用它們的程式 (例如 Excel) 後再試:\n\n{files}",
+                "以下檔案無法刪除, 請先關閉使用中的程式 (如 Excel) 再試:\n\n{files}",
                 files="\n".join(failed[:10]) + extra,
             )
         )
@@ -788,7 +788,7 @@ class NGSProcessor:
         self._log_trimming_counts(files.sample.name, files.trim_report)
         self._require_output(
             files.trimmed_r1,
-            tr("修剪後沒有任何 read: 找不到引子, 請確認引子設定與樣本是否相符"),
+            tr("修剪後沒有任何 read: 找不到 Primer, 請確認 Primer 設定與樣本是否相符"),
         )
 
     def _log_trimming_counts(self, sample_name: str, json_report: Path) -> None:
@@ -1142,7 +1142,7 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
     try:
         folders = prepare_output_folders(outputs_dir)
     except OutputFolderError as e:
-        raise fail("outputs", tr("無法清空輸出資料夾"), str(e)) from e
+        raise fail("outputs", tr("輸出資料夾有檔案被占用"), str(e)) from e
 
     # 複製一份設定: 分析期間使用者仍可能修改原本的設定
     config = copy.copy(request.config)

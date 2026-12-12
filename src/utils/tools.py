@@ -1023,7 +1023,7 @@ def write_versions_file(
     Args:
         output_file (Path): 輸出檔路徑 / Output file path.
         statuses (Iterable[ToolStatus]): check_tools() 的結果 / Result of check_tools().
-        parameters (Mapping[str, object] | None): 這次分析的參數 (引子、門檻、資料庫等) / Analysis parameters.
+        parameters (Mapping[str, object] | None): 這次分析的參數 (Primer、門檻、資料庫等) / Analysis parameters.
 
     Returns:
         Path: 寫入的檔案路徑 / The written file path.

@@ -455,3 +455,34 @@ def test_retranslate_keeps_the_report_and_switches_language(
     view.retranslate()
     assert view.title_label.text() == "5 samples"
     assert rows(view)[0] == "site7"
+
+
+def test_error_page_puts_the_first_line_on_top_and_the_full_text_below(app: QApplication) -> None:
+    view = ResultsView("ngs")
+    view.show_error("\nfirst line: reason\n  traceback line 1\n  traceback line 2")
+    assert view.error_summary.text() == "first line: reason"
+    assert "traceback line 2" in view.error_text.toPlainText()
+
+
+def test_open_error_box_carries_the_version_label(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(
+        results_view.QMessageBox, "critical", staticmethod(lambda _p, _t, msg: shown.append(msg))
+    )
+    monkeypatch.setattr(results_view, "append_version", lambda message: f"{message}\nversion: X")
+    results_view.show_open_error(QWidget(), Path("C:/x.xlsx"), OSError("denied"))
+    assert shown and shown[0].endswith("\nversion: X") and "denied" in shown[0]
+
+
+def test_report_and_error_pages_add_no_outer_padding(app: QApplication) -> None:
+    """外距只在分析頁的結果分頁外框一處 (切換分頁時內容不可左右跳)"""
+    view = ResultsView("ngs")
+    assert view._stack is not None
+    for index in (results_view.PAGE_REPORT, results_view.PAGE_ERROR):
+        page = view._stack.widget(index)
+        layout = page.layout() if page is not None else None
+        assert layout is not None
+        margins = layout.contentsMargins()
+        assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (0, 0, 0, 0)

@@ -38,6 +38,8 @@ from src.ui.widgets import set_prop
 from src.utils import ui_state
 from src.utils.i18n import tr
 
+STEP_TIP_FORMAT = "{number} {name}"  # 色塊 tooltip (純格式字串, 不經 tr())
+
 
 class SangerPage(AnalysisPage):
     """Sanger 分析頁"""
@@ -64,7 +66,7 @@ class SangerPage(AnalysisPage):
 
     def step_definitions(self) -> list[tuple[str, str]]:
         return [
-            (str(i), tr("{number} {name}", number=i, name=tr(name)))
+            (str(i), STEP_TIP_FORMAT.format(number=i, name=tr(name)))
             for i, name in enumerate(SANGER_STEPS, start=1)
         ]
 

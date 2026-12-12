@@ -113,7 +113,7 @@ class LogPanel(QWidget):
         self.edit.setReadOnly(True)
         self.edit.setMaximumBlockCount(MAX_LINES)
         self.edit.setFont(theme.mono_font())
-        self.edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         layout.addWidget(self.edit, 1)
 
         self.open_button.clicked.connect(self.open_log_file)
