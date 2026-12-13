@@ -6,24 +6,26 @@
 
 **現在的狀態**
 
-- 版本 5.0.0（深色新介面、資料夾重整、資料庫頁、Mac／Linux、新對照表），在分支 `feat/qt-ui`，**尚未合併到 `main`、尚未 push**：等使用者驗收。
-  `origin/main` 是 4.5.0。合併並 push 之後，實驗室電腦下次執行 `.bat` 會自動轉換資料夾結構並在 `app/.venv` 重裝套件。
-- 驗證基準（在 `app/` 底下執行）：`timeout 900 uv run pytest -q` 1172 passed、1 skipped（整套約 8 分鐘；2026-12-13）；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過。
-  Linux（ubuntu:24.04 容器，commit `f7122e8`，之後只改了文件、影片與示意資料）：927 passed、16 skipped，3CH 樣本 ZOTU 69／物種 39／讀數 14,591。
-- 九輪工作都已完成。第九輪的明細在「進度」；前八輪只留摘要，細節在 git 紀錄。
+- 版本 5.0.0（深色新介面、資料夾重整、BLAST 資料庫頁、Mac／Linux、新對照表、彙整表與報告、樣本資訊表、`run.json`），在分支 `feat/qt-ui`，**尚未合併到 `main`、尚未 push**。
+  `origin/main` 是 4.5.0，是本分支的祖先（可以快轉）。合併並 push 之後，實驗室電腦下次執行 `.bat` 會自動轉換資料夾結構並在 `app/.venv` 重裝套件。
+- 驗證基準（在 `app/` 底下執行）：`timeout 900 uv run pytest -q` 1182 passed、1 skipped（整套約 8 分鐘；2026-12-13）；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過。
+  Linux（ubuntu:24.04 容器，commit `30072a2`）：啟動檔走完、五個工具就緒，3CH 樣本 ZOTU 69／物種 39／讀數 14,591、各步讀數與 Windows 逐欄相同，彙整表、報告、`run.json` 都有產生，資料庫路徑含中文可用。
+  不下載工具時整套 1160 passed、20 skipped、0 failed（commit `192374f`）；下載工具後有 1 個需要真實工具的測試失敗，見「已知未覆蓋」。
+- 十輪工作都已完成（含影片重拍）；剩發布。第九、十輪的明細在「進度」；前八輪只留摘要，細節在 git 紀錄。
+- 使用者 2026-12-13 做完二次審查（清單 `logs/round10/二次審查清單.md`、學名查證 `logs/round10/學名查證結果.md`，都不進 git）：
+  蝦虎對白全部審過、用詞定案（read、欄位）、沒有科中文名的 15 個科維持空白、23 個學名的查證結果已寫進 `update_ref.py` 的 `ROW_FIXES`（8 筆）。
 
-**等使用者驗收時決定**
+**發布（使用者 2026-12-13 定的做法）**
 
-1. 合併 `feat/qt-ui` → `main`、打標籤 `v5.0.0`、push。
-2. 對照表：科依 ECoF（使用者選定），相對舊表改了 526 列的科；15 個科、76 列沒有中文科名；河魨兩筆舊名有效名留空；21 列中文名可能屬於舊有效名；
-   `logs/ref_update/review.csv` 待確認。逐項列在 `logs/round10/二次審查清單.md`（不進 git，已交給使用者）。
-3. 蝦虎的未審對白：資料庫頁 17 句與 `form-error-1`（這一輪改成「有欄位標紅了，先看標紅的地方。」）；清單在 `src/ui/fish_lines.py`。
-   既有台詞「重新執行 .bat 就好。」在 Mac／Linux 也顯示 `.bat`（使用者審過的句子，沒有動）。
-4. 對照表有 21 列的中文名要人工看：有效名被新來源清空或換掉、中文名沿用舊表，而魚類名錄沒有這個學名，中文名可能其實是舊有效名那個物種的
-   （例：*Acrossocheilus wuyiensis* 仍叫「厚唇光唇魚」，舊表的有效名是 *A. labiatus*）。清單 `logs/ref_update/cn_after_validname_change.csv`，腳本 `logs/round9/cn_vs_validname.py`。
-5. Sanger 的兩個結果檔排序不同：`.xlsx` 把沒有結果的樣本列在最前面，`_zh.xlsx` 依編號排序。沒有改程式，說明卡片與 README 照實寫。
-6. 使用者暫放的蝦虎原圖 `app/docs/Gemini_Generated_Image_*.png` 未追蹤、未提交，要留要刪。
-7. 引用格式的作者順序（目前 Lin, C.-H., & Chang, C.-C.）。
+兩個途徑拿到同一個 git 倉庫：`git clone`，或含 `.git` 的 ZIP（放實驗室雲端的 `data\04-Softwares`，三支示範影片也放那裡；ZIP 只給 Windows）。步驟在 `ARCHITECTURE.md` 的「發布新版本」，ZIP 用 `scripts/make_release_zip.ps1` 做。
+還沒做的：改更新日誌的日期、合併到 `main`、標籤 `v5.0.0`、push（**push 要使用者明確說好才做**）、做 ZIP、上傳。
+
+**還開著的小事**
+
+1. 使用者暫放的蝦虎原圖 `app/docs/Gemini_Generated_Image_*.png` 未追蹤、未提交，要留要刪。
+2. 引用格式的作者順序（目前 Lin, C.-H., & Chang, C.-C.）。
+3. 報告的「輸出資料夾」寫完整路徑（含使用者資料夾名稱）；使用者看過清單後沒有要求改。
+4. 對照表裡三組「兩個學名共用一個中文名」（*Anguilla bicolor*／*A. pacifica*、*Platybelone argalus*／*P. platyura*、*Acrossocheilus labiatus*／*A. paradoxus*）與 `logs/ref_update/review.csv` 沒有逐列看。
 
 **第十輪（使用者 2026-12-13 選定範圍；原話：「我不希望加入太多不必要的功能讓產品失焦」）**
 
@@ -121,7 +123,7 @@
 | ✅ 完成並驗證 | 10.2 `run.json`（C11） | `src/run_config.py`：開始時把設定與輸入寫進輸出資料夾（與 `versions.txt` 出自同一份資料）；輸出資料夾列有 `run.json` 時出現「載入」連結，對不上的項目逐項列出且清單自動展開；只做 NGS | 主線實跑 3CH 三種往返（內建、存過的自訂、未儲存的自訂 Primer）：載入後欄位相同、重跑 `3CH.xlsx` 856／864 格相同、兩份 `run.json` 除時間與輸出路徑外相同；壞檔、版本太新、資料庫或樣本資料夾不見各有測試 |
 | ✅ 完成並驗證 | 10.3 樣本資訊表（C3） | `src/sample_info.py`：使用者自備的選填表（`.xlsx`／`.csv`），依樣本名併進 `summary.xlsx` 的「樣本資訊」工作表、長表、CSV、報告與 `run.json`；格式錯誤擋開始、樣本名對不上只提醒；NGS 頁「分析設定」多一列（範本、選擇、更換、移除） | 主線實跑三樣本：不使用時既有工作表逐格相同、報告沒有這一節；使用時樣本資訊工作表、長表 659 列、CSV 與原始表一致，兩種對不上的情況都列在「說明」；八種錯誤各有測試 |
 | ✅ 完成並驗證 | 10.4 報告與圖（C17、C18、C19） | `src/report.py`：`report.html`（摘要、各步讀數、堆疊長條圖、有無熱圖、累積曲線、DUPE 表、方法段落），數字全取自 `summary.Summary`；結果頁多「報告」入口 | 主線：獨立腳本從報告抽數字與 `summary.xlsx` 比對，3CH 147 項、三樣本 411 項皆 0 不一致；無外部資源、無 JavaScript；截圖看過三樣本、12 與 40 個合成樣本的圖一 |
-| 🔄 進行中 | 10.5 介面與文件收尾 | 已完成：說明卡片 5 則改寫（沒有新增）、README 三節（樣本資訊表、輸出資料夾裡的檔案、彙整表與報告）、更新日誌 7 條、資料庫頁三處只提 NGS 頁的文字。**未完成：影片重拍**（等使用者回覆二次審查清單，畫面上的字可能還會改）、Linux 容器複驗 | 整套 1172 passed、1 skipped；兩道 i18n 稽核與卡片版面掃描通過；改過的卡片截圖 10 張只看了 3 張 |
+| ✅ 完成並驗證 | 10.5 介面與文件收尾 | 說明卡片 5 則改寫、README 三節、更新日誌、資料庫頁三處文字；使用者二次審查的決定（對白、用詞、彩蛋機率）；三支影片依定案的介面重截重排：NGS 分析流程 99.3 秒（多一幕樣本資訊表）、結果判讀 102.4 秒（多一段報告）、建立與合併 BLAST 資料庫 98.5 秒（MP4 在 `app/videos/out/`，不進 git） | 每支 `check` 零 error；ffprobe 1920×1080、30 fps、有音軌；子 agent 每 2 秒抽幀拼圖看過，主線每支抽看 1–2 格；影片二的輸出表與 `3CH_zh_added.xlsx` 逐格相同、報告畫面沒有個人路徑。沒有人從頭看完、沒有人聽過配樂 |
 
 **這一輪使用者的決定**（2026-12-13）
 

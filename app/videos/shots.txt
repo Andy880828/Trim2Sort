@@ -2,6 +2,7 @@
 01-ngs-flow ngs-empty
 01-ngs-flow ngs-partial
 01-ngs-flow ngs-ready
+01-ngs-flow ngs-info-ok
 01-ngs-flow settings
 01-ngs-flow settings-custom
 01-ngs-flow ngs-warming

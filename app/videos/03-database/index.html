@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="lib/theme.css" />
   </head>
   <body>
-    <!-- 影片三: 建立與合併資料庫 (98.5 秒, 30 fps)。分鏡與字幕出處見 ../storyboards.md 的影片三一節。
+    <!-- 影片三: 建立與合併 BLAST 資料庫 (98.5 秒, 30 fps)。分鏡與字幕出處見 ../storyboards.md 的影片三一節。
          場景依序疊放 (z-index 遞增), 每個場景的 data-duration = 到下一個場景開始的時間 + 0.4 秒。 -->
     <div id="root" data-composition-id="main" data-start="0" data-duration="98.5" data-width="1920" data-height="1080" data-fps="30">
       <section id="s-title" class="clip scene" data-start="0"    data-duration="3.2"  data-track-index="0"  style="z-index:1"></section>
@@ -31,7 +31,7 @@
       const $ = (id) => document.getElementById(id);
       const tl = gsap.timeline({ paused: true });
 
-      T2S.card(tl, $("s-title"), { t: 0, dur: 2.9, fadeOut: "text", first: true, kicker: "TRIM2SORT 示範", title: "建立與合併資料庫", sub: "BLAST 要比對的參考序列" });
+      T2S.card(tl, $("s-title"), { t: 0, dur: 2.9, fadeOut: "text", first: true, kicker: "TRIM2SORT 示範", title: "建立與合併 BLAST 資料庫", sub: "NGS 與 Sanger 分析都要用到" });
 
       // 1. db-empty: 要準備的檔案 (FASTA、accession2taxid、taxdb)
       const s1 = T2S.shot(tl, $("s-1"), { t: 2.8, dur: 14.99, src: "shots/db-empty.png" });
@@ -44,15 +44,15 @@
 
       // 2. db-unmapped: 自己定序的序列查不到 taxid
       const s2 = T2S.shot(tl, $("s-2"), { t: 17.4, dur: 8.2, src: "shots/db-unmapped.png" });
-      s2.box({ at: 18.2, ...R(300, 172, 1153, 604), until: 21.2 });
+      s2.box({ at: 18.2, ...R(300, 172, 1153, 532), until: 21.2 });
       s2.camera(21.3, { fx: P(727, 340)[0], fy: P(727, 340)[1], zoom: 1.35, dur: 0.9 });
       s2.box({ at: 22.3, ...R(370, 290, 1132, 516) });
 
       // 2b. db-own-open: 點開「有自己定序的序列」, 序列對照表, 範例檔
       const s2b = T2S.shot(tl, $("s-2b"), { t: 25.2, dur: 11.8, src: "shots/db-own-open.png" });
       s2b.start({ fx: P(727, 340)[0], fy: P(727, 340)[1], zoom: 1.35 });
-      s2b.camera(25.4, { fx: P(727, 430)[0], fy: P(727, 430)[1], zoom: 1.35, dur: 0.9 });
-      s2b.box({ at: 26.4, ...R(300, 322, 1153, 552), until: 29.0 });
+      s2b.camera(25.4, { fx: P(727, 450)[0], fy: P(727, 450)[1], zoom: 1.35, dur: 0.9 });
+      s2b.box({ at: 26.4, ...R(300, 372, 1153, 470), until: 29.0 });
       s2b.box({ at: 29.7, ...R(300, 478, 1153, 550), until: 32.5 });
       s2b.camera(32.8, { fx: P(900, 337)[0], fy: P(900, 337)[1], zoom: 1.5, dur: 0.9 });
       s2b.box({ at: 33.9, ...R(1074, 324, 1138, 352) });
@@ -68,7 +68,7 @@
       const s4 = T2S.shot(tl, $("s-4"), { t: 44.3, dur: 11.6, src: "shots/db-ready-own.png" });
       s4.box({ at: 45.1, ...R(300, 257, 1153, 397), until: 48.3 });
       s4.camera(48.4, { fx: P(727, 540)[0], fy: P(727, 540)[1], zoom: 1.3, dur: 0.9 });
-      s4.box({ at: 49.5, ...R(300, 452, 1153, 628), until: 52.1 });
+      s4.box({ at: 49.5, ...R(300, 420, 1153, 630), until: 52.1 });
       s4.camera(52.4, { fx: 0.5, fy: 0.5, zoom: 1, dur: 0.9 });
       s4.box({ at: 53.5, ...R(1004, 664, 1153, 708), until: 55.4 });
       s4.cursor({ at: 53.7, from: [0.7, 0.6], to: P(1079, 686), dur: 1.0, zoom: 1, click: 0.4 });
@@ -82,23 +82,24 @@
 
       // 6. db-done
       const s6 = T2S.shot(tl, $("s-6"), { t: 66.3, dur: 4.9, src: "shots/db-done.png" });
-      s6.box({ at: 67.2, ...R(300, 113, 1153, 526), until: 70.5 });
+      s6.box({ at: 67.2, ...R(300, 113, 1153, 466), until: 69.2 });
+      s6.box({ at: 69.4, ...R(300, 483, 630, 523) });
 
       // 7. db-merge-empty
       const s7 = T2S.shot(tl, $("s-7"), { t: 70.8, dur: 4.7, src: "shots/db-merge-empty.png" });
-      s7.box({ at: 71.6, ...R(300, 80, 545, 118), until: 73.3 });
+      s7.box({ at: 71.6, ...R(300, 80, 652, 118), until: 73.3 });
       s7.box({ at: 73.5, ...R(300, 172, 1153, 312) });
 
       // 8. db-merge-ready
       const s8 = T2S.shot(tl, $("s-8"), { t: 75.1, dur: 8.3, src: "shots/db-merge-ready.png" });
-      s8.box({ at: 75.9, ...R(300, 452, 1153, 628), until: 79.3 });
+      s8.box({ at: 75.9, ...R(300, 420, 1153, 630), until: 79.3 });
       s8.box({ at: 79.9, ...R(300, 512, 1153, 570) });
 
       // 9. db-merge-done
       const s9 = T2S.shot(tl, $("s-9"), { t: 83, dur: 11.5, src: "shots/db-merge-done.png" });
       s9.box({ at: 84.2, ...R(300, 113, 1153, 466), until: 87.3 });
-      s9.camera(87.5, { fx: P(570, 520)[0], fy: P(570, 520)[1], zoom: 1.4, dur: 0.9 });
-      s9.box({ at: 90.9, ...R(300, 536, 850, 566) });
+      s9.camera(87.5, { fx: P(680, 520)[0], fy: P(680, 520)[1], zoom: 1.3, dur: 0.9 });
+      s9.box({ at: 90.9, ...R(300, 534, 1070, 568) });
 
       T2S.captions(tl, $("s-caps"), [
         { at: 3.4,  dur: 3.4, text: "建庫要準備的檔案\n程式不下載也不挑序列" },
@@ -119,12 +120,12 @@
         { at: 59.5, dur: 3.3, text: "1 對應 taxid：寫成\nmakeblastdb 的對照表" },
         { at: 62.9, dur: 3.3, text: "整理標頭後建庫\n再放進輸出資料夾" },
         { at: 66.9, dur: 3.8, text: "完成後列出序列數與紀錄檔\n可以直接開啟輸出資料夾" },
-        { at: 71.4, dur: 3.6, text: "臨時要加的序列\n先建小庫，再與主庫合併" },
+        { at: 71.4, dur: 3.6, text: "先做成小的 BLAST 資料庫\n再與主 BLAST 資料庫合併" },
         { at: 75.7, dur: 3.6, text: "「將要做什麼」會寫出\n要複製的檔案與容量", top: true },
         { at: 79.5, dur: 3.4, text: "不在輸出資料夾的來源\n會整個複製進來", top: true },
-        { at: 83.6, dur: 3.8, text: "合併不重建，來源不改動\n只產生 .nal 別名檔與紀錄檔", top: true },
-        { at: 87.5, dur: 3.0, text: "在 NGS 頁選這個資料夾" },
-        { at: 90.6, dur: 3.4, text: "資料庫選單會出現\n「(Combined) 名稱」", top: true },
+        { at: 83.6, dur: 3.8, text: "合併不重建，來源不改動\n只產生 .nal 別名檔與紀錄檔" },
+        { at: 87.5, dur: 3.0, text: "到 NGS 或 Sanger 頁\n選擇這個資料夾" },
+        { at: 90.6, dur: 3.4, text: "使用的 BLAST 資料庫會出現\n「(Combined) 名稱」", top: true },
       ], $("s-caps-top"));
 
       T2S.card(tl, $("s-end"), { t: 94.1, dur: 4.4, fadeOut: false, kicker: "TRIM2SORT 示範", title: "說明在各區塊標題旁的「?」", sub: "點開有說明與連結" });

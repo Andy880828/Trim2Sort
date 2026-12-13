@@ -7,9 +7,9 @@
     <link rel="stylesheet" href="lib/theme.css" />
   </head>
   <body>
-    <!-- 影片一: NGS 分析流程 (91 秒, 30 fps)。分鏡與字幕出處見 ../storyboards.md; 由 ../run.mjs 暫存後執行, 所以 lib/ 與 shots/ 都寫成相對於本檔。
+    <!-- 影片一: NGS 分析流程 (99.3 秒, 30 fps)。分鏡與字幕出處見 ../storyboards.md; 由 ../run.mjs 暫存後執行, 所以 lib/ 與 shots/ 都寫成相對於本檔。
          場景依序疊放 (z-index 遞增), 每個場景的 data-duration = 到下一個場景開始的時間 + 0.4 秒 (讓下一個完全蓋上來)。 -->
-    <div id="root" data-composition-id="main" data-start="0" data-duration="91.1" data-width="1920" data-height="1080" data-fps="30">
+    <div id="root" data-composition-id="main" data-start="0" data-duration="99.3" data-width="1920" data-height="1080" data-fps="30">
       <section id="s-title" class="clip scene" data-start="0"    data-duration="3.2"  data-track-index="0"  style="z-index:1"></section>
       <section id="s-1"     class="clip scene" data-start="2.8"  data-duration="8.0"  data-track-index="1"  style="z-index:2"></section>
       <section id="s-2"     class="clip scene" data-start="10.4" data-duration="8.0"  data-track-index="2"  style="z-index:3"></section>
@@ -17,13 +17,14 @@
       <section id="s-4"     class="clip scene" data-start="25.95" data-duration="4.45" data-track-index="4" style="z-index:5"></section>
       <section id="s-5"     class="clip scene" data-start="30" data-duration="4.0"  data-track-index="5"  style="z-index:6"></section>
       <section id="s-5b"    class="clip scene" data-start="33.6" data-duration="10.5" data-track-index="13" style="z-index:6"></section>
-      <section id="s-6"     class="clip scene" data-start="43.7" data-duration="4.2"  data-track-index="6"  style="z-index:7"></section>
-      <section id="s-7"     class="clip scene" data-start="47.5" data-duration="8.0"  data-track-index="7"  style="z-index:8"></section>
-      <section id="s-8"     class="clip scene" data-start="55.1" data-duration="24.2" data-track-index="8"  style="z-index:9"></section>
-      <section id="s-9"     class="clip scene" data-start="78.9" data-duration="8.2"  data-track-index="9"  style="z-index:10"></section>
-      <section id="s-end"   class="clip scene" data-start="86.7" data-duration="4.4"  data-track-index="10" style="z-index:11"></section>
-      <section id="s-caps-top" class="clip scene" data-start="0"    data-duration="91.1"   data-track-index="12" style="z-index:51"></section>
-      <section id="s-caps"  class="clip scene" data-start="0"    data-duration="91.1"   data-track-index="11" style="z-index:50"></section>
+      <section id="s-info"  class="clip scene" data-start="43.7" data-duration="7.2"  data-track-index="14" style="z-index:7"></section>
+      <section id="s-6"     class="clip scene" data-start="50.5" data-duration="4.2"  data-track-index="6"  style="z-index:8"></section>
+      <section id="s-7"     class="clip scene" data-start="54.3" data-duration="7.4"  data-track-index="7"  style="z-index:9"></section>
+      <section id="s-8"     class="clip scene" data-start="61.3" data-duration="23.4" data-track-index="8"  style="z-index:10"></section>
+      <section id="s-9"     class="clip scene" data-start="84.3" data-duration="11.4" data-track-index="9"  style="z-index:11"></section>
+      <section id="s-end"   class="clip scene" data-start="95.3" data-duration="4.0"  data-track-index="10" style="z-index:12"></section>
+      <section id="s-caps-top" class="clip scene" data-start="0"    data-duration="99.3"   data-track-index="12" style="z-index:51"></section>
+      <section id="s-caps"  class="clip scene" data-start="0"    data-duration="99.3"   data-track-index="11" style="z-index:50"></section>
     </div>
     <script src="lib/components.js"></script>
     <script>
@@ -54,7 +55,7 @@
       s3.box({ at: 19.3, ...R(301, 323, 1153, 391), until: 21.8 });
       s3.camera(22.0, { fx: 0.5, fy: 0.5, zoom: 1, dur: 1.0 });
       s3.box({ at: 23.1, ...R(296, 664, 590, 708), until: 25.4 });
-      s3.cursor({ at: 24.65, from: [0.62, 0.62], to: P(412, 91), dur: 1.0, zoom: 1, click: 0.3 });   // 點擊在 25.95
+      s3.cursor({ at: 24.65, from: [0.62, 0.62], to: P(465, 91), dur: 1.0, zoom: 1, click: 0.3 });   // 點擊在 25.95
 
       // 4. help-ngs-samples: 說明卡片 (與上一張同一畫面, 點擊後卡片出現)
       const s4 = T2S.shot(tl, $("s-4"), { t: 25.95, dur: 4.45, src: "shots/help-ngs-samples.png", fadeIn: 0.15 });
@@ -73,35 +74,45 @@
       s5b.camera(40.8, { fx: P(600, 360)[0], fy: P(600, 360)[1], zoom: 1.25, dur: 0.8 });
       s5b.box({ at: 41.8, ...R(226, 198, 971, 519) });
 
-      // 6. ngs-ready: 游標點「開始分析」
-      const s6 = T2S.shot(tl, $("s-6"), { t: 43.7, dur: 4.2, src: "shots/ngs-ready.png" });
+      // 5c. ngs-info-ok: 樣本資訊表 (選填, 欄位帶進彙整表與報告)
+      const si = T2S.shot(tl, $("s-info"), { t: 43.7, dur: 7.2, src: "shots/ngs-info-ok.png" });
+      si.camera(43.9, { fx: P(727, 540)[0], fy: P(727, 540)[1], zoom: 1.3, dur: 1.0 });
+      si.box({ at: 45.1, ...R(301, 559, 1153, 614), until: 50.6 });
+
+      // 6. ngs-info-ok: 游標點「開始分析」
+      const s6 = T2S.shot(tl, $("s-6"), { t: 50.5, dur: 4.2, src: "shots/ngs-info-ok.png" });
       s6.start({ fx: P(900, 640)[0], fy: P(900, 640)[1], zoom: 1.6 });
-      s6.box({ at: 44.8, ...R(1004, 664, 1153, 708), until: 47.1 });
-      s6.cursor({ at: 44.4, from: [0.72, 0.78], to: P(1079, 686), dur: 1.0, zoom: 1.6, click: 0.4 });
+      s6.box({ at: 51.6, ...R(1004, 664, 1153, 708), until: 53.9 });
+      s6.cursor({ at: 51.2, from: [0.72, 0.78], to: P(1079, 686), dur: 1.0, zoom: 1.6, click: 0.4 });
 
       // 7. ngs-warming: 預讀資料庫 (畫面上只有蝦虎的說明泡泡提到)
-      const s7 = T2S.shot(tl, $("s-7"), { t: 47.5, dur: 8.0, src: "shots/ngs-warming.png" });
+      const s7 = T2S.shot(tl, $("s-7"), { t: 54.3, dur: 7.4, src: "shots/ngs-warming.png" });
       s7.start({ fx: P(900, 640)[0], fy: P(900, 640)[1], zoom: 1.6 });
-      s7.camera(41.8, { fx: P(133, 495)[0], fy: P(133, 495)[1], zoom: 2.0, dur: 1.1 });
-      s7.box({ at: 49.3, ...R(22, 445, 244, 545), until: 54.8 });
+      s7.camera(54.7, { fx: P(133, 495)[0], fy: P(133, 495)[1], zoom: 2.0, dur: 1.1 });
+      s7.box({ at: 55.9, ...R(22, 445, 244, 545), until: 60.8 });
 
       // 8. ngs-running: 進度列, 兩個步驟一組由左向右
-      const s8 = T2S.shot(tl, $("s-8"), { t: 55.1, dur: 22.2, src: "shots/ngs-running.png" });
+      const T8 = 61.3;
+      const s8 = T2S.shot(tl, $("s-8"), { t: T8, dur: 23.4, src: "shots/ngs-running.png" });
       s8.start({ fx: P(727, 150)[0], fy: P(727, 150)[1], zoom: 1.3 });
-      s8.box({ at: 56, ...R(301, 81, 1153, 255), until: 58.7 });
-      const steps = [   // [字幕開始秒, 相機中心 x (預覽圖像素), 框 x0, x1]
-        [59.3, 390, 312, 462], [63.3, 534, 500, 568], [67.3, 678, 600, 756], [71.3, 870, 792, 950], [75.3, 1060, 980, 1140],
+      s8.box({ at: T8 + 0.9, ...R(301, 81, 1153, 255), until: T8 + 3.6 });
+      const steps = [   // [字幕開始 (相對 T8), 相機中心 x (預覽圖像素), 框 x0, x1, 框停留]
+        [4.0, 390, 312, 462, 2.7], [7.4, 534, 500, 568, 3.0], [11.2, 678, 600, 756, 3.0], [14.9, 870, 792, 950, 3.3], [19.0, 1060, 980, 1140, 3.0],
       ];
-      steps.forEach(([at, cx, x0, x1], i) => {
+      steps.forEach(([rel, cx, x0, x1, hold]) => {
+        const at = T8 + rel;
         s8.camera(at - 0.4, { fx: P(cx, 170)[0], fy: P(cx, 170)[1], zoom: 2.0, dur: 0.9 });
-        s8.box({ at: at + 0.6, ...R(x0, 138, x1, 212), until: at + 3.3 });
+        s8.box({ at: at + 0.6, ...R(x0, 138, x1, 212), until: at + 0.6 + hold });
       });
 
-      // 9. results-ngs-all-ok: 完成後自動切到結果
-      const s9 = T2S.shot(tl, $("s-9"), { t: 78.9, dur: 8.2, src: "shots/results-ngs-all-ok.png" });
-      s9.box({ at: 80, ...R(300, 118, 1155, 562), until: 82.7 });
-      s9.camera(76.7, { fx: P(750, 220)[0], fy: P(750, 220)[1], zoom: 1.5, dur: 1.0 });
-      s9.box({ at: 83.9, ...R(575, 122, 990, 158) });
+      // 9. results-ngs-all-ok: 完成後自動切到結果, 表頭, 底部「報告」
+      const T9 = 84.3;
+      const s9 = T2S.shot(tl, $("s-9"), { t: T9, dur: 11.4, src: "shots/results-ngs-all-ok.png" });
+      s9.box({ at: T9 + 0.9, ...R(300, 118, 1155, 562), until: T9 + 3.6 });
+      s9.camera(T9 + 3.8, { fx: P(700, 200)[0], fy: P(700, 200)[1], zoom: 1.5, dur: 1.0 });
+      s9.box({ at: T9 + 5.0, ...R(580, 122, 905, 158), until: T9 + 7.3 });
+      s9.camera(T9 + 7.3, { fx: P(800, 686)[0], fy: P(800, 686)[1], zoom: 1.6, dur: 0.9 });
+      s9.box({ at: T9 + 8.4, ...R(900, 666, 978, 706) });
 
       // 字幕 (一次一組, 每行 <= 16 字, 每則 >= 3 秒; 出處見 ../storyboards.md)
       T2S.captions(tl, $("s-caps"), [
@@ -109,28 +120,31 @@
         { at: 7.1,  dur: 3.6, text: "先選 BLAST 資料庫資料夾\n比對結果與學名都來自它" },
         { at: 11, dur: 3.2, text: "選好資料夾後\n再挑要用的資料庫" },
         { at: 14.6, dur: 3.4, text: "樣本要成對的 R1、R2\n配不上對的會擋下分析" },
-        { at: 18.6, dur: 3.3, text: "輸出資料夾裡上次的\n步驟資料夾會被清除" },
+        { at: 18.6, dur: 3.5, text: "開始分析時會清除上次的\n步驟資料夾、彙整表與報告" },
         { at: 22.3, dur: 3.3, text: "三項都通過後\n狀態列顯示可以開始", top: true },
         { at: 26.5, dur: 3.5, text: "區塊標題旁的「?」\n點開有說明與連結", top: true },
         { at: 30.6, dur: 3.3, text: "預設組合是 MiFish-U\n也可以自訂" },
         { at: 34.1, dur: 3.4, text: "自訂的 Primer 可以命名\n按「確定」後存成組合" },
         { at: 37.7, dur: 3.3, text: "正反向都填訂購或文獻\n上的 5'→3' 序列" },
-        { at: 41.0, dur: 3.2, text: "門檻與工具路徑不會存檔\n關閉程式後回到預設" },
-        { at: 44.3, dur: 3.2, text: "出現「可以開始」後\n按「開始分析」" },
-        { at: 48.1, dur: 3.3, text: "選好資料庫後\n程式在背景先讀進記憶體" },
-        { at: 51.8, dur: 3.3, text: "沒讀完也能開始\n只是 BLAST 那一步會久一點" },
-        { at: 55.7, dur: 3.2, text: "分析分成九個步驟\n進度列顯示目前是哪一步" },
-        { at: 59.3, dur: 3.2, text: "Primer：剪掉 Primer\n合併：R1、R2 接成一條" },
-        { at: 63.3, dur: 3.6, text: "品質：從第一個等於或\n低於門檻的鹼基起截斷" },
-        { at: 67.3, dur: 3.6, text: "長度：只留達門檻的序列\n去重：相同序列併成一筆" },
-        { at: 71.3, dur: 3.9, text: "ZOTU：去除定序錯誤與嵌合體\nOTU 表：計算每條的讀數" },
-        { at: 75.3, dur: 3.6, text: "BLAST：與資料庫比對\n整理：合併比對與讀數" },
-        { at: 79.5, dur: 3.4, text: "跑完後自動切到「結果」\n每個樣本一列" },
-        { at: 83.3, dur: 3.3, text: "表格列出各樣本的讀數\n與最多的物種" },
+        { at: 41.0, dur: 3.2, text: "「參數」可改門檻與工具路徑\n只記住 Primer 組合" },
+        { at: 44.2, dur: 3.2, text: "「樣本資訊表」選填\n樣本名要與彙整表相同", top: true },
+        { at: 47.6, dur: 3.2, text: "欄位原樣帶進\n彙整表與報告", top: true },
+        { at: 51.1, dur: 3.2, text: "出現「可以開始」後\n按「開始分析」" },
+        { at: 54.9, dur: 3.2, text: "選好資料庫後\n程式在背景先讀進記憶體" },
+        { at: 58.2, dur: 3.1, text: "沒讀完也能開始\n只是 BLAST 那一步會久一點" },
+        { at: T8 + 0.6, dur: 3.2, text: "分析分成九個步驟\n進度列顯示目前是哪一步" },
+        { at: T8 + 4.0, dur: 3.2, text: "Primer：剪掉 Primer\n合併：R1、R2 接成一條" },
+        { at: T8 + 7.4, dur: 3.6, text: "品質：從第一個等於或\n低於門檻的鹼基起截斷" },
+        { at: T8 + 11.2, dur: 3.6, text: "長度：只留達門檻的序列\n去重：相同序列併成一筆" },
+        { at: T8 + 14.9, dur: 3.9, text: "ZOTU：去除定序錯誤與嵌合體\nOTU 表：計算每條的讀數" },
+        { at: T8 + 19.0, dur: 3.6, text: "BLAST：與資料庫比對\n整理：合併比對與讀數" },
+        { at: T9 + 0.6, dur: 3.2, text: "跑完後自動切到「結果」\n每個樣本一列" },
+        { at: T9 + 4.0, dur: 3.2, text: "表格列出各樣本的讀數\n與最多的物種" },
+        { at: T9 + 7.4, dur: 3.4, text: "跑完另有彙整表與報告\n按「報告」在瀏覽器開啟", top: true },
       ], $("s-caps-top"));
 
       // 結尾卡
-      T2S.card(tl, $("s-end"), { t: 86.7, dur: 4.4, fadeOut: false, kicker: "TRIM2SORT 示範", title: "下一支：結果判讀", sub: "看懂結果頁的每個欄位" });
+      T2S.card(tl, $("s-end"), { t: 95.3, dur: 4.0, fadeOut: false, kicker: "TRIM2SORT 示範", title: "下一支：結果判讀", sub: "看懂結果頁的每個欄位" });
 
       window.__timelines["main"] = tl;
       tl.seek(0);

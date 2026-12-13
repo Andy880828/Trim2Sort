@@ -21,17 +21,21 @@
     </style>
   </head>
   <body>
-    <!-- 影片二: 結果判讀 (80.8 秒, 30 fps)。分鏡與字幕出處見 ../storyboards.md; 由 ../run.mjs 暫存後執行。
+    <!-- 影片二: 結果判讀 (102.4 秒, 30 fps)。分鏡與字幕出處見 ../storyboards.md; 由 ../run.mjs 暫存後執行。
          場景依序疊放, 每個場景的 data-duration = 到下一個場景開始的時間 + 0.4 秒。 -->
-    <div id="root" data-composition-id="main" data-start="0" data-duration="80.8" data-width="1920" data-height="1080" data-fps="30">
+    <div id="root" data-composition-id="main" data-start="0" data-duration="102.4" data-width="1920" data-height="1080" data-fps="30">
       <section id="s-title" class="clip scene" data-start="0"    data-duration="3.2"  data-track-index="0" style="z-index:1"></section>
       <section id="s-1"     class="clip scene" data-start="2.8"  data-duration="29.0" data-track-index="1" style="z-index:2"></section>
       <section id="s-2"     class="clip scene" data-start="31.4" data-duration="5.0"  data-track-index="2" style="z-index:3"></section>
       <section id="s-3"     class="clip scene" data-start="36.0" data-duration="8.4"  data-track-index="3" style="z-index:4"></section>
       <section id="s-4"     class="clip scene xl" data-start="44.0" data-duration="32.8" data-track-index="4" style="z-index:5"></section>
-      <section id="s-end"   class="clip scene" data-start="76.4" data-duration="4.4"  data-track-index="5" style="z-index:6"></section>
-      <section id="s-caps-top" class="clip scene" data-start="0" data-duration="80.8" data-track-index="7" style="z-index:51"></section>
-      <section id="s-caps"  class="clip scene" data-start="0"    data-duration="80.8" data-track-index="6" style="z-index:50"></section>
+      <section id="s-r0"    class="clip scene" data-start="76.4" data-duration="4.6"  data-track-index="5" style="z-index:6"></section>
+      <section id="s-r1"    class="clip scene" data-start="80.6" data-duration="9.2"  data-track-index="8" style="z-index:7"></section>
+      <section id="s-r2"    class="clip scene" data-start="89.4" data-duration="5.0"  data-track-index="9" style="z-index:8"></section>
+      <section id="s-r3"    class="clip scene" data-start="94.0" data-duration="4.8"  data-track-index="10" style="z-index:9"></section>
+      <section id="s-end"   class="clip scene" data-start="98.4" data-duration="4.0"  data-track-index="11" style="z-index:10"></section>
+      <section id="s-caps-top" class="clip scene" data-start="0" data-duration="102.4" data-track-index="7" style="z-index:51"></section>
+      <section id="s-caps"  class="clip scene" data-start="0"    data-duration="102.4" data-track-index="6" style="z-index:50"></section>
     </div>
     <script src="lib/components.js"></script>
     <script>
@@ -49,22 +53,22 @@
       s1.camera(10.2, { fx: P(600, 250)[0], fy: P(600, 250)[1], zoom: 1.6, dur: 1.0 });
       s1.box({ at: 11.4, ...R(560, 125, 640, 365), until: 14.0 });
       s1.camera(14.1, { fx: P(700, 250)[0], fy: P(700, 250)[1], zoom: 1.6, dur: 0.9 });
-      s1.box({ at: 15.2, ...R(650, 125, 745, 365), until: 21.6 });
+      s1.box({ at: 15.2, ...R(648, 125, 745, 365), until: 21.6 });
       s1.camera(22.2, { fx: P(900, 250)[0], fy: P(900, 250)[1], zoom: 1.5, dur: 1.0 });
-      s1.box({ at: 23.3, ...R(758, 165, 1010, 365), until: 25.8 });
+      s1.box({ at: 23.3, ...R(756, 125, 1012, 365), until: 25.8 });
       s1.camera(26.4, { fx: P(1060, 250)[0], fy: P(1060, 250)[1], zoom: 1.6, dur: 1.0 });
       s1.box({ at: 27.6, ...R(1018, 125, 1095, 365) });
 
       // 2. help-results-ngs-table: 說明卡片 (逐字與 help_cards.py 的 results-ngs-table 相同)
       const s2 = T2S.shot(tl, $("s-2"), { t: 31.4, dur: 5.0, src: "shots/help-results-ngs-table.png" });
       s2.camera(31.9, { fx: P(525, 215)[0], fy: P(525, 215)[1], zoom: 1.5, dur: 1.0 });
-      s2.box({ at: 33.1, ...R(302, 112, 750, 312), until: 35.6 });
+      s2.box({ at: 33.1, ...R(297, 108, 755, 315), until: 35.6 });
 
       // 3. results-ngs-partial: 失敗與沒有結果的列
       const s3 = T2S.shot(tl, $("s-3"), { t: 36.0, dur: 8.4, src: "shots/results-ngs-partial.png" });
-      s3.box({ at: 36.8, ...R(300, 188, 1155, 265), until: 40.0 });
+      s3.box({ at: 36.8, ...R(299, 187, 1156, 271), until: 40.0 });
       s3.camera(40.1, { fx: P(900, 210)[0], fy: P(900, 210)[1], zoom: 1.6, dur: 1.0 });
-      s3.box({ at: 41.3, ...R(1103, 192, 1140, 226) });
+      s3.box({ at: 41.3, ...R(1101, 190, 1141, 227) });
 
       // 4. 輸出表 (3CH 樣本的真實輸出, 3CH_zh_added.xlsx; 欄名與數值照 xlsx, 只節錄列與欄)
       const XL_COLS = ["OTU", "Identity", "Coverage", "Scientific_name", "Stat", "Reads", "Ratio", "Accession_number", "Family", "Family_cn", "Scientific_name_cn"];
@@ -72,7 +76,7 @@
       const XL_ROWS = [   // 取自資料列序號 (不含表頭, 從 0 起) 0、1、2 / 8 至 12 / 68, 其間以 ⋮ 表示略過
         ["Zotu1", 99.408, 100, "Gymnothorax favagineus", null, 1541, 0.1056130491398807, "MW133236", "Muraenidae", "鯙科", "大斑裸胸鯙"],
         ["Zotu1", 99.408, 100, "Gymnothorax isingteena", "*DUPE*", null, null, "LC020878", "Muraenidae", "鯙科", "魔斑裸胸鯙"],
-        ["Zotu2", 99.432, 100, "Acrossocheilus wuyiensis", null, 1417, 0.09711465972174628, "KY131977", "Cyprinidae", "鯉科", "厚唇光唇魚"],
+        ["Zotu2", 99.432, 100, "Acrossocheilus wuyiensis", null, 1417, 0.09711465972174628, "KY131977", "Cyprinidae", "鯉科", null],
         "gap",
         ["Zotu7", 98.83, 100, "Homo sapiens", null, 547, 0.03748886299773833, "OQ731991", null, null, null],
         ["Zotu8", 99.457, 98, "Anas platyrhynchos", null, 546, 0.03742032759920499, "MK770342", null, null, null],
@@ -114,8 +118,8 @@
       hl(".r1 td", 59.4, 62.4);                               // e. *DUPE*
       hl(".r5 td", 63.2, 65.9);                               // f. *FILTERED*
       hl(".r8 td", 66.5, 69.2);                               //    *NO HIT*
-      hl(".r0 .c9, .r0 .c10, .r1 .c9, .r1 .c10, .r2 .c9, .r2 .c10", 69.8, 72.8);   // g. 在表裡
-      hl(".r6 .c9, .r6 .c10, .r3 .c8, .r3 .c9, .r3 .c10", 73.4, 76.4);              // h. 由屬名補科 / 全部空白
+      hl(".r0 .c9, .r0 .c10, .r1 .c9, .r1 .c10, .r7 .c9, .r7 .c10", 69.8, 72.8);   // g. 物種在表裡: 中文名與科都有
+      hl(".r2 .c8, .r2 .c9, .r2 .c10, .r6 .c8, .r6 .c9, .r6 .c10, .r3 .c8, .r3 .c9, .r3 .c10", 73.4, 76.4);   // h. r2、r6 由屬名補科 (中文名空白) / r3 全部空白
 
       // 字幕 (一次一組, 每行 <= 16 字, 每則 >= 3 秒; 出處見 ../storyboards.md)
       T2S.captions(tl, $("s-caps"), [
@@ -127,9 +131,9 @@
         { at: 22.4, dur: 3.4, text: "百分比的分母\n是該樣本的總讀數" },
         { at: 26.8, dur: 4.0, text: "NO HIT 是 BLAST\n沒有任何比對的讀數比例" },
         { at: 32.0, dur: 3.5, text: "說明卡片寫了這些算法\n「—」代表沒有算，不是 0", top: true },
-        { at: 36.6, dur: 3.4, text: "失敗與沒有結果的樣本\n直接寫出原因" },
-        { at: 40.3, dur: 3.4, text: "失敗列的按鈕是「看 Log」\n其餘樣本照常列出" },
-        { at: 44.6, dur: 3.3, text: "每個樣本一個 xlsx\n有中文名對照表時另有中文名版本" },
+        { at: 36.6, dur: 3.4, text: "失敗、沒有結果的樣本\n排在前面並寫出原因" },
+        { at: 40.3, dur: 3.4, text: "失敗列的按鈕是「看 Log」\n沒有結果的列沒有按鈕" },
+        { at: 44.6, dur: 3.3, text: "每個樣本一個 xlsx\n有對照表時另有含中文名的版本" },
         { at: 48.2, dur: 3.3, text: "Identity 是與資料庫序列\n的相似度" },
         { at: 51.8, dur: 3.3, text: "Ratio 是佔總讀數的比例\nZotu1 是 0.105613" },
         { at: 55.4, dur: 3.3, text: "Stat 空白為代表列\nIdentity 達 97%" },
@@ -138,10 +142,34 @@
         { at: 66.1, dur: 3.1, text: "沒有任何比對的是\n*NO HIT*" },
         { at: 69.4, dur: 3.4, text: "物種在中文名對照表裡\n就帶出中文名與科" },
         { at: 73.0, dur: 3.4, text: "不在表裡由屬名補科\n屬也查不到就全部空白" },
+        // 報告 (README「輸出資料夾裡的檔案」「彙整表與報告」)
+        { at: 77.0, dur: 3.4, text: "結果頁底部的「報告」\n開啟 report.html", top: true },
+        { at: 81.2, dur: 3.4, text: "報告和 summary.xlsx\n用同一份數字" },
+        { at: 85.5, dur: 3.4, text: "各步讀數的單位不同\n各欄不可直接相減", top: true },
+        { at: 90.0, dur: 3.7, text: "圖一依讀數比例堆疊\n有顏色的是比例加總最高的物種" },
+        { at: 94.6, dur: 3.4, text: "圖二只表示有沒有\n不表示讀數多寡" },
       ], $("s-caps-top"));
 
+      // 5. 報告: 結果頁的「報告」鈕 -> report.html 的各樣本摘要與各步讀數 -> 圖一 -> 圖二 (report-*.png 的來源與裁切指令見 ../storyboards.md)
+      const r0 = T2S.shot(tl, $("s-r0"), { t: 76.4, dur: 4.6, src: "shots/results-ngs-all-ok.png" });
+      r0.camera(76.8, { fx: P(900, 600)[0], fy: P(900, 600)[1], zoom: 1.5, dur: 1.0 });
+      r0.box({ at: 78.0, ...R(902, 667, 978, 705), until: 80.4 });
+
+      const r1 = T2S.shot(tl, $("s-r1"), { t: 80.6, dur: 9.2, src: "shots/report-summary.png" });
+      r1.box({ at: 81.2, ...R(92, 72, 1108, 336), until: 84.6 });
+      r1.camera(84.8, { fx: P(600, 560)[0], fy: P(600, 560)[1], zoom: 1.45, dur: 0.9 });
+      r1.box({ at: 85.9, ...R(92, 448, 1108, 667), until: 88.9 });
+
+      const r2 = T2S.shot(tl, $("s-r2"), { t: 89.4, dur: 5.0, src: "shots/report-fig1.png" });
+      r2.camera(89.9, { fx: P(480, 230)[0], fy: P(480, 230)[1], zoom: 1.3, dur: 1.0 });
+      r2.box({ at: 91.2, ...R(100, 55, 862, 420), until: 93.6 });
+
+      const r3 = T2S.shot(tl, $("s-r3"), { t: 94.0, dur: 4.8, src: "shots/report-fig2.png" });
+      r3.camera(94.4, { fx: P(300, 260)[0], fy: P(300, 260)[1], zoom: 1.5, dur: 1.0 });
+      r3.box({ at: 95.6, ...R(383, 82, 448, 410), until: 98.0 });
+
       // 結尾卡
-      T2S.card(tl, $("s-end"), { t: 76.4, dur: 4.4, fadeOut: false, kicker: "TRIM2SORT 示範", title: "下一支：建立與合併資料庫", sub: "BLAST 要比對的參考序列" });
+      T2S.card(tl, $("s-end"), { t: 98.4, dur: 4.0, fadeOut: false, kicker: "下一支", title: "建立與合併 BLAST 資料庫", sub: "NGS 與 Sanger 分析都要用到" });
 
       window.__timelines["main"] = tl;
       tl.seek(0);
