@@ -62,6 +62,9 @@ class PlaceholderPage(AnalysisPageBase):
     def content_width(self) -> int:
         return self._width
 
+    def setup_tab_order(self) -> None:
+        pass  # 替身頁面沒有表單
+
     def bottom_bar(self) -> QWidget:
         return self._bar
 

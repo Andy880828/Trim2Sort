@@ -219,6 +219,10 @@ class AnalysisPageBase(QWidget):
         """目前分頁的內容欄最寬值 (SIZE["col_form"] 或 SIZE["col_wide"]); 外殼取 min(它, 工作區寬 - 48)"""
         raise NotImplementedError
 
+    def setup_tab_order(self) -> None:
+        """串起表單到動作列的 Tab 順序; 外殼把頁面與動作列都掛進視窗後會再呼叫一次"""
+        raise NotImplementedError
+
     def bottom_bar(self) -> QWidget:
         """要放進外殼底部容器的動作列元件 (只回傳同一個元件; 頁面自己依分頁與狀態切換內容)
 

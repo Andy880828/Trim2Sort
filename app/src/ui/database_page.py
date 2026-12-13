@@ -10,18 +10,20 @@ and runs the job in the background.
 """
 
 from dataclasses import dataclass, replace
-from itertools import pairwise
 from pathlib import Path
 import re
 import threading
 import time
 from typing import TYPE_CHECKING, cast
 
-from PySide6.QtCore import QObject, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
+    QLineEdit,
     QMessageBox,
+    QScrollArea,
     QSizePolicy,
     QSpacerItem,
     QVBoxLayout,
@@ -66,7 +68,15 @@ from src.ui.fish_lines import DB_BUILD, DB_MERGE, Say
 from src.ui.page_base import TAB_DATABASE, AnalysisPageBase, Shell, TabSpec
 from src.ui.paint import BadgeState, MilestoneState
 from src.ui.tokens import SIZE
-from src.ui.widgets import Banner, Button, ButtonKind, GroupCard, Segment, label
+from src.ui.widgets import (
+    Banner,
+    Button,
+    ButtonKind,
+    GroupCard,
+    Segment,
+    chain_tab_order,
+    label,
+)
 from src.ui.worker import TaskRunner
 from src.utils.background import TaskCancelled
 from src.utils.i18n import N_, join_items, tr
@@ -125,7 +135,7 @@ STEP_LABELS_MERGE = (
 # 欄位下方的一行說明 (這是什麼、為什麼需要、去哪裡拿); 欄位有檢查結果時由結果取代
 HINTS: dict[str, str] = {
     "fasta": N_("目標序列；NCBI Nucleotide 下載"),
-    "accession2taxid": N_("accession 對應 taxid；NCBI FTP 下載"),
+    "accession2taxid": N_("序列都在對照表時可不選；NCBI FTP 下載"),
     "seq_table": N_("選填；自己加的序列在這裡指定 taxid"),
     "taxdb": N_("taxid 轉學名；NCBI BLAST FTP 下載"),
     "title": N_("英數與 _ -；NGS 頁選單的顯示名稱"),
@@ -134,6 +144,11 @@ HINTS: dict[str, str] = {
     "name": N_("不可和來源同名；NGS 頁顯示「(Combined) 名稱」"),
     "merge_output": N_("放別名檔；來源會複製進來，需有 taxdb"),
 }
+
+
+def count_text(value: int) -> str:
+    """序列數等計數: 千分位 (與結果頁的讀數同一寫法)"""
+    return f"{value:,}"
 
 
 def format_size(size: int) -> str:
@@ -250,6 +265,7 @@ class DatabasePage(AnalysisPageBase):
         self._result: object | None = None
         self._failure: str = ""
         self._failure_title = ""
+        self._failure_summary = ""
         self._sticky: tuple[BarMode, list[tuple[str, str]], bool] | None = (
             None  # (模式, 片段, 已取消)
         )
@@ -259,6 +275,9 @@ class DatabasePage(AnalysisPageBase):
         self._gaps: list[QSpacerItem] = []
         # 檢查狀態
         self._token = 0
+        self._plan_ready = (
+            False  # 上一次 _refresh 時是否已可開始 (捲到「將要做什麼」只在轉變時做一次)
+        )
         self._preparing = False
         self._prepared: BuildRun | MergeRun | None = None
         self._prepare_cancel: threading.Event | None = None
@@ -300,7 +319,7 @@ class DatabasePage(AnalysisPageBase):
             shortcut = QShortcut(QKeySequence(keys), self)
             shortcut.activated.connect(self._start_if_ready)
             self._shortcuts.append(shortcut)
-        self._setup_tab_order()
+        self.setup_tab_order()
         self._set_op(DB_BUILD)
 
     # --- 建構: 表單 ---
@@ -834,7 +853,7 @@ class DatabasePage(AnalysisPageBase):
 
     def _apply_build_summary(self, s: BuildSummary) -> None:
         ok = FeedbackKind.OK
-        self._ok["fasta"] = Feedback(ok, tr("{count} 條序列", count=s.fasta_sequences))
+        self._ok["fasta"] = Feedback(ok, tr("{count} 條序列", count=count_text(s.fasta_sequences)))
         if s.accession2taxid_path is not None:
             self._ok["accession2taxid"] = Feedback(
                 ok,
@@ -880,13 +899,13 @@ class DatabasePage(AnalysisPageBase):
             FeedbackKind.WARNING if s.will_overwrite else ok, text, files, (), tr("查看清單")
         )
         items = [
-            (tr("序列"), tr("{count} 條", count=s.fasta_sequences)),
+            (tr("序列"), tr("{count} 條", count=count_text(s.fasta_sequences))),
             (
                 tr("taxid 來源"),
                 tr(
                     "對照表 {table} 條 · accession2taxid {accession} 條",
-                    table=s.from_table,
-                    accession=s.from_accession,
+                    table=count_text(s.from_table),
+                    accession=count_text(s.from_accession),
                 ),
             ),
         ]
@@ -894,7 +913,10 @@ class DatabasePage(AnalysisPageBase):
             items.append(
                 (
                     tr("多重 accession 標頭"),
-                    tr("{count} 條（只留一個，另寫報告）", count=s.multi_header_sequences),
+                    tr(
+                        "{count} 條（只留一個，另寫報告）",
+                        count=count_text(s.multi_header_sequences),
+                    ),
                 )
             )
         items.append((tr("磁碟空間"), self._space_text(s.estimated_bytes, s.free_bytes)))
@@ -915,10 +937,11 @@ class DatabasePage(AnalysisPageBase):
             )
         self._ok["name"] = Feedback(FeedbackKind.OK, tr("名稱可用"))
         files = tuple((name,) for name in s.planned_files)
+        # planned_files 是別名檔與紀錄檔 (與下方「要複製的檔案」是不同的檔案), 寫出名稱而不只是個數
         if s.will_overwrite:
-            text = tr("將覆蓋既有的別名檔，產生 {count} 個檔案", count=len(files))
+            text = tr("將覆蓋既有的別名檔，並新增紀錄檔")
         else:
-            text = tr("將產生 {count} 個檔案", count=len(files))
+            text = tr("將新增別名檔與紀錄檔")
         self._ok["output"] = Feedback(
             FeedbackKind.WARNING if s.will_overwrite else FeedbackKind.OK,
             text,
@@ -970,9 +993,11 @@ class DatabasePage(AnalysisPageBase):
     def _refresh(self) -> None:
         rows = self._rows()
         for key, row in rows.items():
+            # 只有訊息與編號圓用錯誤色; 路徑欄不標紅 (路徑本身沒有錯, 紅色會把視線帶離訊息)
             row.set_feedback(self._feedback_for(key))
         self._refresh_badges()
         self._refresh_action()
+        self._reveal_plan_when_ready()
         self._publish()
 
     def _has_error(self, keys: tuple[str, ...]) -> bool:
@@ -1022,7 +1047,7 @@ class DatabasePage(AnalysisPageBase):
         if TaskRunner.any_running():
             return [("muted", tr("上一個工作停止中"))]
         if self._preparing:
-            return [("muted", tr("檢查中…"))]
+            return self._checking_parts()
         if missing := self._missing():
             return [("muted", tr("還缺：{items}", items=join_items(self._missing_names(missing))))]
         if self._general_error:
@@ -1034,8 +1059,12 @@ class DatabasePage(AnalysisPageBase):
             first = next(f for f in self._ok.values() if f.kind is FeedbackKind.ERROR)
             return [("error", first.text)]
         if self._prepared is None and not self._only_exists():
-            return [("muted", tr("檢查中…"))]
+            return self._checking_parts()
         return None
+
+    @staticmethod
+    def _checking_parts() -> list[tuple[str, str]]:
+        return [("muted", tr("檢查中…"))]
 
     def _refresh_action(self) -> None:
         bar = self.action
@@ -1056,11 +1085,16 @@ class DatabasePage(AnalysisPageBase):
             self._poll.start()
         else:
             self._poll.stop()
-        if self._sticky is not None and not self._preparing and self._blocked_reason() is None:
-            mode, parts, _cancelled = self._sticky
-            bar.set_state(mode, parts, "info", tokens.TEXT_FAINT)
-            return
         blocked = self._blocked_reason()
+        if self._sticky is not None:
+            mode, parts, cancelled = self._sticky
+            if blocked is None:
+                bar.set_state(mode, parts, "info", tokens.TEXT_FAINT)
+                return
+            if cancelled and blocked == self._checking_parts():
+                # 取消後重新檢查期間: 「已取消」照舊顯示 (不可開始), 檢查完才換成可以開始
+                bar.set_state(BarMode.BLOCKED, parts, "info", tokens.TEXT_FAINT)
+                return
         if blocked is not None:
             bar.set_state(BarMode.BLOCKED, blocked)
             return
@@ -1073,7 +1107,7 @@ class DatabasePage(AnalysisPageBase):
         name = self.text_of("title" if self._op == DB_BUILD else "name")
         summary = self._prepared.summary if self._prepared is not None else None
         if isinstance(summary, BuildSummary):
-            what = tr("{count} 條序列", count=summary.fasta_sequences)
+            what = tr("{count} 條序列", count=count_text(summary.fasta_sequences))
         elif isinstance(summary, MergeSummary):
             what = (
                 tr("複製 {size}", size=format_size(summary.copy_bytes))
@@ -1087,6 +1121,34 @@ class DatabasePage(AnalysisPageBase):
             ("muted", tr("{what} {arrow} {name}", what=what, arrow=ARROW, name=name)),
         ]
 
+    def _reveal_plan_when_ready(self) -> None:
+        """由「不可開始」變成「可以開始」那一刻, 把「將要做什麼」捲進視野 (只捲一次, 之後不拉回來)
+
+        正在輸入框打字時 (焦點在 QLineEdit) 延到它 editingFinished 再捲, 避免打字時畫面跳動。
+        """
+        ready = self.is_ready() and not self.plan.isHidden()
+        was, self._plan_ready = self._plan_ready, ready
+        if not ready or was:
+            return
+        focus = QApplication.focusWidget()
+        if isinstance(focus, QLineEdit) and self.isAncestorOf(focus):
+            focus.editingFinished.connect(
+                self._scroll_to_plan, Qt.ConnectionType.SingleShotConnection
+            )
+            return
+        QTimer.singleShot(0, self._scroll_to_plan)
+
+    def _scroll_to_plan(self) -> None:
+        if self.plan.isHidden() or self._view != "form":
+            return
+        parent = self.parentWidget()
+        while parent is not None and not isinstance(parent, QScrollArea):
+            parent = parent.parentWidget()
+        if parent is None:
+            return
+        parent.ensureWidgetVisible(self.plan, 0, SIZE["block_gap"])
+        parent.ensureWidgetVisible(self.plan_header, 0, SIZE["block_gap"])  # 放不下時以標題為準
+
     def _tab_chain(self) -> list[QWidget]:
         chain: list[QWidget] = list(self.segments.values())
         for rows in (self.build_rows, self.merge_rows):
@@ -1096,10 +1158,9 @@ class DatabasePage(AnalysisPageBase):
         chain += self.action.focus_chain()
         return chain
 
-    def _setup_tab_order(self) -> None:
+    def setup_tab_order(self) -> None:
         chain = self._tab_chain()
-        for a, b in pairwise(chain):
-            QWidget.setTabOrder(a, b)
+        chain_tab_order(chain)
         self.tab_chain = chain
 
     # --- 開始 / 取消 ---
@@ -1201,15 +1262,16 @@ class DatabasePage(AnalysisPageBase):
             items = [
                 (tr("序列 FASTA"), Path(self.text_of("fasta")).name),
                 (tr("資料庫名稱"), self.text_of("title")),
-                (tr("輸出"), Path(output).name or output),
+                (tr("輸出"), output),
             ]
         else:
             items = [
                 (tr("來源"), join_items(Path(t).name for _k, t in self._filled_sources())),
                 (tr("合併後名稱"), self.text_of("name")),
-                (tr("輸出"), Path(output).name or output),
+                (tr("輸出"), output),
             ]
-        return items, " · ".join(value for _label, value in items)
+        # 收合列只放前兩項 (輸出資料夾名稱常與資料庫名稱相同, 全放會重複)
+        return items, " · ".join(value for _label, value in items[:2])
 
     def cancel_run(self) -> None:
         """按下取消: 後端在讀寫的區塊之間檢查, 已建立的檔案會清掉"""
@@ -1220,10 +1282,15 @@ class DatabasePage(AnalysisPageBase):
         self._update_running()
         self._publish()
 
+    def _step_name(self, index: int) -> str:
+        """第 index 步 (從 0 起算) 的完整名稱: 進度列標題與失敗訊息共用"""
+        steps = self._run_steps
+        return tr(steps[min(max(index, 0), len(steps) - 1)][2])
+
     def _step_title(self, index: int) -> str:
         steps = self._run_steps
-        letter, _short, full = steps[min(max(index, 0), len(steps) - 1)]
-        return tr("{letter} · {name}", letter=letter, name=tr(full))
+        letter = steps[min(max(index, 0), len(steps) - 1)][0]
+        return tr("{letter} · {name}", letter=letter, name=self._step_name(index))
 
     def _update_running(self) -> None:
         total = len(self._run_steps)
@@ -1243,7 +1310,7 @@ class DatabasePage(AnalysisPageBase):
         if cancelling:
             self.action.set_state(
                 BarMode.CANCELLING,
-                [("strong", tr("取消中")), ("muted", tr("停下並清掉這次產生的檔案"))],
+                [("strong", tr("取消中")), ("muted", tr("這一步結束後停下，並清掉這次產生的檔案"))],
             )
         else:
             where = self._text or tr("第 {step}/{total} 步", step=self._step + 1, total=total)
@@ -1311,9 +1378,16 @@ class DatabasePage(AnalysisPageBase):
             return
         if isinstance(error, DatabaseJobError):
             message = str(error).strip()  # 後端已寫好步驟、輸入與原始錯誤 (多行)
+            cause = error.__cause__
+            reason = _first_line(describe_error(cause) if cause is not None else message)
         else:
             message = describe_error(error) if isinstance(error, BaseException) else str(error)
+            reason = _first_line(message)
         self._failure = message
+        # 橫幅一行: 在哪一步失敗 (步驟名與進度列同一份常數) 加原始錯誤的第一行; 完整內容在「詳細」
+        self._failure_summary = tr(
+            "在「{step}」失敗：{reason}", step=self._step_name(self._step), reason=reason
+        )
         self._failure_title = tr("建庫失敗") if self._run_op == DB_BUILD else tr("合併失敗")
         self._result = None
         self._view = "result"
@@ -1358,7 +1432,7 @@ class DatabasePage(AnalysisPageBase):
         if isinstance(result, BuildResult):
             return tr(
                 "{count} 條序列 {arrow} {name}",
-                count=result.sequences,
+                count=count_text(result.sequences),
                 arrow=ARROW,
                 name=result.database_name,
             )
@@ -1378,13 +1452,13 @@ class DatabasePage(AnalysisPageBase):
             button.setVisible(result is not None)
         if isinstance(result, BuildResult):
             items = [
-                (tr("序列數"), str(result.sequences)),
+                (tr("序列數"), count_text(result.sequences)),
                 (
                     tr("來源"),
                     tr(
                         "對照表 {table} 條 · accession2taxid {accession} 條",
-                        table=result.from_table,
-                        accession=result.from_accession,
+                        table=count_text(result.from_table),
+                        accession=count_text(result.from_accession),
                     ),
                 ),
                 (tr("不同的 taxid 數"), self._taxid_text(result)),
@@ -1409,7 +1483,7 @@ class DatabasePage(AnalysisPageBase):
                 (tr("合併後名稱"), result.selector),
                 (
                     tr("序列數"),
-                    str(result.sequences) if result.sequences is not None else tr("讀不到"),
+                    count_text(result.sequences) if result.sequences is not None else tr("讀不到"),
                 ),
                 (tr("成員"), members),
                 (tr("複製"), copied),
@@ -1435,13 +1509,13 @@ class DatabasePage(AnalysisPageBase):
 
     def _show_failure(self) -> None:
         old = self.failure_banner
-        lines = self._failure.splitlines()
         banner = Banner(
             "error",
             self._failure_title,
-            "\n".join(lines[1:]) or self._failure,
+            self._failure,
             False,
-            lines[0] if lines else "",
+            self._failure_summary,
+            icon="xcircle",  # 與底欄的失敗圖示一致
         )
         layout = self.result_view.layout()
         assert isinstance(layout, QVBoxLayout)

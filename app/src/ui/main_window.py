@@ -570,6 +570,7 @@ class MainWindow(QMainWindow):
         self._refresh_ref()
         for page in self.pages.values():  # 頁面建好時對照表還沒選, 這裡補上
             page.on_ref_changed()
+            page.setup_tab_order()  # 表單與動作列這時才在同一個視窗裡
         self.select_mode(DEFAULT_MODE)
         self._apply_geometry()
         self._refresh_footer()

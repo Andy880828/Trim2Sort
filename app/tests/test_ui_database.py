@@ -17,7 +17,8 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QCoreApplication
-from PySide6.QtWidgets import QApplication
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QScrollArea
 
 from src.blastdb import (
     BuildRequest,
@@ -33,11 +34,12 @@ from src.blastdb import (
     TableEntry,
 )
 from src.ui import database_page, fish_lines
-from src.ui.analysis import BarMode, FeedbackKind
+from src.ui.analysis import BarMode, Feedback, FeedbackKind
 from src.ui.database_page import (
     BUILD_STEP_STARTS,
     HINTS,
     MERGE_STEP_STARTS,
+    STEP_LABELS_BUILD,
     DatabasePage,
     format_size,
     parse_source,
@@ -48,6 +50,7 @@ from src.ui.theme import apply_theme
 from src.ui.worker import TaskRunner
 from src.utils import i18n
 from src.utils.background import ProgressReporter, TaskCancelled
+from src.utils.i18n import tr
 
 if TYPE_CHECKING:
     from src.ui.page_base import Shell
@@ -312,6 +315,9 @@ def test_problems_are_written_under_their_own_field_and_block_start(
     assert page.build_rows["fasta"].feedback.detail_rows == (("A",), ("B",))
     assert page.build_rows["taxdb"].feedback.text == "缺 taxdb.bti"
     assert page.build_rows["title"].feedback.kind is FeedbackKind.MUTED, "沒問題的欄位不標錯"
+    for key in ("fasta", "taxdb"):  # 與 NGS／Sanger 頁一致: 有錯的欄位, 路徑欄也標紅框
+        field = page.build_rows[key].path_field
+        assert field is not None and field.property("error"), key
     assert not page.is_ready() and not page.action.start_button.isEnabled()
     assert "makeblastdb" in page.action.status_text or page.action.mode is BarMode.BLOCKED
     # 改欄位就清掉舊的錯誤並重新檢查
@@ -442,9 +448,9 @@ def test_unmapped_sequences_return_to_the_form_with_the_full_list(
 
 
 def test_job_failure_shows_full_reason_in_banner(page: DatabasePage, backend: Backend) -> None:
-    backend.build_factory = lambda _r: FakeBuildRun(
-        build_summary(), raises=DatabaseJobError("建庫失敗（步驟：X）\n輸入：A\n原因：B")
-    )
+    job_error = DatabaseJobError("建庫失敗（步驟：X）\n輸入：A\n原因：B\nC")
+    job_error.__cause__ = RuntimeError("B\nC")  # 後端 raise ... from e
+    backend.build_factory = lambda _r: FakeBuildRun(build_summary(), raises=job_error)
     fill_build(page)
     ready(page)
     page.action.start_button.click()
@@ -453,6 +459,12 @@ def test_job_failure_shows_full_reason_in_banner(page: DatabasePage, backend: Ba
     banner = page.failure_banner
     assert banner.isVisibleTo(page.result_view) and banner.detail_edit is not None
     assert "原因：B" in banner.detail_edit.toPlainText()
+    # 橫幅一行: 標題不重複; 內文寫在哪一步 (名稱與進度列同一份常數) 與原始錯誤的第一行
+    assert banner.title_label.text() == "建庫失敗"
+    step = tr(STEP_LABELS_BUILD[page._step][2])
+    assert banner.message_label.text() == f"在「{step}」失敗：B", banner.message_label.text()
+    assert "建庫失敗" not in banner.message_label.text()
+    assert page.action.status_text.startswith("建庫失敗")
     assert page.say().mood is fish_lines.Mood.FAIL
     assert page.action.start_button.text() == "回到設定"
 
@@ -473,6 +485,144 @@ def test_cancel_returns_to_the_form_and_checks_again(page: DatabasePage, backend
     wait_until(lambda: len(backend.build_requests) > count and page._prepared is not None)
     wait_until(lambda: page.action.mode is BarMode.CANCELLED)
     assert page.action.start_button.isEnabled(), "取消後可以再開始 (已重新檢查)"
+
+
+def test_cancelled_message_stays_while_checking_again_and_after(
+    page: DatabasePage, backend: Backend
+) -> None:
+    """取消後重新檢查「期間」與「結束後」底欄都寫「已取消」(期間不可開始); 使用者改欄位才清掉"""
+    gate, slow = threading.Event(), threading.Event()
+    calls = []
+
+    def factory(_r: BuildRequest) -> FakeBuildRun:
+        calls.append(1)
+        if len(calls) > 1:
+            slow.wait(1.0)  # 讓重新檢查慢一點, 才量得到「檢查中」的期間
+        return FakeBuildRun(build_summary(), gate=gate)
+
+    backend.build_factory = factory
+    fill_build(page)
+    ready(page)
+    page.action.start_button.click()
+    wait_until(lambda: page._text != "")
+    page.action.cancel_button.click()
+    wait_until(lambda: not page.is_running())
+    wait_until(lambda: page._preparing)
+    assert page.action.mode is BarMode.BLOCKED and not page.action.start_button.isEnabled()
+    assert page.action.status_text.startswith("已取消"), page.action.status_text
+    wait_until(lambda: page._prepared is not None)
+    assert page.action.mode is BarMode.CANCELLED
+    assert page.action.status_text.startswith("已取消") and page.action.start_button.isEnabled()
+    page.fill(DB_BUILD, title="db2")  # 改欄位: 保留的訊息清掉
+    assert not page.action.status_text.startswith("已取消")
+
+
+@pytest.fixture
+def scrolled(app: QApplication, backend: Backend) -> Iterator[tuple[QScrollArea, DatabasePage]]:
+    """放在矮的捲動區裡的頁面 (「將要做什麼」在首屏外), 與主視窗的 PageScroll 同型"""
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    widget = DatabasePage(cast("Shell", FakeShell()))
+    scroll.setWidget(widget)
+    scroll.resize(700, 380)
+    scroll.show()
+    QApplication.processEvents()
+    yield scroll, widget
+    widget._cancel_prepare()
+    scroll.close()
+
+
+def plan_in_view(scroll: QScrollArea, page: DatabasePage) -> bool:
+    top = page.plan_header.mapTo(scroll.viewport(), page.plan_header.rect().topLeft()).y()
+    return 0 <= top < scroll.viewport().height()
+
+
+def test_plan_is_scrolled_into_view_once_when_start_becomes_possible(
+    scrolled: tuple[QScrollArea, DatabasePage],
+) -> None:
+    scroll, page = scrolled
+    fill_build(page)
+    ready(page)
+    wait_until(lambda: plan_in_view(scroll, page))
+    assert scroll.verticalScrollBar().value() > 0, "前提: 計畫區塊原本在首屏外, 是捲過去的"
+    # 使用者自己捲走後, 一般的重新整理不會把畫面拉回來
+    scroll.verticalScrollBar().setValue(0)
+    page._refresh()
+    QApplication.processEvents()
+    QTest.qWait(30)
+    assert scroll.verticalScrollBar().value() == 0
+
+
+def test_plan_scroll_waits_for_the_field_being_edited(
+    scrolled: tuple[QScrollArea, DatabasePage],
+) -> None:
+    """焦點在輸入框時 (正在打字) 不捲動, 離開輸入框 (editingFinished) 才捲"""
+    scroll, page = scrolled
+    scroll.activateWindow()
+    field = page.build_rows["title"].path_field
+    assert field is not None
+    field.setFocus()
+    QTest.qWait(30)
+    if QApplication.focusWidget() is not field:
+        pytest.skip("這個平台下視窗無法取得焦點")
+    fill_build(page)
+    ready(page)
+    QTest.qWait(50)
+    assert scroll.verticalScrollBar().value() == 0, "打字中畫面不該跳動"
+    field.editingFinished.emit()
+    wait_until(lambda: plan_in_view(scroll, page))
+
+
+def test_start_possible_without_a_plan_does_not_scroll(
+    scrolled: tuple[QScrollArea, DatabasePage], backend: Backend
+) -> None:
+    """只剩「要不要覆蓋」(沒有計畫區塊) 時不捲動"""
+    scroll, page = scrolled
+    backend.build_factory = lambda _r: (_ for _ in ()).throw(exists_problem())
+    fill_build(page)
+    ready(page)
+    QTest.qWait(50)
+    assert scroll.verticalScrollBar().value() == 0
+
+
+def test_merge_output_row_names_the_files_instead_of_counting_them(page: DatabasePage) -> None:
+    """「將產生 N 個檔案」和「要複製 N 個檔案」是不同的檔案卻同字眼: 輸出列寫出是什麼檔"""
+    page.set_op(DB_MERGE)
+    page._apply_merge_summary(merge_summary())
+    assert page._ok["output"].text == "將新增別名檔與紀錄檔"
+    page._apply_merge_summary(merge_summary(will_overwrite=("Mix.nal",)))
+    assert page._ok["output"].text == "將覆蓋既有的別名檔，並新增紀錄檔"
+
+
+def test_counts_in_results_and_plan_use_thousands_separators(page: DatabasePage) -> None:
+    page._run_op = DB_BUILD
+    page._on_done(build_result(sequences=41234, from_table=1000, from_accession=40234))
+    items = dict(page.result_card.items)
+    assert items["序列數"] == "41,234"
+    assert items["來源"] == "對照表 1,000 條 · accession2taxid 40,234 條"
+    assert "41,234" in page._result_detail()
+
+
+def test_run_summary_shows_the_output_folder_and_does_not_repeat_the_name(
+    page: DatabasePage,
+) -> None:
+    fill_build(page, title="12S_v4", output=str(Path("D:/db/12S_v4")))
+    page._run_op = DB_BUILD
+    items, short = page._run_summary_items()
+    assert dict(items)["輸出"] == str(Path("D:/db/12S_v4")), "輸出列要顯示資料夾路徑, 不只名稱"
+    assert short == "seqs.fasta · 12S_v4"
+
+
+def test_elided_feedback_has_the_full_text_as_tooltip(page: DatabasePage) -> None:
+    row = page.build_rows["fasta"]
+    long_text = "很長的訊息" * 40
+    row.set_feedback(Feedback(FeedbackKind.ERROR, long_text))
+    row.face.resize(500, row.face.height())
+    row.face.place()
+    assert row.face._fb_shown != long_text and row.face.toolTip() == long_text
+    row.set_feedback(Feedback(FeedbackKind.OK, "短"))
+    row.face.place()
+    assert row.face.toolTip() == ""
 
 
 # --- 合併 ---

@@ -111,7 +111,7 @@ BLASTDB: dict[str, str] = {
     "沒有資料": "No data",
     "序列對照表沒有任何資料列": "The sequence table has no data rows",
     "有無法使用的列": "Rows that cannot be used",
-    "輸出資料夾已有名為 {name} 的資料庫檔案，不能覆蓋，請換一個名稱：": "The output folder already has database files named {name}; they cannot be overwritten, choose another name:",
+    "輸出資料夾已有名為 {name} 的資料庫檔案，不能覆蓋，請換一個名稱：": "{name} already exists in the output folder; choose another name:",
     "未知": "Unknown",
     "有 {count} 條序列對不到 taxid，未建庫。請在序列對照表補上這些編號，或確認它們是正確的 accession：": "{count} sequences have no taxid, so no database was built. Add these IDs to the sequence table, or check that they are valid accessions:",
     "輸出資料夾已有名為 {title} 的資料庫，建庫會覆蓋這些檔案：": "The output folder already has a database named {title}; building will overwrite these files:",

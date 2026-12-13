@@ -1310,6 +1310,7 @@ class ResultsView(QWidget):
         row.addWidget(self.summary)
         row.addSpacing(SPACE["sm"])
         self.table_help = HelpButton(RESULTS_TABLE[self.kind])
+        self.table_help.region = lambda: self._row_rect(self.summary, self.table_help)
         row.addWidget(self.table_help, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch(1)
         self.suffix_caption = label(tr("樣本名稱共同後綴"), "section")
@@ -1407,6 +1408,7 @@ class ResultsView(QWidget):
         self.path_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         self.report_host.row.addWidget(self.path_label)
         self.file_help = HelpButton(RESULTS_FILE[self.kind])
+        self.file_help.region = lambda: self._row_rect(self.report_host, self.file_help)
         self.report_host.row.addWidget(self.file_help)
         self.report_host.row.addStretch(1)
         row.addWidget(self.report_host, 1)
@@ -1789,6 +1791,12 @@ class ResultsView(QWidget):
         except OSError as error:
             logger.error("cannot open %s: %s", path, error, exc_info=True)
             show_open_error(self, path, error)
+
+    @staticmethod
+    def _row_rect(left: QWidget, button: QWidget) -> QRect:
+        """「?」所在那一列 (全域座標): 卡片放在這一列之外, 不蓋住它"""
+        rect = QRect(left.mapToGlobal(QPoint(0, 0)), left.size())
+        return rect.united(QRect(button.mapToGlobal(QPoint(0, 0)), button.size()))
 
     def _copy_path(self) -> None:
         self._copy(self._copy_text)

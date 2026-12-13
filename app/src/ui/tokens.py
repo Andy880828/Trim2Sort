@@ -235,6 +235,7 @@ SIZE = {
     "menu_sep_h": 9,
     "menu_note_h": 24,
     "menu_gap": 4,  # 選單與觸發鈕的間距
+    "help_edge": 12,  # 說明卡片距視窗邊緣的最小距離 (與參考區塊的間距另用 menu_gap)
     "help_w": 340,  # 說明卡片本體寬
     "help_pad": 16,  # 說明卡片內距
     "help_btn": 16,  # 區塊標題旁的「?」鈕邊長 (= section_h, 不撐高標題列)

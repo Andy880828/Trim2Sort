@@ -18,7 +18,15 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QMimeData, QPointF, Qt, QUrl, Signal
+from PySide6.QtCore import (
+    QCoreApplication,
+    QMimeData,
+    QPointF,
+    Qt,
+    QUrl,
+    Signal,
+    qInstallMessageHandler,
+)
 from PySide6.QtGui import QDropEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
@@ -1728,6 +1736,34 @@ def test_tab_order_covers_the_form_then_the_bar(ngs: NgsPage) -> None:
     assert ngs.db_combo in chain
     assert ngs.params_row in chain
     assert chain[-3:] == [ngs.action.start_button, ngs.action.cancel_button, ngs.action.log_button]
+
+
+def test_shell_joins_each_form_to_its_bar_without_qt_warnings(
+    app: QApplication, state_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """表單與動作列分開掛進外殼: 掛好後 Tab 要能從表單走到動作列, 建視窗時 Qt 不可印 setTabOrder 的警告
+
+    原本頁面建構時就串, 兩者還不在同一個視窗, Qt 拒絕並印警告 (每頁一次), 這一段順序沒有設成。
+    """
+    messages: list[str] = []
+    previous = qInstallMessageHandler(lambda _kind, _context, text: messages.append(text))
+    monkeypatch.setattr(main_window, "find_latest_ref_file", lambda: "")
+    try:
+        window = main_window.MainWindow()
+    finally:
+        qInstallMessageHandler(previous)
+    try:
+        assert [text for text in messages if "setTabOrder" in text] == []
+        assert len(window.pages) == 3  # NGS、Sanger、資料庫
+        for page in window.pages.values():
+            chain: list[QWidget] = getattr(page, "tab_chain")  # noqa: B009 (基底類別沒有宣告這個屬性)
+            bar_first: QWidget = getattr(page, "action").focus_chain()[0]  # noqa: B009
+            hop = chain.index(bar_first)
+            assert hop > 0 and chain[hop - 1].window() is bar_first.window() is window
+            assert chain[hop - 1].nextInFocusChain() is bar_first
+    finally:
+        window._rebuilding = True
+        window.close()
 
 
 def test_toast_goes_to_the_bar_or_the_results(ngs: NgsPage) -> None:

@@ -6,8 +6,10 @@ Shared widgets. Look and feel comes from theme.py's QSS through dynamic properti
 
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import pairwise
 import math
 import time
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
     QDir,
@@ -62,6 +64,9 @@ from src.ui.paint import text_width
 from src.ui.tokens import RADIUS, SIZE, SPACE, TYPE
 from src.utils.i18n import tr
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 # 橫幅種類 → 圖示與標題顏色 (唯一決定點)
 BANNER_COLORS = {"warning": tokens.WARNING, "error": tokens.ERROR}
 
@@ -78,6 +83,17 @@ def set_prop(widget: QWidget, name: str, value: object) -> None:
 def set_role(widget: QWidget, role: str) -> None:
     """設定標籤 / 按鈕的樣式角色 (見 theme.build_qss)"""
     set_prop(widget, "role", role)
+
+
+def chain_tab_order(chain: list[QWidget]) -> None:
+    """依序串起 Tab 順序
+
+    還不在同一個視窗的那一段先略過: Qt 會拒絕並印出警告 (頁面的表單與底部動作列是分開掛進外殼的),
+    外殼把兩者都掛好後會再呼叫一次頁面的 setup_tab_order()。
+    """
+    for first, second in pairwise(chain):
+        if first.window() is second.window():
+            QWidget.setTabOrder(first, second)
 
 
 def open_url(url: QUrl) -> bool:
@@ -162,8 +178,28 @@ class SectionHeader(QWidget):
         self.help_button: HelpButton | None = None
         if help_id is not None:
             self.help_button = HelpButton(help_id)
+            self.help_button.region = self.region_rect
             self.trailing.addWidget(self.help_button)
         self.trailing.addStretch(1)
+
+    def region_rect(self) -> QRect:
+        """這個「?」說明的區塊 (全域座標): 標題列加上同一個版面裡緊接在下面的元件 (面板、卡片)"""
+        rect = QRect(self.mapToGlobal(QPoint(0, 0)), self.size())
+        parent = self.parentWidget()
+        host = parent.layout() if parent is not None else None
+        if host is None:
+            return rect
+        seen = False
+        for i in range(host.count()):
+            item = host.itemAt(i)
+            widget = item.widget() if item is not None else None
+            if widget is self:
+                seen = True
+            elif seen and widget is not None:
+                if widget.isVisibleTo(self.window()):
+                    rect = rect.united(QRect(widget.mapToGlobal(QPoint(0, 0)), widget.size()))
+                break
+        return rect
 
 
 class Button(QAbstractButton):
@@ -634,6 +670,7 @@ class Banner(QFrame):
         dismissible: bool = True,
         message: str = "",
         parent: QWidget | None = None,
+        icon: str = "warn",
     ) -> None:
         super().__init__(parent)
         if kind not in BANNER_COLORS:
@@ -653,7 +690,7 @@ class Banner(QFrame):
         outer.addLayout(row)
 
         self.icon_label = QLabel()
-        self.icon_label.setPixmap(icons.pixmap("warn", BANNER_COLORS[kind]))
+        self.icon_label.setPixmap(icons.pixmap(icon, BANNER_COLORS[kind]))
         self.icon_label.setFixedSize(SIZE["icon"], SIZE["icon"])
         self.title_label = label(title, "title")
         self.title_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -1136,17 +1173,21 @@ class PopupMenu(QWidget):
 # --- 說明卡片 ---
 
 
-def place_card(size: QSize, anchor: QRect, bounds: QRect, gap: int) -> tuple[QPoint, int]:
+def place_card(
+    size: QSize, anchor: QRect, bounds: QRect, gap: int, edge: int | None = None
+) -> tuple[QPoint, int]:
     """說明卡片本體的位置 (全域座標) 與允許的高度: 優先在 anchor 下方、左緣對齊; 放不下改放上方
 
-    水平夾在 bounds 內。卡片永遠不蓋住 anchor (「?」所在的標題列): 上下都放不下時取空間較大的一側,
+    gap 是卡片與 anchor 的間距, edge 是卡片距 bounds (視窗) 四邊的最小距離 (沒給就等於 gap)。
+    卡片永遠不蓋住 anchor (「?」或它說明的區塊): 上下都放不下時取空間較大的一側,
     回傳的高度比 size.height() 小, 呼叫端要把內文改成捲動來符合這個高度。
     """
-    x = min(anchor.left(), bounds.right() + 1 - gap - size.width())
-    x = max(x, bounds.left() + gap)
+    edge = gap if edge is None else edge
+    x = min(anchor.left(), bounds.right() + 1 - edge - size.width())
+    x = max(x, bounds.left() + edge)
     below = anchor.bottom() + 1 + gap
-    room_below = bounds.bottom() + 1 - gap - below
-    room_above = anchor.top() - gap - (bounds.top() + gap)
+    room_below = bounds.bottom() + 1 - edge - below
+    room_above = anchor.top() - gap - (bounds.top() + edge)
     height = size.height()
     if height <= room_below:
         return QPoint(x, below), height
@@ -1154,7 +1195,7 @@ def place_card(size: QSize, anchor: QRect, bounds: QRect, gap: int) -> tuple[QPo
         return QPoint(x, anchor.top() - gap - height), height
     if room_below >= room_above:
         return QPoint(x, below), max(room_below, 0)
-    return QPoint(x, bounds.top() + gap), max(room_above, 0)
+    return QPoint(x, bounds.top() + edge), max(room_above, 0)
 
 
 class _LinkButton(Button):
@@ -1177,6 +1218,7 @@ class HelpPopup(QWidget):
 
     closed = Signal(bool)  # 參數: 是否由 Esc 關閉
     MIN_BODY_H = 48  # 內文捲動區的最小高度
+    used_region = False  # 最近一次放置是否以區塊為參考 (False: 區塊上下都放不下, 退回貼著「?」)
 
     def __init__(self, card_id: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1196,10 +1238,20 @@ class HelpPopup(QWidget):
         self._layout.setSpacing(SPACE["sm"])
         self.title_label = QLabel(tr(entry.title))
         set_role(self.title_label, "title")
-        self.body_label = QLabel(tr(entry.body))
-        self.body_label.setWordWrap(True)
-        self.body_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self.body_label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        self.title_label.setContentsMargins(0, 0, 0, SPACE["xs"])  # 標題與內文的間距: sm → md
+        # 內文每一行 (流程類一行一個步驟) 一個 QLabel, 項目之間留小段距
+        self.body_box = QWidget()
+        self._body_layout = QVBoxLayout(self.body_box)
+        self._body_layout.setContentsMargins(0, 0, 0, 0)
+        self._body_layout.setSpacing(SPACE["xs"])
+        self.body_labels: list[QLabel] = []
+        for line in tr(entry.body).split("\n"):
+            item = QLabel(line)
+            item.setWordWrap(True)
+            item.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            item.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+            self._body_layout.addWidget(item)
+            self.body_labels.append(item)
         self.body_scroll = QScrollArea()
         self.body_scroll.setWidgetResizable(True)
         self.body_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -1207,7 +1259,7 @@ class HelpPopup(QWidget):
         self.body_scroll.setStyleSheet(
             "QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }"
         )
-        self.body_scroll.setWidget(self.body_label)
+        self.body_scroll.setWidget(self.body_box)
         self._layout.addWidget(self.title_label)
         self._layout.addWidget(self.body_scroll)
         self.link_buttons: list[Button] = []
@@ -1233,14 +1285,30 @@ class HelpPopup(QWidget):
         width = SIZE["help_w"] + 2 * _MENU_MARGIN
         self.setFixedWidth(width)
         inner = SIZE["help_w"] - 2 * SIZE["help_pad"]
-        natural = self.body_label.heightForWidth(inner)
+        cuts = self._line_bottoms(inner)
+        natural = cuts[-1]
         self.body_scroll.setFixedHeight(natural)
         total = self._layout_height(width)
         if max_height is not None and total - 2 * _MENU_MARGIN > max_height:
             excess = total - 2 * _MENU_MARGIN - max_height
-            self.body_scroll.setFixedHeight(max(self.MIN_BODY_H, natural - excess))
+            visible = max(self.MIN_BODY_H, natural - excess)
+            # 捲動區高度取整行: 可見的最後一行不被切半
+            fitting = [y for y in cuts if y <= visible]
+            self.body_scroll.setFixedHeight(fitting[-1] if fitting else cuts[0])
             total = self._layout_height(width)
         self.setFixedHeight(total)
+
+    def _line_bottoms(self, inner: int) -> list[int]:
+        """內文每一行下緣的 y (由小到大, 最後一個是內文總高)"""
+        bottoms: list[int] = []
+        y = 0
+        for label in self.body_labels:
+            height = label.heightForWidth(inner)
+            line = max(1, label.fontMetrics().lineSpacing())
+            lines = max(1, round(height / line))
+            bottoms.extend(y + round(height * k / lines) for k in range(1, lines + 1))
+            y += height + self._body_layout.spacing()
+        return bottoms
 
     def _layout_height(self, width: int) -> int:
         """版面在這個寬度下的高度 (沒有元件需要「高度隨寬度」時 totalHeightForWidth 回 -1)"""
@@ -1255,8 +1323,12 @@ class HelpPopup(QWidget):
         self.error_label.show()
         self._sync_size()
 
-    def popup(self, anchor: QWidget) -> None:
-        """顯示在 anchor (「?」鈕) 旁; 以最外層主視窗的範圍為界"""
+    def popup(self, anchor: QWidget, region: QRect | None = None) -> None:
+        """顯示在 anchor (「?」鈕) 旁; 以最外層主視窗的範圍為界
+
+        region 是「?」說明的區塊 (全域座標): 卡片以它為參考 (放在下緣之下、左緣對齊, 不行改上緣之上),
+        不蓋住它; 上下都放不下整張卡片時退回以「?」為參考。
+        """
         outer = anchor.window()
         while (parent := outer.parentWidget()) is not None:
             outer = parent.window()
@@ -1267,16 +1339,23 @@ class HelpPopup(QWidget):
         for child in self.findChildren(QWidget):
             child.ensurePolished()
         self._escaped = False
-        self._place(anchor_rect, bounds)
+        self._place(anchor_rect, region, bounds)
         self.show()
-        self._place(anchor_rect, bounds)  # 顯示後的實際版面可能與顯示前不同, 再放一次
+        self._place(anchor_rect, region, bounds)  # 顯示後的實際版面可能與顯示前不同, 再放一次
         self.setFocus(Qt.FocusReason.PopupFocusReason)
 
-    def _place(self, anchor_rect: QRect, bounds: QRect) -> None:
+    def _place(self, anchor_rect: QRect, region: QRect | None, bounds: QRect) -> None:
         self._sync_size()
-        spot, allowed = place_card(self.body_size(), anchor_rect, bounds, SIZE["menu_gap"])
-        if allowed < self.body_size().height():
-            self._sync_size(allowed)
+        gap, edge = SIZE["menu_gap"], SIZE["help_edge"]
+        size = self.body_size()
+        self.used_region = False
+        if region is not None:
+            spot, allowed = place_card(size, region, bounds, gap, edge)
+            self.used_region = allowed >= size.height()
+        if not self.used_region:
+            spot, allowed = place_card(size, anchor_rect, bounds, gap, edge)
+            if allowed < size.height():
+                self._sync_size(allowed)
         self.move(spot - QPoint(_MENU_MARGIN, _MENU_MARGIN))
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -1319,6 +1398,8 @@ class HelpButton(QAbstractButton):
             raise KeyError(f"unknown help card: {card_id!r}")
         self.card_id = card_id
         self.popup: HelpPopup | None = None
+        # 回傳這個「?」說明的區塊 (全域座標); None: 沒有明確區塊, 卡片貼著「?」
+        self.region: Callable[[], QRect | None] | None = None
         self._closed_at = float("-inf")
         self._swallow = False
         name = tr(HELP_CARDS[card_id].title)
@@ -1343,8 +1424,18 @@ class HelpButton(QAbstractButton):
         if self.popup is None:
             self.popup = HelpPopup(self.card_id, self.window())
             self.popup.closed.connect(self._on_closed)
-        self.popup.popup(self)
+        self._reveal()
+        self.popup.popup(self, self.region() if self.region is not None else None)
         self.update()
+
+    def _reveal(self) -> None:
+        """在捲動區裡且被捲出視野時先捲進來 (卡片才有看得見的錨點)"""
+        parent = self.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QScrollArea):
+                parent.ensureWidgetVisible(self)
+                return
+            parent = parent.parentWidget()
 
     def _on_closed(self, escaped: bool) -> None:
         self._closed_at = time.monotonic()

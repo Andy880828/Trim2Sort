@@ -83,7 +83,7 @@ FISH: dict[str, str] = {
     "高屏溪男子偶像團體出品，品質我擔保。": "Produced by 高屏溪男子偶像團體 (Gaoping River Boy Band). Quality guaranteed.",
     "魚都想被高屏溪男子偶像團體採到。": "Every fish wants to be sampled by 高屏溪男子偶像團體 (Gaoping River Boy Band).",
     "跑完了。順帶一提，高屏溪男子偶像團體今天也很酷。": "Done. Also, 高屏溪男子偶像團體 (Gaoping River Boy Band) looks cool today.",
-    "有一格標紅了，先看那一格。": "One field is red. Check that one first.",
+    "有欄位標紅了，先看標紅的地方。": "Some fields are red. Check those first.",
     # 資料庫頁的句子 (fish_lines.UNREVIEWED_LINES; 中英文都還沒經使用者審過)
     "建庫要準備三樣：序列 FASTA、accession2taxid、taxdb。": "Building a database takes three things: a sequence FASTA, accession2taxid and taxdb.",
     "每一格下面都寫了這是什麼、去哪裡拿。": "Under each field: what it is and where to get it.",

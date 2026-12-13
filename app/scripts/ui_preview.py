@@ -674,23 +674,30 @@ def _build_summary(**overrides: object) -> BuildSummary:
 
 
 def _merge_summary(**overrides: object) -> MergeSummary:
+    # 兩個來源的檔案數與大小加總 = 下方「要複製」的 14 個檔案、約 4.4 GB
+    mix, v4 = Path(r"D:\eDNA_Data\mix"), Path(r"D:\eDNA_Data\db\12S_fish_v4")
     sources = (
         SourceInfo(
-            "12S_Osteichthyes", Path(r"D:\eDNA_Data\mix"), "database", (), 4_500_000_000, True
+            "12S_Osteichthyes",
+            mix,
+            "database",
+            tuple(mix / f"12S_Osteichthyes.{i:02d}.nsq" for i in range(9)),
+            4_500_000_000,
+            True,
         ),
         SourceInfo(
             "12S_fish_v4",
-            Path(r"D:\eDNA_Data\db\12S_fish_v4"),
+            v4,
             "database",
-            (),
-            4_200_000,
+            tuple(v4 / f"12S_fish_v4.{i:02d}.nsq" for i in range(5)),
+            200_000_000,
             True,
         ),
     )
     values: dict[str, object] = {
         "sources": sources,
         "copy_files": 14,
-        "copy_bytes": 4_700_000_000,
+        "copy_bytes": 4_700_000_000,  # = 4_500_000_000 + 200_000_000
         "taxdb_copied_from": None,
         "free_bytes": 180_000_000_000,
         "planned_files": ("Mix_12S_v2.nal", "Mix_12S_v2_merge_record.txt"),
@@ -770,7 +777,16 @@ def _db_unmapped(window: MainWindow) -> None:
                 "fasta",
                 "unmapped",
                 tr("有序列對不到 taxid"),
-                tr("有 {count} 條序列對不到 taxid，完整清單寫在 12S_fish_v4_no_taxid.txt", count=7),
+                "\n".join(  # 與後端 (src/blastdb.py) 的訊息同一個字串與格式
+                    [
+                        tr(
+                            "有 {count} 條序列對不到 taxid，未建庫。請在序列對照表補上這些編號，"
+                            "或確認它們是正確的 accession：",
+                            count=7,
+                        ),
+                        *(f"  {item}" for item in items),
+                    ]
+                ),
                 items,
             ),
         )
@@ -812,7 +828,14 @@ def _db_ready(window: MainWindow) -> None:
 
 def _db_ready_table(window: MainWindow) -> None:
     page = _db_build_ready(window)
-    page._rows()["seq_table"].toggle_list()
+    row = page._rows()["seq_table"]
+    row.toggle_list()
+    settle(100)  # 就緒時頁面已把「將要做什麼」捲進視野; 這張要看展開的對照表, 捲回那一列
+    parent = page.parentWidget()
+    while parent is not None and not isinstance(parent, QScrollArea):
+        parent = parent.parentWidget()
+    if isinstance(parent, QScrollArea):
+        parent.ensureWidgetVisible(row)
 
 
 def _db_merge_empty(window: MainWindow) -> None:
@@ -842,7 +865,10 @@ def _db_merge_error(window: MainWindow) -> None:
                 "name",
                 "taken",
                 tr("名稱已被資料庫使用"),
-                tr("輸出資料夾已有名為 Mix_12S_v2 的資料庫，請換名稱"),
+                tr(
+                    "輸出資料夾已有名為 {name} 的資料庫檔案，不能覆蓋，請換一個名稱：",
+                    name="Mix_12S_v2",
+                ),
             ),
         )
     )
@@ -898,6 +924,10 @@ def _db_cancelling(window: MainWindow) -> None:
 def _db_cancelled(window: MainWindow) -> None:
     page = _db_enter_running(window)
     page._on_cancelled()
+    # 取消後頁面會重新檢查; 這裡直接給「檢查完成」的結果 (不呼叫後端), 呈現的是重新檢查結束後的畫面
+    page._cancel_prepare()
+    page._prepared = cast("BuildRun", _FakeBuildRun(_build_summary()))
+    page.apply_build_summary(_build_summary())
 
 
 def _db_merge_running(window: MainWindow) -> None:
@@ -935,18 +965,20 @@ def _db_merge_done(window: MainWindow) -> None:
 def _db_failed(window: MainWindow) -> None:
     page = _db_build_ready(window)
     page._run_op = "build"
-    page._on_failed(
-        DatabaseJobError(
-            tr(
-                "建庫失敗（步驟：{step}）\n輸入：FASTA {fasta}，資料庫名稱 {title}，輸出資料夾 {output}\n原因：{error}",
-                step=tr("建立資料庫"),
-                fasta=DB_SHOWN["fasta"],
-                title="12S_fish_v4",
-                output=DB_SHOWN["output"],
-                error="makeblastdb: BLAST Database creation error",
-            )
+    page._step = 2  # 建庫 (makeblastdb) 那一步失敗
+    cause = RuntimeError("makeblastdb: BLAST Database creation error")
+    error = DatabaseJobError(
+        tr(
+            "建庫失敗（步驟：{step}）\n輸入：FASTA {fasta}，資料庫名稱 {title}，輸出資料夾 {output}\n原因：{error}",
+            step=tr("建立資料庫"),
+            fasta=DB_SHOWN["fasta"],
+            title="12S_fish_v4",
+            output=DB_SHOWN["output"],
+            error=str(cause),
         )
     )
+    error.__cause__ = cause  # 與後端 raise ... from e 相同
+    page._on_failed(error)
 
 
 # --- 說明卡片 (區塊標題旁的「?」): 每一則一個狀態, 卡片保持開啟 (i18n 稽核要掃到卡片上的字) ---
@@ -970,7 +1002,7 @@ def _help_pixmap(
             settle(100)
             break
         parent = parent.parentWidget()
-    button.click()
+    button.click()  # 開卡時 HelpButton 自己會把被捲出視野的「?」捲進來
     settle(300)
     popup = button.popup
     assert popup is not None and popup.isVisible()

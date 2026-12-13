@@ -22,7 +22,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QUrl
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 
 from src.ui import help_cards, widgets
 from src.ui.help_cards import CARDS, LONG_CARDS, RESULTS_FILE, RESULTS_TABLE, HelpEntry, HelpLink
@@ -248,6 +248,25 @@ def test_place_card_never_covers_the_anchor_when_a_side_fits(y: int) -> None:
     assert BOUNDS.contains(body)
 
 
+@pytest.mark.parametrize("x", [-20, 0, 500, 950, 990])
+@pytest.mark.parametrize("y", [0, 200, 584])
+def test_place_card_keeps_the_edge_distance_to_the_window(x: int, y: int) -> None:
+    """卡片距視窗四邊至少 edge (與 anchor 的間距 gap 另計)"""
+    spot, height = place_card(CARD, QRect(x, y, 16, 16), BOUNDS, 4, 12)
+    body = QRect(spot, QSize(CARD.width(), height))
+    assert body.left() - BOUNDS.left() >= 12
+    assert body.top() - BOUNDS.top() >= 12
+    assert BOUNDS.right() - body.right() >= 12
+    assert BOUNDS.bottom() - body.bottom() >= 12
+
+
+def test_place_card_region_anchor_puts_the_card_below_the_whole_block() -> None:
+    region = QRect(300, 100, 400, 150)
+    spot, height = place_card(CARD, region, BOUNDS, 4, 12)
+    assert spot == QPoint(300, region.bottom() + 1 + 4)
+    assert height == CARD.height()
+
+
 @pytest.mark.parametrize("y", [0, 150, 290, 400, 584])
 def test_place_card_caps_the_height_when_neither_side_fits(y: int) -> None:
     """上下都放不下整張卡片: 取空間較大的一側並縮短高度, 仍不蓋住 anchor、不超出視窗"""
@@ -408,6 +427,75 @@ def test_card_is_translated_in_english(host: tuple[QWidget, SectionHeader]) -> N
     assert help_cards.CARDS is CARDS
 
 
+def test_region_of_a_section_header_is_the_header_plus_the_block_under_it(
+    app: QApplication,
+) -> None:
+    """SectionHeader 的區塊 = 標題列加同一個版面裡緊接在下面的元件 (卡片、面板)"""
+    window = QWidget()
+    layout = QVBoxLayout(window)
+    header = SectionHeader("標題", "db-taxdb")
+    block = QWidget()
+    block.setFixedHeight(120)
+    layout.addWidget(header)
+    layout.addSpacing(8)
+    layout.addWidget(block)
+    layout.addWidget(QWidget())  # 再下一個不算
+    window.resize(500, 400)
+    window.show()
+    QTest.qWait(30)
+    assert header.help_button is not None and header.help_button.region is not None
+    region = header.help_button.region()
+    assert region is not None
+    expected = QRect(header.mapToGlobal(QPoint(0, 0)), header.size()).united(
+        QRect(block.mapToGlobal(QPoint(0, 0)), block.size())
+    )
+    assert region == expected
+    window.close()
+
+
+def test_click_scrolls_the_button_into_view_first(app: QApplication) -> None:
+    """「?」被捲出可視範圍時 (只可能是程式點擊), 開卡前先把它捲進來"""
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    body = QWidget()
+    layout = QVBoxLayout(body)
+    layout.addSpacing(900)
+    header = SectionHeader("標題", "db-taxdb")
+    layout.addWidget(header)
+    layout.addSpacing(900)
+    scroll.setWidget(body)
+    scroll.resize(500, 300)
+    scroll.show()
+    QTest.qWait(30)
+    button = header.help_button
+    assert button is not None
+    assert scroll.verticalScrollBar().value() == 0 and button.visibleRegion().isEmpty()
+    button.click()
+    assert scroll.verticalScrollBar().value() > 0
+    assert not button.visibleRegion().isEmpty()
+    assert button.popup is not None and button.popup.isVisible()
+    button.popup.close()
+    scroll.close()
+
+
+@pytest.mark.parametrize("card_id", sorted(LONG_CARDS))
+def test_capped_card_body_never_cuts_a_line_in_half(app: QApplication, card_id: str) -> None:
+    """內文要捲動 (卡片被限制高度) 時, 可見高度落在整行邊界, 最後一行不被切半; 各行 (步驟) 之間有段距"""
+    popup = HelpPopup(card_id)
+    popup.ensurePolished()
+    inner = widgets.SIZE["help_w"] - 2 * widgets.SIZE["help_pad"]
+    assert len(popup.body_labels) == CARDS[card_id].body.count("\n") + 1
+    cuts = popup._line_bottoms(inner)
+    full = popup.body_scroll.height()
+    assert full == cuts[-1]
+    gap = popup._body_layout.spacing()
+    assert gap > 0
+    popup._sync_size(max_height=popup.body_size().height() - 61)  # 比完整內文少 61px
+    shown = popup.body_scroll.height()
+    assert shown < full and shown in cuts, (shown, cuts)
+    popup.deleteLater()
+
+
 # --- 真實字型下的版面 ---
 
 LAYOUT_SCAN = r"""
@@ -449,11 +537,20 @@ for language, size in json.loads(sys.argv[2]):
             brect = QRect(button.mapToGlobal(QPoint(0, 0)), button.size())
             parent = button.parentWidget()
             row = QRect(parent.mapToGlobal(QPoint(0, 0)), parent.size()) if isinstance(parent, SectionHeader) else brect
+            region = button.region() if button.region is not None else None
+            gaps = [body.left() - win.left(), body.top() - win.top(),
+                    win.right() - body.right(), win.bottom() - body.bottom()]
             link_w = max([b.width() for b in popup.link_buttons], default=0)
             info.update(
                 inside=win.contains(body),
                 hits_button=body.intersects(brect),
                 hits_row=body.intersects(row),
+                used_region=popup.used_region,
+                has_region=region is not None,
+                hits_region=region is not None and body.intersects(region),
+                region=None if region is None else [region.x(), region.y(), region.width(), region.height()],
+                edge_gap=min(gaps),
+                scrolls=popup.body_scroll.verticalScrollBar().maximum() > 0,
                 body=[body.x(), body.y(), body.width(), body.height()],
                 window=[win.x(), win.y(), win.width(), win.height()],
                 button=[brect.x(), brect.y(), brect.width(), brect.height()],
@@ -471,6 +568,7 @@ for language, size in json.loads(sys.argv[2]):
 print("RESULT=" + json.dumps(out))
 """
 
+MIN_EDGE = 12  # 卡片距視窗邊緣的下限 (寫死: 不跟 tokens 連動, 才抓得到有人把 help_edge 改小)
 SCAN_COMBOS = [["zh", "1040x660"], ["zh", "900x540"], ["en", "900x540"]]
 
 
@@ -507,4 +605,35 @@ def test_cards_stay_inside_the_window_and_off_their_title(
         assert not info["hits_button"], key
         assert not info["hits_row"], key
         assert info["link_fits"], key
+        assert info["edge_gap"] >= MIN_EDGE, (key, "距視窗邊緣", info["edge_gap"])
+        if info["used_region"]:
+            assert not info["hits_region"], (
+                key,
+                "卡片蓋住它說明的區塊",
+                info["body"],
+                info["region"],
+            )
         assert info["button_visible"], f"{key}: 「?」不在可見範圍內"
+
+
+# 區塊上下都放不下整張卡片、退回貼著「?」的卡片 (組合: 卡片): 視窗矮 (540) 而區塊高。
+# 流程卡的區塊是整個進度面板; ngs-primer 的區塊是設定對話框的整組欄位; 英文字寬較大, 卡片較高。
+# 新增卡片或改版面讓清單變動時, 先確認是正常的退回再改這份清單。
+EXPECTED_FALLBACKS = {
+    "zh:900x540:help-ngs-flow",
+    "zh:900x540:help-ngs-primer",
+    "en:900x540:help-ngs-flow",
+    "en:900x540:help-ngs-primer",
+    "en:900x540:help-db-sequences",
+    "en:900x540:help-ngs-samples",
+    "en:900x540:help-ngs-settings",
+    "en:900x540:help-sanger-settings",
+}
+
+
+def test_cards_use_their_region_unless_it_cannot_fit(layout_result: dict[str, dict]) -> None:
+    """每則卡片以它說明的區塊為參考 (不蓋住區塊); 退回貼著「?」的只能是清單內的那幾則"""
+    with_region = {k: v for k, v in layout_result.items() if v["has_region"]}
+    assert len(with_region) >= len(layout_result) - 4 * len(SCAN_COMBOS), "大部分卡片都該有區塊"
+    fallbacks = {k for k, v in with_region.items() if not v["used_region"]}
+    assert fallbacks == EXPECTED_FALLBACKS, sorted(fallbacks ^ EXPECTED_FALLBACKS)

@@ -10,7 +10,6 @@ AnalysisPage 的 hook; 欄位驗證、動作列狀態、開始 / 取消 / 結束
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from itertools import pairwise
 import math
 from pathlib import Path
 import time
@@ -20,6 +19,7 @@ from PySide6.QtCore import (
     QEvent,
     QMimeData,
     QObject,
+    QPoint,
     QRect,
     QRectF,
     Qt,
@@ -83,6 +83,7 @@ from src.ui.widgets import (
     SectionHeader,
     StatusLine,
     Toast,
+    chain_tab_order,
     dropped_folder,
     dropped_path,
     label,
@@ -391,6 +392,7 @@ class _StepFace(QWidget):
         fb = row.feedback
         self._fb_shown = ""
         self._fb_rect = QRectF()
+        self.setToolTip("")
         if not fb.detail_rows:
             row.toggle_button.hide()
         if fb.text:
@@ -401,6 +403,7 @@ class _StepFace(QWidget):
             self._fb_shown = _font_metrics(13).elidedText(
                 fb.text, Qt.TextElideMode.ElideRight, math.floor(room)
             )
+            self.setToolTip(fb.text if self._fb_shown != fb.text else "")  # 被省略的文字: 完整內容
             top = (h - self._block_h()) / 2 + SIZE["row_title_lh"] + SIZE["row_fb_gap"]
             self._fb_rect = QRectF(tx, top, 0, SIZE["row_fb_lh"])
             if fb.detail_rows:
@@ -835,6 +838,8 @@ class ProgressPanel(GroupCard):
             self.help_button = None
         if card_id is not None:
             self.help_button = HelpButton(card_id, self)
+            # 流程說明的區塊是整個進度面板
+            self.help_button.region = lambda: QRect(self.mapToGlobal(QPoint(0, 0)), self.size())
             self._place_help()
             self.help_button.show()
 
@@ -2044,8 +2049,7 @@ class AnalysisPage(AnalysisPageBase):
         chain.append(self.params_row)
         chain += [self.ref_row.supplement_button, self.ref_row.replace_button]
         chain += self.action.focus_chain()
-        for a, b in pairwise(chain):
-            QWidget.setTabOrder(a, b)
+        chain_tab_order(chain)
         self.tab_chain = chain
 
 
