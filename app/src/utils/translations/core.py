@@ -720,6 +720,7 @@ CORE: dict[str, str] = {
     ),
     "輸出的科": "Output family",
     "這次有查詢 ECoF（--fetch-ecof）。": "ECoF was queried in this run (--fetch-ecof).",
+    "ECoF 的紀錄有 {count} 個學名取自屬頁（一個屬一個請求），其中 {synonyms} 個判定為異名、沒有逐一按種查詢確認。": "{count} names take their ECoF records from genus pages (one request per genus); {synonyms} of them are judged synonyms without a per-species query to confirm.",
     "這次沒有查詢 ECoF，只用既有快取。": "ECoF was not queried in this run; only the existing cache was used.",
     "；": "; ",
 }

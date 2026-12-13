@@ -217,7 +217,16 @@ ECOF_MIN_INTERVAL = (
 )
 MAX_ECOF_REQUESTS = 9000  # 對照表約 6,700 個學名, 超過代表有東西不對
 ECOF_NAME = re.compile(r"[A-Z][a-z]+ [a-z-]+")  # 只送二名法的學名 (亞種、cf.、sp. 不送)
-ECOF_MARKER = "Species related to"  # 正常的結果頁 (含查無) 一定有; 沒有就是被擋或改版
+# 正常的結果頁 (含查無) 一定有其中一句; 都沒有就是被擋或改版。前者是按種查, 後者是只給屬名的查詢
+ECOF_MARKERS = ("Species related to", "Species in the genus")
+# 只給屬名 (species 留空) 會回傳「現在歸在這個屬」的所有紀錄 (實測 Acanthurus: 132 筆, 現行名全在該屬);
+# 原本描述在這個屬、後來移到別屬的紀錄不在裡面 (例: Acanthurus flavescens 現為 Zebrasoma flavescens)。
+# 一個屬一個請求, 用來減少請求數: 有效名與「有效名所在的屬也查過」的異名可由屬頁判定, 其餘仍要按種查。
+ECOF_GENUS_URL = (
+    "https://researcharchive.calacademy.org/research/ichthyology/catalog/fishcatget.asp"
+    "?tbl=species&genus={genus}&species="
+)
+ECOF_GENUS_NAME = re.compile(r"[A-Z][a-z]+")
 ECOF_VALID, ECOF_SYNONYM = "Valid as", "Synonym of"  # 紀錄的處置 (其餘是不確定的處置)
 # --- FishBase (整包 parquet): 科與有效名的第二順位 (使用者 2026-12-13 指定); 授權 CC BY-NC ---
 # 用 Source Cooperative 上的版本 (每季更新)。HuggingFace 的 cboettig/fishbase 停在 v25.04 (那一版鸚哥魚
@@ -447,6 +456,10 @@ ECOF_COVERAGE = N_(
     "2026-12-13 依 ECoF 的速率規定查到第 1,035 個名稱時被封鎖（403），之後不再查詢。"
 )
 ECOF_NOT_FETCHED = N_("這次沒有查詢 ECoF，只用既有快取。")
+ECOF_FROM_GENUS = N_(
+    "ECoF 的紀錄有 {count} 個學名取自屬頁（一個屬一個請求），其中 {synonyms} 個判定為異名、"
+    "沒有逐一按種查詢確認。"
+)
 ECOF_FETCHED = N_("這次有查詢 ECoF（--fetch-ecof）。")
 ECOF_STOPPED = N_("ECoF 查詢已停止，保留已查到的結果，其餘照常完成：{error}")
 FAMILY_MODE_ECOF = N_("科：每個二名法學名都有 ECoF 快取，科以 ECoF 為第一順位。")
@@ -2663,7 +2676,7 @@ def parse_ecof(page: str) -> list[dict[str, str]]:
     Raises:
         UpdateError: 不是結果頁 (被擋時回的是 200 加一頁說明, 或網站改版)
     """
-    if ECOF_MARKER not in page:
+    if not any(marker in page for marker in ECOF_MARKERS):
         raise UpdateError(
             tr("{source} 回應的格式不符預期（請求 {count} 個名稱）", source=SOURCE_ECOF, count=1)
         )
@@ -2734,6 +2747,17 @@ ECOF_SPEC = SourceSpec(
     _decode_text,
     SLOW_SOURCE_MAX_AGE_DAYS,
 )
+ECOF_GENUS_SPEC = SourceSpec(
+    SOURCE_ECOF,
+    ECOF_HOST,
+    ECOF_MIN_INTERVAL,
+    MAX_ECOF_REQUESTS,
+    1,
+    lambda genera: ECOF_GENUS_URL.format(genus=urllib.parse.quote(genera[0])),
+    lambda page, _genera: [parse_ecof(page)],
+    _decode_text,
+    SLOW_SOURCE_MAX_AGE_DAYS,
+)
 # 以頁碼 ("0"、"1"...) 當快取的鍵; 名錄的總頁數寫在每一頁的分頁連結裡
 FISHDB_SPEC = SourceSpec(
     SOURCE_FISHDB,
@@ -2762,6 +2786,20 @@ def fetch_ecof(
     return fetch_named(sendable, cache, log, ECOF_SPEC, offline, sleep, now)
 
 
+def fetch_ecof_genera(
+    genera: Iterable[str],
+    cache_dir: Path,
+    log: RequestLog,
+    offline: bool,
+    sleep: Callable[[float], None] = time.sleep,
+    now: datetime | None = None,
+) -> dict[str, tuple[str, list[dict[str, str]]]]:
+    """各屬在 ECoF 的屬頁紀錄: 屬名 → (取得日期, 現在歸在這個屬的所有紀錄); 快取在 ecof_genus.jsonl"""
+    sendable = [genus for genus in set(genera) if ECOF_GENUS_NAME.fullmatch(genus)]
+    cache = NameCache(cache_dir / "ecof_genus.jsonl")
+    return fetch_named(sendable, cache, log, ECOF_GENUS_SPEC, offline, sleep, now)
+
+
 @dataclass
 class EcofState:
     """這次執行對 ECoF 做了什麼 (summary 與 about 要照實寫出)
@@ -2774,6 +2812,41 @@ class EcofState:
     fetch: bool = False
     stopped: str = ""
     used: dict[str, tuple[str, list[dict[str, str]]]] = field(default_factory=dict)
+    # used 之中不是按種查到、而是由屬頁重組出來的名稱 (見 derive_from_genus_pages)
+    from_genus: dict[str, tuple[str, list[dict[str, str]]]] = field(default_factory=dict)
+
+
+def derive_from_genus_pages(
+    names: Iterable[str], genus_entries: Mapping[str, tuple[str, list[dict[str, str]]]]
+) -> dict[str, tuple[str, list[dict[str, str]]]]:
+    """能由屬頁判定的學名 → (取得日期, 紀錄); 判定不了的不在結果裡 (要按種查, 不可當成查無)
+
+    按種查一個學名 N 會回傳「現行名是 N」與「原始組合是 N」的紀錄; 屬頁只有「現行名在這個屬」的紀錄。
+    所以把所有查過的屬頁當成一個紀錄池, 用同樣的兩個條件重組, 再交給 interpret_ecof:
+    - 有「Valid as N」→ 有效名。這筆紀錄一定在 N 自己的屬頁裡, 與按種查的判定相同。
+    - 異名: 原始組合是 N 的紀錄在「它現在所屬的屬」的屬頁裡, 那個屬查過才找得到。只在 N 自己的屬也查過時
+      才採用 (否則可能漏掉「Valid as N」)。若同一個原始組合另有一筆同名異物落在沒查過的屬, 按種查會判為
+      不一致, 這裡看不到 (已知的落差; 筆數寫進 summary, 之後可以按種查確認)。
+    - 查無或沒有判定 → 不採用: 池裡沒有不代表 ECoF 沒有。
+    """
+    by_current: dict[str, list[tuple[str, dict[str, str]]]] = {}
+    by_original: dict[str, list[tuple[str, dict[str, str]]]] = {}
+    for fetched, records in genus_entries.values():
+        for record in records:
+            by_current.setdefault(record.get("current", ""), []).append((fetched, record))
+            original = f"{record.get('genus', '')} {record.get('epithet', '')}"
+            by_original.setdefault(original, []).append((fetched, record))
+    derived: dict[str, tuple[str, list[dict[str, str]]]] = {}
+    for name in names:
+        if name.split(" ", 1)[0] not in genus_entries:
+            continue
+        hits = by_current.get(name, []) + [
+            hit for hit in by_original.get(name, []) if hit[1].get("current") != name
+        ]
+        records = [record for _, record in hits]
+        if interpret_ecof(name, records).status != VERDICT_NONE:
+            derived[name] = (max(fetched for fetched, _ in hits), records)
+    return derived
 
 
 def ecof_records(
@@ -2788,17 +2861,40 @@ def ecof_records(
 
     state.fetch 為 False (預設) 時只讀既有快取。為 True 時先查快取沒有的名稱; 被擋 (403 / 429) 或
     連續失敗時只停止 ECoF 的查詢, 已查到的保留, 流程其餘部分照常完成 (原因記在 state.stopped)。
+
+    查詢分兩段以減少請求數 (按種一個一個查約 5,500 個請求; 2026-12-13 實測分屬 1,613 個屬):
+    先查還沒有按種快取的名稱所屬的屬頁, 屬頁判定不了的名稱才按種查。按種的快取優先於屬頁的重組結果。
     """
     sendable = sorted({name for name in names if ECOF_NAME.fullmatch(name)})
+    species_path = cache_dir / "ecof.jsonl"
+    genus_path = cache_dir / "ecof_genus.jsonl"
     if state.fetch and not state.stopped and sendable:
         try:
-            fetch_ecof(sendable, cache_dir, log, False, sleep, now)
+            cached = NameCache(species_path).entries
+            missing = [name for name in sendable if name not in cached]
+            genera = {name.split(" ", 1)[0] for name in missing}
+            fetch_ecof_genera(genera, cache_dir, log, False, sleep, now)
+            derived = derive_from_genus_pages(missing, NameCache(genus_path).entries)
+            # 已有按種快取的名稱照舊交給 fetch_ecof (過期的會重查)
+            fetch_ecof(
+                [name for name in sendable if name not in derived],
+                cache_dir,
+                log,
+                False,
+                sleep,
+                now,
+            )
         except UpdateError as e:  # 含 BlockedError
             state.stopped = tr(ECOF_STOPPED, error=e)
             logger.error(state.stopped)
-    cache = NameCache(cache_dir / "ecof.jsonl")
-    found = {name: cache.entries[name] for name in sendable if name in cache.entries}
+    species = NameCache(species_path).entries
+    found = {name: species[name] for name in sendable if name in species}
+    from_genus = derive_from_genus_pages(
+        [name for name in sendable if name not in found], NameCache(genus_path).entries
+    )
+    found.update(from_genus)
     state.used.update(found)
+    state.from_genus.update(from_genus)
     return found
 
 
@@ -3176,6 +3272,8 @@ class RunInfo:
     worms_fetched: str = ""
     ecof_fetch: bool = False
     ecof_stopped: str = ""
+    ecof_from_genus: int = 0  # 由屬頁重組出紀錄的學名數
+    ecof_genus_synonyms: int = 0  # 其中判定為異名的 (沒有按種查確認)
 
 
 def ecof_status_lines(mode: FamilyMode, info: RunInfo) -> list[str]:
@@ -3189,6 +3287,10 @@ def ecof_status_lines(mode: FamilyMode, info: RunInfo) -> list[str]:
         ),
         tr(ECOF_FETCHED if info.ecof_fetch else ECOF_NOT_FETCHED),
     ]
+    if info.ecof_from_genus:
+        lines.append(
+            tr(ECOF_FROM_GENUS, count=info.ecof_from_genus, synonyms=info.ecof_genus_synonyms)
+        )
     if info.ecof_stopped:
         lines.append(info.ecof_stopped)
     lines.append(tr(FAMILY_MODE_ECOF if mode.ecof_first else FAMILY_MODE_FISHBASE))
@@ -3407,6 +3509,12 @@ def build_reference(args: argparse.Namespace) -> str:
         worms_fetched=_date_range(v.date for v in used_worms.values()),
         ecof_fetch=args.fetch_ecof,
         ecof_stopped=ecof_state.stopped,
+        ecof_from_genus=len(ecof_state.from_genus),
+        ecof_genus_synonyms=sum(
+            1
+            for name, (_, records) in ecof_state.from_genus.items()
+            if interpret_ecof(name, records).status == VERDICT_SYNONYM
+        ),
     )
 
     # 5. 輸出 (守門沒過就不寫對照表; 報告照寫, 方便查原因)

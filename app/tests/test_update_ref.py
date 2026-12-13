@@ -818,6 +818,106 @@ def test_ecof_block_stops_only_ecof_and_keeps_what_was_already_fetched(
     assert len(calls) == 2  # 停止後這次執行不再查
 
 
+def test_genus_pages_give_the_same_verdict_as_a_species_query_or_nothing() -> None:
+    """屬頁只有「現行名在這個屬」的紀錄: 能判定的要與按種查相同, 判定不了的不可當成查無"""
+    pages = {
+        "Aa": (
+            DATE,
+            [
+                ecof_rec("bb", "Aa", "Valid as", "Aa bb", "Aaidae"),
+                ecof_rec(
+                    "xx", "Zz", "Synonym of", "Aa bb", "Aaidae"
+                ),  # 別的屬描述、現為 Aa bb 的異名
+                ecof_rec("cc", "Aa", "Synonym of", "Aa bb", "Aaidae"),  # 同屬的異名
+                ecof_rec("uu", "Aa", "Uncertain as", "Aa uu", "Aaidae"),
+            ],
+        ),
+        "Dd": (
+            DATE,
+            [ecof_rec("ee", "Aa", "Valid as", "Dd ee", "Ddidae")],
+        ),  # 原始組合 Aa ee, 現在歸 Dd
+        "Zz": (DATE, []),
+    }
+    names = ["Aa bb", "Aa cc", "Aa ee", "Zz xx", "Aa uu", "Aa nn", "Qq rr", "Dd ee"]
+    got = ur.derive_from_genus_pages(names, pages)
+    verdicts = {name: ur.interpret_ecof(name, records) for name, (_, records) in got.items()}
+    assert verdicts["Aa bb"].status == ur.VERDICT_ACCEPTED and verdicts["Aa bb"].family == "Aaidae"
+    assert len(got["Aa bb"][1]) == 3  # 有效名的紀錄連同它名下的異名, 和按種查回來的一樣
+    assert (verdicts["Aa cc"].status, verdicts["Aa cc"].valid_name) == (ur.VERDICT_SYNONYM, "Aa bb")
+    # 移到別屬的名稱: 紀錄在現在那個屬 (Dd) 的屬頁裡
+    assert (verdicts["Aa ee"].status, verdicts["Aa ee"].valid_name) == (ur.VERDICT_SYNONYM, "Dd ee")
+    assert (verdicts["Zz xx"].status, verdicts["Zz xx"].valid_name) == (ur.VERDICT_SYNONYM, "Aa bb")
+    assert verdicts["Dd ee"].status == ur.VERDICT_ACCEPTED
+    # 不確定的處置、池裡沒有的名稱、自己的屬沒查過的名稱: 都不採用 (留給按種查)
+    assert set(got) == {"Aa bb", "Aa cc", "Aa ee", "Zz xx", "Dd ee"}
+    # 自己的屬沒查過就不採用異名的判定: 可能漏掉「Valid as」
+    assert "Zz xx" not in ur.derive_from_genus_pages(["Zz xx"], {"Aa": pages["Aa"]})
+
+
+def test_ecof_fetch_asks_genus_pages_first_and_species_pages_only_for_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--fetch-ecof 的請求數: 一個屬一個請求, 屬頁判定不了的名稱才各送一個; 按種的快取優先"""
+    genus_pages = {
+        "Aa": [
+            ecof_rec("bb", "Aa", "Valid as", "Aa bb"),
+            ecof_rec("cc", "Aa", "Synonym of", "Aa bb"),
+        ],
+        "Ee": [],
+    }
+    species_pages = {"Aa dd": [ecof_rec("dd", "Aa", "Synonym of", "Gg dd")], "Ee ff": []}
+    calls: list[str] = []
+
+    def urlopen(request, timeout=0):
+        calls.append(request.full_url)
+        return HtmlResponse(request.full_url)
+
+    def parse(page: str) -> list[dict[str, str]]:
+        query = dict(part.split("=") for part in page.split("?")[1].split("&"))
+        if query["species"]:
+            return species_pages[f"{query['genus']} {query['species']}"]
+        return genus_pages[query["genus"]]
+
+    monkeypatch.setattr(ur.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ur, "parse_ecof", parse)
+    ur.NameCache(tmp_path / "ecof.jsonl").put(
+        "Hh ii", DATE, [ecof_rec("ii", "Hh", "Valid as", "Hh ii")]
+    )
+    state = ur.EcofState(fetch=True)
+    log = ur.RequestLog(tmp_path / "requests.log")
+    names = ["Aa bb", "Aa cc", "Aa dd", "Ee ff", "Hh ii"]
+    out = ur.ecof_records(
+        names, tmp_path, log, state, sleep=lambda _s: None, now=datetime(2026, 12, 13, tzinfo=UTC)
+    )
+    assert not state.stopped
+    # 2 個屬頁 (Aa、Ee; Hh 已有按種快取不查) + 2 個按種 (Aa dd 移到別屬、Ee ff 查無)
+    assert len(calls) == 4 and [url.endswith("species=") for url in calls] == [
+        True,
+        True,
+        False,
+        False,
+    ]
+    assert set(out) == set(names)
+    assert set(state.from_genus) == {"Aa bb", "Aa cc"}
+    assert (
+        out["Ee ff"][1] == [] and ur.interpret_ecof("Aa dd", out["Aa dd"][1]).valid_name == "Gg dd"
+    )
+    # 再跑一次不發請求; 之後若按種查到了, 以按種的結果為準
+    ur.ecof_records(
+        names,
+        tmp_path,
+        log,
+        ur.EcofState(fetch=True),
+        sleep=lambda _s: None,
+        now=datetime(2026, 12, 13, tzinfo=UTC),
+    )
+    assert len(calls) == 4
+    ur.NameCache(tmp_path / "ecof.jsonl").put("Aa cc", DATE, [])
+    again = ur.EcofState()
+    assert ur.ecof_records(names, tmp_path, log, again)["Aa cc"][1] == []
+    assert set(again.from_genus) == {"Aa bb"}
+
+
 def test_fetch_ecof_and_offline_cannot_be_combined(tmp_path: Path) -> None:
     args = ur.parse_args(["--fetch-ecof", "--offline", "--work-dir", str(tmp_path / "w")])
     with pytest.raises(ur.UpdateError):
