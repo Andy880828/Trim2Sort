@@ -3,6 +3,7 @@
 01-ngs-flow ngs-partial
 01-ngs-flow ngs-ready
 01-ngs-flow settings
+01-ngs-flow settings-custom
 01-ngs-flow ngs-warming
 01-ngs-flow ngs-running
 01-ngs-flow results-ngs-all-ok
@@ -12,9 +13,10 @@
 02-results results-ngs-partial
 02-results help-results-ngs-table
 03-database db-empty
+03-database db-own-open
 03-database db-unmapped
 03-database db-ready-table
-03-database db-ready
+03-database db-ready-own
 03-database db-running
 03-database db-done
 03-database db-merge-empty

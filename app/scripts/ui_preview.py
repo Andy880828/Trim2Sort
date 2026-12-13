@@ -929,6 +929,11 @@ def _db_ready(window: MainWindow) -> None:
     _db_build_ready(window)
 
 
+def _db_ready_own(window: MainWindow) -> None:
+    """用了序列對照表的就緒畫面, 停在「將要做什麼」(接在 db-unmapped、db-ready-table 之後的那一步)"""
+    _db_build_ready(window, with_table=True)
+
+
 def _db_own_open(window: MainWindow) -> None:
     """點開「有自己定序的序列」但還沒填 (展開區塊的空白樣子)"""
     page = _db_page(window)
@@ -1210,6 +1215,7 @@ STATES: dict[str, State] = {
     "db-ready": State(apply=_db_ready),
     "db-ready-compact": State(size=COMPACT_SIZE, apply=_db_ready),
     "db-ready-table": State(apply=_db_ready_table),
+    "db-ready-own": State(apply=_db_ready_own),
     "db-own-open": State(apply=_db_own_open),
     "db-running": State(apply=_db_running),
     "db-cancelling": State(apply=_db_cancelling),
@@ -1237,19 +1243,28 @@ STATES: dict[str, State] = {
     "guide-narrow": State(render=lambda w: _doc_pixmap(w, "guide", _doc_narrow)),
     "guide-cite": State(render=lambda w: _doc_pixmap(w, "guide", _doc_cite)),
     "changelog": State(render=lambda w: _doc_pixmap(w, "changelog")),
-    "settings": State(render=lambda w: _dialog_pixmap(w, errors=False)),
-    "settings-error": State(render=lambda w: _dialog_pixmap(w, errors=True)),
+    # 背景是欄位已填好的分析頁: 使用者填好才會去開「參數」, 側邊欄蝦虎的句子也才對得上
+    "settings": State(apply=_ngs_ready, render=lambda w: _dialog_pixmap(w, errors=False)),
+    "settings-error": State(apply=_ngs_ready, render=lambda w: _dialog_pixmap(w, errors=True)),
     "settings-custom": State(
-        prepare=_primers_saved, render=lambda w: _dialog_pixmap(w, False, _select_custom)
+        apply=_ngs_ready,
+        prepare=_primers_saved,
+        render=lambda w: _dialog_pixmap(w, False, _select_custom),
     ),
     "settings-delete": State(
-        prepare=_primers_saved, render=lambda w: _dialog_pixmap(w, False, _mark_delete)
+        apply=_ngs_ready,
+        prepare=_primers_saved,
+        render=lambda w: _dialog_pixmap(w, False, _mark_delete),
     ),
     "settings-new": State(
-        prepare=_primers_saved, render=lambda w: _dialog_pixmap(w, False, _new_custom)
+        apply=_ngs_ready,
+        prepare=_primers_saved,
+        render=lambda w: _dialog_pixmap(w, False, _new_custom),
     ),
     "settings-file-problem": State(
-        prepare=_primers_broken, render=lambda w: _dialog_pixmap(w, errors=False)
+        apply=_ngs_ready,
+        prepare=_primers_broken,
+        render=lambda w: _dialog_pixmap(w, errors=False),
     ),
     "settings-missing": State(
         apply=_missing_primer, render=lambda w: _dialog_pixmap(w, errors=False)
