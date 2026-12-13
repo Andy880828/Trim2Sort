@@ -42,3 +42,11 @@ app/dependencies/blast+/
 
 # 使用者自己的中文名補充表 (見 app/src/utils/path_utils.py 的 get_user_ref_path)
 ref/custom_ref.xlsx
+
+# 示範影片 (app/videos): 依賴、暫存、截圖與成品都可重新產生; GSAP 由 npm install 取得, 不提交
+app/videos/node_modules/
+app/videos/.stage/
+app/videos/out/
+app/videos/**/shots/
+app/videos/lib/gsap.min.js
+app/videos/**/.hyperframes/

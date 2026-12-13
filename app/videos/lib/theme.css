@@ -1,0 +1,57 @@
+/* Trim2Sort 影片主題: 色票與字級取自 app/src/ui/tokens.py (值抄自該檔, 程式改色時要同步)。
+   影片為 1920x1080, 介面字級 13px 在影片裡太小, 影片字級另訂 (見 --fs-*)。 */
+@font-face { font-family: "Segoe UI"; font-weight: 400; src: local("Segoe UI"); }
+@font-face { font-family: "Segoe UI"; font-weight: 700; src: local("Segoe UI Bold"); }
+@font-face { font-family: "Microsoft JhengHei UI"; font-weight: 400; src: local("Microsoft JhengHei UI"); }
+@font-face { font-family: "Microsoft JhengHei UI"; font-weight: 700; src: local("Microsoft JhengHei UI Bold"); }
+
+:root {
+  /* tokens.py 表面與文字 */
+  --sidebar: #111215; --bg: #16171B; --panel: #1B1C21; --raised: #24262C;
+  --ink: #E8E9EC; --muted: #B0B4BC; --faint: #8E939D;
+  --yellow: #FFD60A; --yellow-tint: #3A3420; --on-yellow: #15171C;
+  --success: #5FD394; --warning: #F0A93C;
+  /* 影片專用 */
+  --stage: #0D0E11;                 /* 截圖外的底, 純色 (避免 H.264 色帶) */
+  --font-ui: "Segoe UI", "Microsoft JhengHei UI", sans-serif;   /* 同 tokens.UI_FAMILIES */
+  --fs-kicker: 30px; --fs-title: 104px; --fs-sub: 40px; --fs-caption: 46px;
+  --caption-bottom: 96px; --caption-top: 96px;           /* 字幕底緣距畫面底 (規範 80-120) */
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--stage); }
+#root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--stage);
+        font-family: var(--font-ui); color: var(--ink); }
+.scene { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; }
+
+/* (a)(f) 標題卡與結尾卡: 底圖 card-bg.png = 放射光暈 + ±1.5 階雜訊 (預先抖色, CSS 漸層在 H.264 會出現同心圈色帶, 實測過) */
+.card { background: var(--bg); }
+.card .glow { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
+  background: url("card-bg.png") 0 0 / 1920px 1080px no-repeat; }
+.card .col { position: absolute; left: 0; width: 1920px; top: 0; height: 1080px; display: flex;
+  flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.card .kicker { font-size: var(--fs-kicker); font-weight: 700; letter-spacing: 0.18em; color: var(--yellow); }
+.card .title { margin-top: 28px; font-size: var(--fs-title); font-weight: 700; line-height: 1.2; color: var(--ink); }
+.card .rule { margin-top: 36px; width: 160px; height: 6px; background: var(--yellow); border-radius: 3px; }
+.card .sub { margin-top: 36px; font-size: var(--fs-sub); line-height: 1.5; color: var(--muted); }
+
+/* (b) 截圖場景: world 與截圖同尺寸, 相機 = 對 world 做 transform */
+.shot .world { position: absolute; left: 60px; top: 0; width: 1800px; height: 1080px; transform-origin: 0 0; }
+.shot .world img { position: absolute; left: 0; top: 0; width: 1800px; height: 1080px; display: block; }
+/* (c) 游標與漣漪: 都放在 world 內, 跟著相機; 以 1/zoom 縮放維持畫面上大小固定 */
+.cursor { position: absolute; left: 0; top: 0; width: 44px; height: 44px; transform-origin: 0 0; opacity: 0; }
+.ripple { position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
+  border: 8px solid #fff; box-shadow: 0 0 0 3px rgba(13,14,17,0.55); opacity: 0; }  /* 白環加深色外緣: 點在黃色按鈕上也看得到 */
+/* (d) 框線強調: SVG 矩形, 以 pathLength=1 的 dashoffset 畫出 */
+.box { position: absolute; overflow: visible; opacity: 0; }
+.box rect { fill: none; stroke: var(--yellow); stroke-width: 5; vector-effect: non-scaling-stroke; }
+.box .fillglow { fill: rgba(255,214,10,0.05); stroke: none; }
+
+/* (e) 字幕條: 全寬 absolute 容器置中, 內部 inline-block 貼文字寬 (不做全寬底板) */
+.scene.captions { position: absolute; left: 0; top: auto; width: 1920px; bottom: var(--caption-bottom); text-align: center;
+  height: 0; overflow: visible; }   /* top:auto 必要: .scene 的 top:0 會讓 bottom 失效, 字幕貼到畫面最底 (影片一第一次 render 踩到) */
+.scene.captions.at-top { top: var(--caption-top); bottom: auto; }   /* 上方字幕層: 獨立的 section, 見 components.js captions() */
+.at-top .cap { top: 0; bottom: auto; }
+.cap { position: absolute; left: 0; width: 1920px; bottom: 0; text-align: center; opacity: 0; visibility: hidden; }
+.cap span { display: inline-block; padding: 14px 34px 16px; border-radius: 14px;
+  background: rgba(10,11,13,0.82); color: #fff; font-size: var(--fs-caption); font-weight: 700;
+  line-height: 1.4; letter-spacing: 0.04em; text-shadow: 0 2px 4px rgba(0,0,0,0.5); }

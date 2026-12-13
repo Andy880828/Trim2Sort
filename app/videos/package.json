@@ -1,0 +1,11 @@
+{
+  "name": "trim2sort-videos",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "node -e \"require('fs').copyFileSync('node_modules/gsap/dist/gsap.min.js','lib/gsap.min.js')\""
+  },
+  "dependencies": {
+    "gsap": "3.15.0"
+  }
+}
