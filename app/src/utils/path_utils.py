@@ -99,7 +99,9 @@ def blast_work_dir(preferred: Path) -> Path:
     的完整路徑 (有無引號) 則直接被拒。所以建庫一律在不含空白的資料夾進行, 完成後再搬到輸出資料夾。
     blastdb_aliastool 與 blastn 以 cwd + 名稱呼叫則不受影響 (實測), 不必經過這裡。
     候選順序: preferred 本身、系統暫存資料夾、%PUBLIC%、%ProgramData%、系統磁碟根目錄; 選第一個
-    不含空白的 (非 Windows 不處理, 直接用 preferred)。回傳的是已存在的資料夾。
+    不含空白的。回傳的是已存在的資料夾。
+    非 Windows 不處理, 直接用 preferred: Linux 上 cwd 含空白、-out 只給名稱可以正常建庫
+    (實測 ubuntu:24.04 容器, BLAST+ 2.12.0 與 2.17.0); macOS 沒有實測, 比照 Linux。
 
     Raises:
         OSError: 所有候選都含空白或不能寫入 (呼叫端的錯誤訊息要列出 preferred)。

@@ -38,7 +38,7 @@ from src.ngs import TAXDB_FILES, _alias_members
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
 from src.utils.i18n import join_items, tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import blast_path_problem, blast_work_dir, is_windows
+from src.utils.path_utils import blast_path_problem, blast_work_dir
 from src.utils.subprocess_utils import describe_error, run_command
 from src.utils.tools import (
     ToolStatus,
@@ -1205,13 +1205,16 @@ class _BuildJob:
 
 
 def _blast_in_argument(path: Path) -> str:
-    """makeblastdb -in 的參數值: Windows 上含空白的路徑要把雙引號包在值裡 (實測, BLAST+ 2.17.0)
+    """makeblastdb -in 的參數值: 含空白的路徑要把雙引號包在值裡 (所有系統都一樣)
 
-    只給一般引號 (subprocess 加的那層) 時, makeblastdb 把路徑在空白處切開而找不到檔案;
-    -out 與 -taxid_map 則相反 (加引號反而被拒), 所以只有 -in 走這裡。
+    -in 可以一次給多個檔 (空白分隔), 所以 makeblastdb 自己會把值在空白處切開: 只靠 subprocess 的
+    參數分隔不夠, 它會去找路徑的前半段而報「File ... does not exist」。
+    實測: Windows 11 的 BLAST+ 2.17.0、Linux (ubuntu:24.04 容器) 的 2.12.0 與 2.17.0。
+    曾經只在 Windows 加引號, Linux 上 FASTA 路徑含空白時建庫失敗 (2026-12-13 容器複驗抓到)。
+    -out 與 -taxid_map 相反 (加引號反而被拒), 所以只有 -in 走這裡。
     """
     text = str(path)
-    return f'"{text}"' if is_windows() and " " in text else text
+    return f'"{text}"' if " " in text else text
 
 
 def _move_file(source: Path, target: Path) -> Path:
