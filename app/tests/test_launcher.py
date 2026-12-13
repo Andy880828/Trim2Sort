@@ -183,7 +183,9 @@ def test_launcher_scripts_exist() -> None:
 
 def test_powershell_helpers_have_utf8_bom() -> None:
     """Windows PowerShell 5.1 只有在檔案帶 BOM 時才會以 UTF-8 讀取, 否則中文說明會變亂碼"""
-    for name in ("req_git.ps1", "migrate_layout.ps1"):
+    names = sorted(path.name for path in SCRIPTS.glob("*.ps1"))
+    assert {"req_git.ps1", "migrate_layout.ps1", "make_release_zip.ps1"} <= set(names), names
+    for name in names:
         assert (SCRIPTS / name).read_bytes().startswith(b"\xef\xbb\xbf"), name
 
 

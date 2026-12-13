@@ -222,9 +222,16 @@
 
 ## 發布新版本
 
+使用者有兩種取得方式，拿到的是同一個 git 倉庫，之後都靠啟動檔的 `git pull` 更新：`git clone`，或下載含 `.git` 的 ZIP（給沒有用過 git 的 Windows 使用者；啟動檔會自動安裝 Git）。
+所以**發布就是把 `main` push 上去**：已安裝的人下次啟動就會更新，ZIP 只是給新使用者的起點，不必每一版都重做（舊的 ZIP 解壓後第一次啟動也會更新到最新版）。
+
 1. 改 `app/pyproject.toml` 的 `version`，執行 `uv lock`。
-2. 在 `app/docs/CHANGELOG.md` 最上面加一段 `## vX.Y.Z - YYYY-MM-DD`。
-3. 跑完整檢查 → commit → `git tag vX.Y.Z` → `git push --tags`。
+2. 在 `app/docs/CHANGELOG.md` 最上面加一段 `## vX.Y.Z - YYYY-MM-DD`（日期是發布那一天）。
+3. 跑完整檢查 → commit → 合併到 `main` → `git tag vX.Y.Z` → `git push origin main --tags`。
+4. 做 ZIP：`powershell -NoProfile -ExecutionPolicy Bypass -File app\scripts\make_release_zip.ps1`（在 Trim2Sort 資料夾底下執行，預設放到桌面）。
+   它從 GitHub 淺層 clone `main` 再壓縮（不是壓縮開發用的資料夾），並解壓縮檢查：是乾淨的 git 倉庫、版本與追蹤的檔案數相符、更新來源是 GitHub；`main` 還沒 push 時會拒絕。
+   不可用 `Compress-Archive` 或檔案總管壓縮開發資料夾：前者略過隱藏的 `.git`，後者會把下載的工具、虛擬環境與紀錄檔一起包進去。
+5. 把 ZIP 與 `app/videos/out/` 的三支 MP4（不進 git）上傳到雲端資料夾。ZIP 只給 Windows：它不保存執行權限，macOS 與 Linux 用 `git clone`。
 
 版本號：結果可能改變、或使用者要重新安裝東西時進第一碼；新增功能進第二碼；只修問題進第三碼。
 
