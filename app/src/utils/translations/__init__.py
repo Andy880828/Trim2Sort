@@ -13,6 +13,7 @@ from src.utils.translations.fish import FISH
 from src.utils.translations.help import HELP
 from src.utils.translations.ngs import NGS
 from src.utils.translations.pages import PAGES
+from src.utils.translations.report import REPORT
 from src.utils.translations.results import RESULTS
 from src.utils.translations.summary import SUMMARY
 from src.utils.translations.ui import UI
@@ -28,6 +29,7 @@ MODULES: dict[str, dict[str, str]] = {
     "blastdb": BLASTDB,
     "help": HELP,
     "summary": SUMMARY,
+    "report": REPORT,
 }
 
 EN: dict[str, str] = {}

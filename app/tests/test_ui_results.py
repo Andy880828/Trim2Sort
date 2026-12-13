@@ -1235,6 +1235,25 @@ def test_sanger_bar_has_both_open_buttons(
     assert recorder.opened == [tmp_path / "result_zh.xlsx", tmp_path]
 
 
+def test_ngs_bar_opens_the_report_only_when_it_was_written(
+    make: Factory, tmp_path: Path, recorder: Recorder
+) -> None:
+    html = tmp_path / "report.html"
+    html.write_text("<!DOCTYPE html>", encoding="utf-8")
+    view = make(ngs_report(tmp_path, report_html=html))
+    shown_bar(view)
+    assert view.report_button is not None and view.report_button.isVisible()
+    assert view.report_button.text() == "報告"
+    view.report_button.click()
+    assert recorder.opened == [html]
+    # 報告沒有產生 (原因在注意事項): 入口不顯示, 不留一顆按了會失敗的按鈕
+    missing = make(ngs_report(tmp_path, warnings=("報告沒有產生：disk full",)))
+    shown_bar(missing)
+    assert missing.report_button is not None and not missing.report_button.isVisible()
+    sanger = make(sanger_report(tmp_path))
+    assert sanger.report_button is None  # Sanger 結果頁不動
+
+
 def test_sanger_without_chinese_version_opens_the_plain_result(
     make: Factory, tmp_path: Path, recorder: Recorder
 ) -> None:

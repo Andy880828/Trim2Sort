@@ -47,7 +47,7 @@ from src.blastdb import (
     SourceInfo,
     TableEntry,
 )
-from src.ngs import AnalysisReport, SampleOutcome, SampleStatus, SpeciesShare
+from src.ngs import REPORT_HTML, AnalysisReport, SampleOutcome, SampleStatus, SpeciesShare
 from src.sanger import SangerReport
 from src.ui import analysis, fish_lines, main_window, ngs_page, sanger_page, tokens
 from src.ui.analysis import AnalysisPage, BarMode, _RunInfo
@@ -511,7 +511,9 @@ def _failed(name: str, suffix: str = LONG_SUFFIX) -> SampleOutcome:
 def _ngs_report(
     outcomes: list[SampleOutcome], warnings: tuple[str, ...] = (), notes: tuple[str, ...] = ()
 ) -> AnalysisReport:
-    return AnalysisReport(tuple(outcomes), warnings, RESULT_OUT, notes)
+    # 示意的報告路徑 (底部列的「報告」入口要看得到; 不會真的開啟)
+    report_html = Path(SHOWN_PATHS["outputs"]) / REPORT_HTML
+    return AnalysisReport(tuple(outcomes), warnings, RESULT_OUT, notes, report_html=report_html)
 
 
 def _ngs_report_of(kind: str) -> AnalysisReport:

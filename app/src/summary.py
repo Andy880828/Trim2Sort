@@ -15,6 +15,7 @@ Cross-sample summary of an NGS run.
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -52,8 +53,9 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-# 沒有算到的格子 (失敗或沒跑到的步驟); 與 0 (量出來是 0) 分開
+# 沒有算到的格子 (失敗或沒跑到的步驟); 與 0 (量出來是 0) 分開。結果頁與報告也用這一個
 NOT_COUNTED = "—"
+LESS_THAN_ONE = "<1%"  # 大於 0 但四捨五入不到 1% (不顯示成 0%)
 
 # BLAST 查不到物種名時的學名 (原樣是 "N/A"); 空白與 pandas 的 "nan" 一併視為查不到。與 ngs.summarize_result 相同
 _UNNAMED = frozenset({"", "N/A", "nan"})
@@ -178,7 +180,24 @@ class SummaryFiles:
 
     xlsx: Path
     csv: Path
+    data: "Summary"  # 算好的內容; 報告 (src/report.py) 用這一份, 不重讀檔案
     problems: tuple[str, ...] = ()
+
+
+def percent_text(part: int | None, total: int | None) -> str:
+    """部分讀數占總讀數的百分比文字 (整數, 四捨五入); 結果頁與報告共用
+
+    總讀數是 None 或 0、或 part 是 None 時是「算不出來」, 顯示 NOT_COUNTED, 不除以零、不湊 0%。
+    量出來的 0 顯示 0%; 大於 0 但不到 0.5% 顯示 LESS_THAN_ONE。
+    """
+    if part is None or not total:
+        return NOT_COUNTED
+    if part <= 0:
+        return "0%"
+    ratio = part / total * 100
+    if ratio < 0.5:
+        return LESS_THAN_ONE
+    return f"{math.floor(ratio + 0.5)}%"
 
 
 # ---------- 讀檔與計數 ----------
@@ -571,6 +590,17 @@ _SHEET_DUPE = N_("DUPE 同分物種")
 _SHEET_METHODS = N_("方法")
 _SHEET_NOTES = N_("說明")
 
+# DUPE 同分物種表的欄名 (英文的三欄是結果檔的欄名, 不翻譯); 報告的同一張表也用這一份
+DUPE_HEADER = (
+    N_("樣本"),
+    "OTU",
+    N_("代表列學名"),
+    N_("同分的其他學名"),
+    N_("共同分類"),
+    "Reads",
+    "Identity",
+)
+
 
 def _write_sheet(workbook: Workbook, title: str, header: Sequence[object], rows: Iterable) -> None:
     sheet = workbook.create_sheet(title)
@@ -677,19 +707,48 @@ def _notes_rows(samples: Sequence[SampleData], has_reference: bool, problems: Se
     return rows
 
 
-def write_summary(
-    outputs_dir: Path,
+@dataclass(frozen=True, eq=False)
+class Summary:
+    """算好的彙整內容: summary.xlsx 與報告 (src/report.py) 都從這一份取值, 不各算一套
+
+    samples 的順序 = 流程的樣本順序 (寬表的欄序)。
+    species / species_reads: 寬表的物種列 (species_by_sample); totals: 合計列 (total_rows)。
+    steps: 每個樣本一個 dict, STEP_COLUMNS.key → 數字或 NOT_COUNTED (count_steps)。
+    lookup: 學名 → REFERENCE_COLUMNS 的值 (沒有對照表時是空的)。
+    dupes: DUPE 同分物種表的列 (dupe_rows)。problems: 數不到或讀不到的檔案 (也寫在「說明」表)。
+    """
+
+    samples: tuple[SampleData, ...]
+    species: tuple[str, ...]
+    species_reads: tuple[tuple[int | None, ...], ...]
+    totals: tuple[tuple[str, tuple[int | None, ...]], ...]
+    steps: tuple[Mapping[str, int | str], ...]
+    long: pd.DataFrame
+    lookup: Mapping[str, Mapping[str, object]]
+    dupes: tuple[tuple[object, ...], ...]
+    facts: MethodFacts
+    has_reference: bool
+    problems: tuple[str, ...]
+
+    @property
+    def sample_names(self) -> list[str]:
+        return [data.name for data in self.samples]
+
+    def notes(self) -> list[tuple[str, str]]:
+        """「說明」表的列: (項目, 內容); 報告的「這份報告怎麼讀」也用這一份"""
+        return _notes_rows(self.samples, self.has_reference, self.problems)
+
+
+def build_summary(
     planned: Sequence[SampleFiles],
     outcomes: Sequence[SampleOutcome],
     reference: Reference | None,
     facts: MethodFacts,
-) -> SummaryFiles:
-    """寫出 summary.xlsx 與 summary_long.csv (輸出資料夾根目錄)
+) -> Summary:
+    """讀各樣本已寫好的檔案, 算出彙整的全部內容 (不寫檔)
 
-    Write the cross-sample summary workbook and the long-format CSV.
-
-    planned 與 outcomes 的順序 = 流程的樣本順序 (寬表的欄序)。單一檔案讀不到或數不了時該格寫「—」,
-    原因放進回傳的 problems 與「說明」表; 寫檔本身失敗則丟例外 (由 NGSRun.run 轉成警告)。
+    planned 與 outcomes 的順序 = 流程的樣本順序。單一檔案讀不到或數不了時該格寫「—」,
+    原因放進 Summary.problems。
     """
     by_name = {outcome.sample: outcome for outcome in outcomes}
     problems: list[str] = []
@@ -711,22 +770,13 @@ def write_summary(
                 )
         samples.append(SampleData(files, outcome, table))
 
-    step_rows: list[list[object]] = []
+    steps: list[Mapping[str, int | str]] = []
     for data in samples:
         counts, count_problems = count_steps(data)
         problems.extend(count_problems)
-        detail = "" if data.outcome.status is SampleStatus.OK else data.outcome.detail
-        step_rows.append(
-            [
-                data.name,
-                tr(data.outcome.status.value),
-                detail,
-                *(counts[column.key] for column in STEP_COLUMNS),
-            ]
-        )
+        steps.append(counts)
 
     names, values = species_by_sample(samples)
-    totals = total_rows(samples)
     long = long_table(samples, reference)
     # 長表含所有學名 (寬表的物種與 DUPE 的同分學名都在裡面), 查一次表供兩處用
     lookup = annotation_lookup(reference, long["Scientific_name"])
@@ -735,20 +785,52 @@ def write_summary(
         for name, values_ in lookup.items()
         if values_.get("Family") is not None
     }
+    return Summary(
+        samples=tuple(samples),
+        species=tuple(names),
+        species_reads=tuple(tuple(row) for row in values),
+        totals=tuple((label, tuple(row)) for label, row in total_rows(samples)),
+        steps=tuple(steps),
+        long=long,
+        lookup=lookup,
+        dupes=tuple(tuple(row) for data in samples for row in dupe_rows(data, families)),
+        facts=facts,
+        has_reference=reference is not None,
+        problems=tuple(problems),
+    )
 
-    reference_header = list(REFERENCE_COLUMNS) if reference is not None else []
-    sample_names = [data.name for data in samples]
+
+def write_summary_files(data: Summary, outputs_dir: Path) -> SummaryFiles:
+    """把算好的彙整寫成 summary.xlsx 與 summary_long.csv (輸出資料夾根目錄); 寫檔失敗丟例外"""
+    samples = data.samples
+    step_rows: list[list[object]] = []
+    for sample, counts in zip(samples, data.steps, strict=True):
+        detail = "" if sample.outcome.status is SampleStatus.OK else sample.outcome.detail
+        step_rows.append(
+            [
+                sample.name,
+                tr(sample.outcome.status.value),
+                detail,
+                *(counts[column.key] for column in STEP_COLUMNS),
+            ]
+        )
+
+    reference_header = list(REFERENCE_COLUMNS) if data.has_reference else []
     wide_rows: list[list[object]] = []
-    for name, row in zip(names, values, strict=True):
-        annotation = lookup.get(name, {})
+    for name, row in zip(data.species, data.species_reads, strict=True):
+        annotation = data.lookup.get(name, {})
         wide_rows.append([*(annotation.get(c) for c in reference_header), name, *row])
-    for label, row in totals:
+    for label, row in data.totals:
         wide_rows.append([*([None] * len(reference_header)), label, *row])
 
+    long = data.long
     workbook = Workbook()
     workbook.remove(workbook.active)  # type: ignore[arg-type]
     _write_sheet(
-        workbook, tr(_SHEET_WIDE), [*reference_header, "Scientific_name", *sample_names], wide_rows
+        workbook,
+        tr(_SHEET_WIDE),
+        [*reference_header, "Scientific_name", *data.sample_names],
+        wide_rows,
     )
     _write_sheet(
         workbook,
@@ -761,32 +843,22 @@ def write_summary(
         workbook,
         tr(_SHEET_DUPE),
         [
-            tr("樣本"),
-            "OTU",
-            tr("代表列學名"),
-            tr("同分的其他學名"),
-            tr("共同分類"),
-            "Reads",
-            "Identity",
+            tr(title) if title not in ("OTU", "Reads", "Identity") else title
+            for title in DUPE_HEADER
         ],
-        (row for data in samples for row in dupe_rows(data, families)),
+        data.dupes,
     )
     _write_sheet(
         workbook,
         tr(_SHEET_METHODS),
         [tr("語言"), tr(_SHEET_METHODS)],
-        ((LANGUAGES[code], methods_text(facts, code)) for code in LANGUAGES),
+        ((LANGUAGES[code], methods_text(data.facts, code)) for code in LANGUAGES),
     )
     methods_sheet = workbook[tr(_SHEET_METHODS)]
     methods_sheet.column_dimensions["B"].width = 120
     for row in methods_sheet.iter_rows(min_row=2):
         row[1].alignment = Alignment(wrap_text=True, vertical="top")
-    _write_sheet(
-        workbook,
-        tr(_SHEET_NOTES),
-        [tr("項目"), tr("內容")],
-        _notes_rows(samples, reference is not None, problems),
-    )
+    _write_sheet(workbook, tr(_SHEET_NOTES), [tr("項目"), tr("內容")], data.notes())
     workbook[tr(_SHEET_NOTES)].column_dimensions["B"].width = 120
 
     xlsx = outputs_dir / SUMMARY_XLSX
@@ -794,7 +866,23 @@ def write_summary(
     workbook.save(xlsx)
     long.to_csv(csv, index=False, encoding="utf-8-sig")
     logger.info(tr("已輸出彙整表：{path}", path=xlsx))
-    return SummaryFiles(xlsx=xlsx, csv=csv, problems=tuple(problems))
+    return SummaryFiles(xlsx=xlsx, csv=csv, data=data, problems=data.problems)
+
+
+def write_summary(
+    outputs_dir: Path,
+    planned: Sequence[SampleFiles],
+    outcomes: Sequence[SampleOutcome],
+    reference: Reference | None,
+    facts: MethodFacts,
+) -> SummaryFiles:
+    """寫出 summary.xlsx 與 summary_long.csv (輸出資料夾根目錄)
+
+    Write the cross-sample summary workbook and the long-format CSV.
+
+    先 build_summary() 算, 再 write_summary_files() 寫; 寫檔本身失敗則丟例外 (由 NGSRun.run 轉成警告)。
+    """
+    return write_summary_files(build_summary(planned, outcomes, reference, facts), outputs_dir)
 
 
 def write_ngs_summary(run: "NGSRun", report: AnalysisReport) -> SummaryFiles:

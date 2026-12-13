@@ -59,6 +59,7 @@
 
 彙整是全部樣本跑完後的後處理，不屬於任何一個樣本的步驟，所以不在 `ngs.py`，也不新增步驟資料夾（進度條仍是 A–I）。
 `NGSRun.run()` 在 `run_analysis()` 之後呼叫一次 `write_ngs_summary()`，在輸出資料夾根目錄寫 `summary.xlsx` 與 `summary_long.csv`（檔名在 `ngs.SUMMARY_FILES`，`prepare_output_folders()` 開始時與步驟資料夾一起清掉）。
+「算」與「寫」分開：`build_summary()` 讀檔算出 `Summary`（寬表、合計列、各步讀數、長表、DUPE、說明），`write_summary_files()` 只把它寫成 xlsx／csv；報告用同一份 `Summary`。
 
 - **只讀已寫好的檔案**：結果表從 `I_sorted_blasts/樣本.xlsx` 讀回（openpyxl，保留 "N/A"）；各步讀數直接數各步的輸出檔（FASTQ／FASTA 紀錄數、OTU 表加總、cutadapt JSON 的 `read_counts.input`），不解析工具的文字輸出。不改每樣本結果檔。
 - **寬表的定義**：值是代表列（Stat 空白）的 Reads；學名 N/A、`*FILTERED*`、`*NO HIT*` 各一列合計；`*DUPE*` 列沒有讀數（讀數在代表列），不另列。每欄加總＝該樣本結果檔 Reads 總和（＝結果頁的讀數）。其他帶讀數的 Stat 若出現也會自動多一列，不會讓讀數消失。
@@ -66,6 +67,16 @@
 - **中文名與科**：`Reference.annotate()`，與 `_zh_added` 同一套查表。
 - **方法段落**：固定樣板（`N_()`）加數值，數值取自 `ngs.py` 的常數（`VSEARCH_MERGE_OPTIONS`、`UNOISE_*`、`OTUTAB_IDENTITY`、`BLAST_MAX_TARGET_SEQS`、`IDENTITY_THRESHOLD`）與開始前的工具檢查結果（`NGSRun.tool_statuses`，寫 `versions.txt` 的同一份）。中英兩段同時寫進檔案，用 `tr_in()`；改流程或常數時要對照樣板的句子。
 - **失敗不拖垮分析**：彙整丟例外時 log 記完整錯誤，`AnalysisReport.warnings` 加「彙整表沒有產生」與原因；成功時 `AnalysisReport.summary_xlsx`／`summary_csv` 帶路徑。
+
+## NGS 分析報告（`src/report.py`）
+
+彙整成功後，`NGSRun.run()` 以 `SummaryFiles.data`（同一份 `Summary`）呼叫 `write_ngs_report()`，在輸出資料夾根目錄寫 `report.html`（檔名 `ngs.REPORT_HTML`，也在 `SUMMARY_FILES` 裡，開始時一起清掉）。
+
+- **不另算數字**：表格與圖的讀數全部取自 `Summary`；各樣本摘要表的 OTU 數、物種數、讀數最多的物種取自 `SampleOutcome`（結果頁的定義）。百分比的寫法 `percent_text()` 與 `NOT_COUNTED` 在 `summary.py`，結果頁與報告共用。報告只做畫法上的換算（比例、有無、累積），每個圖形元素以 `data-*` 與 `<title>` 留原始數值。
+- **單一檔案、離線**：樣式內嵌、圖是程式直接組的 SVG，沒有 JavaScript、不引用外部資源、不加 Python 相依。
+- **只呈現事實**：不做好壞判斷、不設門檻；省略的東西寫明數量（堆疊圖前 `STACK_TOP_SPECIES` 個物種之外併成「其他物種」、熱圖最多 `HEATMAP_MAX_SPECIES` 列、DUPE 表最多 `DUPE_MAX_ROWS` 列）；沒有結果的樣本是虛線框或交叉線，不畫成 0。
+- **取捨的常數都在檔頭**：色盤（Paul Tol muted，排列順序讓相鄰色在色覺模擬與灰階下分得開，`tests/test_report.py` 會檢查）、改橫向長條的樣本數、累積曲線的排列次數與亂數種子。
+- **失敗不拖垮分析**：寫報告丟例外時 log 記完整錯誤，`AnalysisReport.warnings` 加「報告沒有產生」與原因；成功時 `AnalysisReport.report_html` 帶路徑，NGS 結果頁底部列的「報告」入口才出現。
 
 ## 建庫與合併（`src/blastdb.py`）
 
@@ -116,7 +127,7 @@
 | 程式版本 | `app/pyproject.toml` 的 `version` |
 | 外部工具版本、網址、sha256 | `app/dependencies/tools.toml`（cutadapt 由 `pyproject.toml` 管） |
 | NGS 步驟、輸出資料夾、字母 | `ngs.py` 的 `OUTPUT_FOLDERS` 與 `NGS_STEPS` |
-| 彙整檔的檔名、各表的欄位與定義（各步讀數的欄見 `STEP_COLUMNS`） | 檔名：`ngs.py` 的 `SUMMARY_FILES`；欄位與定義：`summary.py` |
+| 彙整檔與報告的檔名、各表的欄位與定義（各步讀數的欄見 `STEP_COLUMNS`） | 檔名：`ngs.py` 的 `SUMMARY_FILES`；欄位與定義：`summary.py`；報告的版面與圖：`report.py` |
 | Primer 組合（內建清單、自訂檔的讀寫、方向） | `primers.py`：`BUILTIN_SETS`；正反向一律存 5'→3'，反向互補只在 `ngs_adapters()`／`sanger_adapter_args()` 產生 |
 | 分析設定的預設值 | NGS：`ngs.py` 的 `NGSConfig`；Sanger：`sanger.py` 的 `SangerConfig`（Primer 組合與品質修剪門檻）；設定對話框的「還原預設」也取這裡 |
 | 開始前檢查選到的 BLAST 資料庫（NGS 與 Sanger 共用） | `ngs.py` 的 `blast_database_problem()`；下拉的選項是 `scan_databases()` |

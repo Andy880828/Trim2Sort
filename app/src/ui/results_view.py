@@ -64,6 +64,7 @@ from PySide6.QtWidgets import (
 
 from src.ngs import AnalysisReport, SampleOutcome, SampleStatus, SpeciesShare
 from src.sanger import SangerReport
+from src.summary import NOT_COUNTED, percent_text  # 與彙整、報告共用同一個決定點
 from src.ui import fish_lines, icons, paint, theme, tokens
 from src.ui.fish_lines import Rng, Say
 from src.ui.help_cards import RESULTS_FILE, RESULTS_TABLE
@@ -85,8 +86,6 @@ from src.utils.tools import append_version
 
 logger = logging.getLogger(__name__)
 
-NOT_COUNTED = "—"  # 「沒有算」的數值 (不是 0)
-LESS_THAN_ONE = "<1%"  # 大於 0 但四捨五入不到 1% (不顯示成 0%)
 SUFFIX_SEP = "_"  # 共同後綴只在底線邊界切
 SUFFIX_MIN_LEN = 6  # 共同後綴 (含底線) 至少這麼長才省略; 更短的 (例如只有 lane「_L1」) 不值得
 ERROR_STOP_TITLE = N_("分析在 {step} 中斷")
@@ -247,22 +246,6 @@ def elide_distinct(
     while x and width(shown(x - 1, a, b)) <= room:
         x -= 1
     return shown(x, a, b)
-
-
-def percent_text(part: int | None, total: int | None) -> str:
-    """部分讀數占總讀數的百分比文字 (整數, 四捨五入)
-
-    總讀數是 None 或 0、或 part 是 None 時是「算不出來」, 顯示 NOT_COUNTED, 不除以零、不湊 0%。
-    量出來的 0 顯示 0%; 大於 0 但不到 0.5% 顯示 LESS_THAN_ONE。
-    """
-    if part is None or not total:
-        return NOT_COUNTED
-    if part <= 0:
-        return "0%"
-    ratio = part / total * 100
-    if ratio < 0.5:
-        return LESS_THAN_ONE
-    return f"{math.floor(ratio + 0.5)}%"
 
 
 def species_name(share: SpeciesShare, language: str | None = None) -> str:
@@ -1528,6 +1511,12 @@ class ResultsView(QWidget):
         self.log_button.clicked.connect(self.open_log_requested)
         row.addWidget(self.copy_button)
         row.addWidget(self.log_button)
+        # NGS 的 report.html: 用預設瀏覽器開; 報告沒有產生時不顯示 (原因在摘要下方的注意事項)
+        self.report_button: Button | None = None
+        if self.kind == "ngs":
+            self.report_button = Button(tr("報告"), ButtonKind.GHOST, "open")
+            self.report_button.clicked.connect(self._open_report)
+            row.addWidget(self.report_button)
         if self.kind == "sanger":
             self.open_folder_button = Button(tr("開啟資料夾"), ButtonKind.SECONDARY)
             self.open_file_button: Button | None = Button(tr("開啟結果檔"), ButtonKind.PRIMARY)
@@ -1727,6 +1716,8 @@ class ResultsView(QWidget):
         self._set_notes(report.warnings, notes)
         has_result = counts[SampleStatus.OK] > 0
         self.open_folder_button.setEnabled(has_result)
+        if self.report_button is not None:
+            self.report_button.setVisible(report.report_html is not None)
         self._set_path(report.result_dir, no_result=not has_result)
         self.body.setCurrentWidget(self.panel)
         self._show_page(PAGE_REPORT, BAR_REPORT)
@@ -1889,6 +1880,11 @@ class ResultsView(QWidget):
             self.open_log_requested.emit()
         elif action == "open" and outcome.result_file is not None:
             self._open(outcome.result_file)
+
+    def _open_report(self) -> None:
+        report = self._report
+        if isinstance(report, AnalysisReport) and report.report_html is not None:
+            self._open(report.report_html)
 
     def _open_result_file(self) -> None:
         report = self._report

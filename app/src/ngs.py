@@ -8,6 +8,7 @@ import copy
 import ctypes
 import dataclasses
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 import json
 import os
@@ -155,11 +156,12 @@ OUTPUT_FOLDERS = (
     "I_sorted_blasts",
 )
 
-# 全部樣本跑完後寫在輸出資料夾根目錄的跨樣本彙整檔 (內容見 src/summary.py);
-# 開始分析時與步驟資料夾一起清掉, 避免上一次的彙整被當成這一次的
+# 全部樣本跑完後寫在輸出資料夾根目錄的跨樣本彙整檔 (內容見 src/summary.py) 與報告 (src/report.py);
+# 開始分析時與步驟資料夾一起清掉, 避免上一次的彙整與報告被當成這一次的
 SUMMARY_XLSX = "summary.xlsx"
 SUMMARY_CSV = "summary_long.csv"
-SUMMARY_FILES = (SUMMARY_XLSX, SUMMARY_CSV)
+REPORT_HTML = "report.html"
+SUMMARY_FILES = (SUMMARY_XLSX, SUMMARY_CSV, REPORT_HTML)
 
 # 各步驟的名稱 (N_ 標記, 顯示時用 tr()), 順序與 OUTPUT_FOLDERS 一一對應
 _STEP_LABELS = (
@@ -314,6 +316,8 @@ class AnalysisReport:
     # 跨樣本彙整檔 (NGSRun.run 寫出); 沒有產生時為 None, 原因寫在 warnings
     summary_xlsx: Path | None = None
     summary_csv: Path | None = None
+    # 報告 (彙整成功後寫出); 沒有產生時為 None, 原因寫在 warnings
+    report_html: Path | None = None
 
     @property
     def all_ok(self) -> bool:
@@ -1405,11 +1409,14 @@ class NGSRun:
     ) -> AnalysisReport:
         """執行分析 (耗時, 介面應在背景執行緒呼叫); cancel 被 set 時丟出 TaskCancelled
 
-        全部樣本跑完後寫一次跨樣本彙整 (src/summary.py)。彙整失敗不影響已寫好的各樣本結果:
-        完整錯誤記 log, 總結的注意事項明講「彙整表沒有產生」與原因。
+        全部樣本跑完後寫一次跨樣本彙整 (src/summary.py), 彙整成功再寫報告 (src/report.py)。
+        彙整或報告失敗不影響已寫好的各樣本結果: 完整錯誤記 log, 總結的注意事項明講
+        「彙整表沒有產生」或「報告沒有產生」與原因。
         """
+        started_at = datetime.now()
         result = self.processor.run_analysis(self.samples, report, cancel)
-        # 延後 import: summary 模組要用本模組的常數與資料結構, 放在模組層級會循環 import
+        # 延後 import: summary、report 模組要用本模組的常數與資料結構, 放在模組層級會循環 import
+        from src.report import write_ngs_report
         from src.summary import write_ngs_summary
 
         try:
@@ -1421,13 +1428,24 @@ class NGSRun:
                 warnings=(
                     *result.warnings,
                     tr("彙整表沒有產生：{error}", error=describe_error(e)),
+                    # 報告取自彙整的資料, 一起沒有產生: 明講, 不讓使用者以為報告還在
+                    tr("報告沒有產生：彙整表沒有產生"),
                 ),
             )
+        # 報告用彙整算好的同一份資料; 報告失敗只是少一個檔, 彙整與各樣本結果照常
+        report_html: Path | None = None
+        report_warnings: tuple[str, ...] = ()
+        try:
+            report_html = write_ngs_report(files.data, self.outputs_dir, started_at)
+        except Exception as e:
+            logger.exception(tr("報告沒有產生：{path}", path=self.outputs_dir))
+            report_warnings = (tr("報告沒有產生：{error}", error=describe_error(e)),)
         return dataclasses.replace(
             result,
-            warnings=(*result.warnings, *files.problems),
+            warnings=(*result.warnings, *files.problems, *report_warnings),
             summary_xlsx=files.xlsx,
             summary_csv=files.csv,
+            report_html=report_html,
         )
 
 
