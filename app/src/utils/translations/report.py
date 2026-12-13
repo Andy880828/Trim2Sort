@@ -31,11 +31,11 @@ REPORT: dict[str, str] = {
     "讀數為 0": "0 reads",
     "{sample}：{reason}": "{sample}: {reason}",
     "{sample}：{label}，{reads} 讀數（{percent}）": "{sample}: {label}, {reads} reads ({percent})",
-    "每條是一個樣本，依讀數比例（%）堆疊；全部樣本合計讀數最多的前 {top} 個物種各一個顏色，"
+    "每條是一個樣本，依讀數比例（%）堆疊；各樣本比例加總最高的前 {top} 個物種各一個顏色，"
     "其餘 {other} 個物種併成「其他物種」；N/A、*FILTERED*、*NO HIT* 用灰階或斜線。"
     "資料來源：summary.xlsx 的「{sheet}」。": (
-        "One bar per sample, stacked by share of reads (%). The {top} species with the most reads "
-        "across all samples each have a colour; the other {other} species are combined as "
+        "One bar per sample, stacked by share of reads (%). The {top} species with the highest summed "
+        "share across samples each have a colour; the other {other} species are combined as "
         "“Other species”. N/A, *FILTERED* and *NO HIT* are shown in grey or hatching. "
         "Source: sheet “{sheet}” of summary.xlsx."
     ),

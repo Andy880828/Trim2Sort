@@ -6,6 +6,7 @@
 """
 
 from datetime import datetime
+import html
 from html.parser import HTMLParser
 from itertools import pairwise
 import math
@@ -131,6 +132,19 @@ def test_stacked_bars_account_for_every_read(mixed: summary.Summary) -> None:
             assert segments.get(label, 0) == (row[column] or 0)
 
 
+def test_stack_colours_go_to_species_by_share_not_by_total_reads() -> None:
+    """讀數少的樣本的主要物種也要有顏色: 依各樣本比例加總排, 不是依總讀數 (否則小樣本整條是「其他」)"""
+    reads = (
+        (90_000, 0),  # 大樣本的第一名: 比例 0.9
+        (10_000, 0),  # 大樣本的第二名: 比例 0.1, 總讀數卻比小樣本的第一名多
+        (0, 900),  # 小樣本的第一名: 比例 0.9
+        (None, 100),  # 沒有值當成 0
+    )
+    assert report.share_order(reads, [100_000, 1_000]) == [0, 2, 1, 3]
+    # 沒有結果的樣本 (總讀數 0) 不參與, 也不會除以 0
+    assert report.share_order(reads, [100_000, 0]) == [0, 1, 2, 3]
+
+
 def test_other_species_segment_sums_the_species_beyond_the_top(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -141,11 +155,12 @@ def test_other_species_segment_sums_the_species_beyond_the_top(
     data = run.write().data
     comp = report.composition(data)
     assert comp.other_count == len(data.species) - 1
-    assert comp.segments[0].key == data.species[0]  # 全部樣本合計讀數最多的物種
+    top = data.species.index(comp.segments[0].key)
     other = [segment.key for segment in comp.segments].index(report.OTHER_KEY)
     for column, values in enumerate(comp.values):
         assert values is not None
-        assert values[other] == sum(row[column] or 0 for row in data.species_reads[1:])
+        rest = [row for index, row in enumerate(data.species_reads) if index != top]
+        assert values[other] == sum(row[column] or 0 for row in rest)
     assert tr("其他物種（{count} 個）", count=comp.other_count) in _render(data)
 
 
@@ -233,6 +248,22 @@ def test_long_names_are_shortened_with_the_full_name_kept() -> None:
     page = _render(data)
     for name in data.sample_names:
         assert f"<title>{name}</title>" in page  # 被省略的名稱完整留在 title
+
+
+def test_slanted_sample_names_stay_inside_the_chart() -> None:
+    """斜放的樣本名不可超出圖的左緣 (實測: 12 個長名稱的樣本, 第一條的名稱被截掉前半)"""
+    data = _synthetic(samples=12, species=20, long_names=True)
+    svg = report.stacked_chart(data)
+    slanted = re.findall(
+        r'<text transform="translate\(([\d.]+),[\d.]+\) rotate\(-45\)"[^>]*>'
+        r"<title>[^<]*</title>([^<]*)</text>",
+        svg,
+    )
+    assert len(slanted) == 12
+    for anchor, shown in slanted:
+        left = float(anchor) - report.text_width(html.unescape(shown)) * report._SLANT_COS
+        assert left >= 0, (shown, left)
+    assert any(shown.endswith("…") for _, shown in slanted)
 
 
 def test_many_samples_switch_to_horizontal_bars() -> None:

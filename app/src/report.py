@@ -66,7 +66,7 @@ SPECIES_COLORS = (
     "#88CCEE",
     "#AA4499",
 )
-# 堆疊圖各自一個顏色的物種數 (全部樣本合計讀數最多的前 N 個); 色盤有幾色就是幾個, 不循環用色
+# 堆疊圖各自一個顏色的物種數 (各樣本讀數比例加總最高的前 N 個, 見 share_order); 色盤有幾色就是幾個, 不循環用色
 STACK_TOP_SPECIES = len(SPECIES_COLORS)
 # 樣本數達到這個值時, 堆疊圖改成橫向長條 (每列一個樣本, 圖自動變高)
 HORIZONTAL_FROM = 30
@@ -92,7 +92,10 @@ _PRESENT_FILL = "#3A3A3A"
 # 圖的版面 (SVG 使用者單位, 約等於 CSS px)
 _WIDTH = 760
 _FONT = 11
-_LEGEND_W = 230
+_LEGEND_W = 290
+# 斜 45 度的樣本名: 水平方向佔字長的 cos 45°; 與圖左緣至少留這麼多
+_SLANT_COS = 0.7072
+_SLANT_MARGIN = 2.0
 _ELLIPSIS = "…"
 
 # ---------- 文字 (N_ 標記, 顯示時 tr()) ----------
@@ -221,27 +224,48 @@ class Composition:
 OTHER_KEY = "__other__"
 
 
+def share_order(
+    species_reads: Sequence[Sequence[int | None]], sample_totals: Sequence[int]
+) -> list[int]:
+    """物種列的索引, 依「各樣本讀數比例的加總」由大到小; 相同時維持原順序 (寬表的總讀數順序)
+
+    堆疊圖畫的是比例, 所以每個樣本的份量相同。若改依總讀數取前幾名, 讀數多的樣本會決定全部的顏色,
+    讀數少的樣本整條變成「其他物種」(實測: 3CH 1.4 萬條與兩個十幾萬條的樣本放在一起時)。
+    """
+
+    def share(index: int) -> float:
+        row = species_reads[index]
+        return sum((row[c] or 0) / total for c, total in enumerate(sample_totals) if total > 0)
+
+    return sorted(range(len(species_reads)), key=share, reverse=True)
+
+
 def composition(data: Summary, prefix: str = "f1") -> Composition:
-    """全部樣本合計讀數最多的前 STACK_TOP_SPECIES 個物種各一段, 其餘併成「其他物種」;
+    """各樣本讀數比例加總最高的前 STACK_TOP_SPECIES 個物種各一段 (share_order), 其餘併成「其他物種」;
     合計列 (N/A、*FILTERED*、*NO HIT*, 以及其他帶讀數的 Stat) 各一段
 
-    寬表的物種已依全部樣本總讀數排序 (species_by_sample), 這裡直接取前幾個。每個樣本各段加總 =
-    寬表該欄加總 = 該樣本總讀數。整批都沒有讀數的段不畫 (也不進圖例)。
+    每個樣本各段加總 = 寬表該欄加總 = 該樣本總讀數。整批都沒有讀數的段不畫 (也不進圖例)。
     """
-    top = data.species[:STACK_TOP_SPECIES]
-    rest = range(len(top), len(data.species))
+    sample_totals = [
+        0
+        if sample.table is None
+        else sum(row[column] or 0 for row in data.species_reads)
+        + sum(row[column] or 0 for _, row in data.totals)
+        for column, sample in enumerate(data.samples)
+    ]
+    order = share_order(data.species_reads, sample_totals)
+    top = order[:STACK_TOP_SPECIES]
+    rest = order[STACK_TOP_SPECIES:]
     styles = {
         UNNAMED_LABEL: f"{_UNNAMED_FILL}",
         STAT_FILTERED: f"url(#{prefix}-hatch)",
         STAT_NO_HIT: _NO_HIT_FILL,
     }
     candidates: list[tuple[Segment, list[int | None]]] = []
-    for index, name in enumerate(top):
+    for color, index in zip(SPECIES_COLORS, top, strict=False):
+        name = data.species[index]
         candidates.append(
-            (
-                Segment(name, _species_label(name, data), SPECIES_COLORS[index]),
-                list(data.species_reads[index]),
-            )
+            (Segment(name, _species_label(name, data), color), list(data.species_reads[index]))
         )
     other: list[int | None] = []
     for column in range(len(data.samples)):
@@ -340,10 +364,12 @@ def stacked_chart(data: Summary) -> str:
                     f"{_title(name)}{_esc(name)}</text>"
                 )
             else:
+                # 斜放的字往左下延伸: 靠左的幾條能用的長度較短, 否則會超出圖的左緣被截掉
+                room = min(label_max, (cx + 4 - _SLANT_MARGIN) / _SLANT_COS)
                 body.append(
                     f'<text transform="translate({cx + 4:.1f},{base - 4:.1f}) rotate(-45)" '
-                    f'text-anchor="end" fill="{_INK}">'
-                    f"{_title(name)}{_esc(fit_text(name, label_max))}</text>"
+                    f'text-anchor="end" fill="{_INK}"{_data(room=round(room, 1))}>'
+                    f"{_title(name)}{_esc(fit_text(name, room))}</text>"
                 )
         height = top + plot_h + label_h + 8
     legend, legend_h = _legend(entries, legend_x, 8, _LEGEND_W - 12)
@@ -911,7 +937,7 @@ def render_report(data: Summary, context: ReportContext) -> str:
     if has_result:
         comp = composition(data)
         caption = tr(
-            "每條是一個樣本，依讀數比例（%）堆疊；全部樣本合計讀數最多的前 {top} 個物種各一個顏色，"
+            "每條是一個樣本，依讀數比例（%）堆疊；各樣本比例加總最高的前 {top} 個物種各一個顏色，"
             "其餘 {other} 個物種併成「其他物種」；N/A、*FILTERED*、*NO HIT* 用灰階或斜線。"
             "資料來源：summary.xlsx 的「{sheet}」。",
             top=min(STACK_TOP_SPECIES, len(data.species)),
