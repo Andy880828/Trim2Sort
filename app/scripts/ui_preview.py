@@ -630,6 +630,9 @@ DB_TABLE = (
     ("LiaoLab2", "1544531", "Rhinogobius leavelli"),
     ("LiaoLab3", "63458", "Rhinogobius maculafasciatus"),
     ("LiaoLab4", "241458", "Hemimyzon formosanus"),
+    ("LiaoLab5", "414585", "Tachysurus brevianalis"),
+    ("LiaoLab6", "143401", "Cobitis sinensis"),
+    ("LiaoLab7", "414586", "Tachysurus adiposalis"),
 )
 
 

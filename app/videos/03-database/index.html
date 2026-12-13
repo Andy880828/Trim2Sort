@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="lib/gsap.min.js"></script>
+    <link rel="stylesheet" href="lib/theme.css" />
+  </head>
+  <body>
+    <!-- 影片三: 建立與合併資料庫 (87.4 秒, 30 fps)。分鏡與字幕出處見 ../storyboards.md 的影片三一節。
+         場景依序疊放 (z-index 遞增), 每個場景的 data-duration = 到下一個場景開始的時間 + 0.4 秒。 -->
+    <div id="root" data-composition-id="main" data-start="0" data-duration="87.4" data-width="1920" data-height="1080" data-fps="30">
+      <section id="s-title" class="clip scene" data-start="0"    data-duration="3.2"  data-track-index="0"  style="z-index:1"></section>
+      <section id="s-1"     class="clip scene" data-start="2.8"  data-duration="14.99" data-track-index="1"  style="z-index:2"></section>
+      <section id="s-2"     class="clip scene" data-start="17.4" data-duration="8.2"  data-track-index="2"  style="z-index:3"></section>
+      <section id="s-3"     class="clip scene" data-start="25.2" data-duration="8.4"  data-track-index="3"  style="z-index:4"></section>
+      <section id="s-4"     class="clip scene" data-start="33.2" data-duration="11.6" data-track-index="4"  style="z-index:5"></section>
+      <section id="s-5"     class="clip scene" data-start="44.4" data-duration="11.2" data-track-index="5"  style="z-index:6"></section>
+      <section id="s-6"     class="clip scene" data-start="55.2" data-duration="4.9"  data-track-index="6"  style="z-index:7"></section>
+      <section id="s-7"     class="clip scene" data-start="59.7" data-duration="4.7"  data-track-index="7"  style="z-index:8"></section>
+      <section id="s-8"     class="clip scene" data-start="64.0" data-duration="8.3"  data-track-index="8"  style="z-index:9"></section>
+      <section id="s-9"     class="clip scene" data-start="71.9" data-duration="11.5" data-track-index="9"  style="z-index:10"></section>
+      <section id="s-end"   class="clip scene" data-start="83.0" data-duration="4.4"  data-track-index="10" style="z-index:11"></section>
+      <section id="s-caps-top" class="clip scene" data-start="0" data-duration="87.4" data-track-index="12" style="z-index:51"></section>
+      <section id="s-caps"  class="clip scene" data-start="0"    data-duration="87.4" data-track-index="11" style="z-index:50"></section>
+    </div>
+    <script src="lib/components.js"></script>
+    <script>
+      const { P, R } = T2S;               // 座標都在「縮成 1200x720 的預覽圖」上量
+      const $ = (id) => document.getElementById(id);
+      const tl = gsap.timeline({ paused: true });
+
+      T2S.card(tl, $("s-title"), { t: 0, dur: 2.9, fadeOut: "text", first: true, kicker: "TRIM2SORT 示範", title: "建立與合併資料庫", sub: "BLAST 要比對的參考序列" });
+
+      // 1. db-empty: 要準備的三樣
+      const s1 = T2S.shot(tl, $("s-1"), { t: 2.8, dur: 14.99, src: "shots/db-empty.png" });
+      s1.box({ at: 3.7, ...R(300, 170, 1153, 507), until: 6.7 });
+      s1.camera(6.8, { fx: P(727, 260)[0], fy: P(727, 260)[1], zoom: 1.35, dur: 0.9 });
+      s1.box({ at: 7.8, ...R(300, 172, 1153, 242), until: 10.3 });
+      s1.box({ at: 10.9, ...R(300, 244, 1153, 312), until: 13.7 });
+      s1.camera(13.8, { fx: P(727, 430)[0], fy: P(727, 430)[1], zoom: 1.35, dur: 0.9 });
+      s1.box({ at: 14.8, ...R(300, 436, 1153, 506) });
+
+      // 2. db-unmapped: 查不到 taxid
+      const s2 = T2S.shot(tl, $("s-2"), { t: 17.4, dur: 8.2, src: "shots/db-unmapped.png" });
+      s2.box({ at: 18.2, ...R(300, 172, 1153, 510), until: 21.2 });
+      s2.camera(21.3, { fx: P(727, 340)[0], fy: P(727, 340)[1], zoom: 1.35, dur: 0.9 });
+      s2.box({ at: 22.3, ...R(370, 268, 1130, 495) });
+
+      // 3. db-ready-table: 序列對照表與反查學名
+      const s3 = T2S.shot(tl, $("s-3"), { t: 25.2, dur: 8.4, src: "shots/db-ready-table.png" });
+      s3.start({ fx: 0.5, fy: 0.5, zoom: 1 });
+      s3.camera(25.4, { fx: P(727, 230)[0], fy: P(727, 230)[1], zoom: 1.35, dur: 0.9 });
+      s3.box({ at: 26.4, ...R(300, 128, 1153, 503), until: 29.4 });
+      s3.box({ at: 29.9, ...R(870, 222, 1132, 487) });
+
+      // 4. db-ready: 名稱與輸出位置 -> 將要做什麼 -> 開始建庫
+      const s4 = T2S.shot(tl, $("s-4"), { t: 33.2, dur: 11.6, src: "shots/db-ready.png" });
+      s4.box({ at: 34.0, ...R(300, 257, 1153, 397), until: 37.2 });
+      s4.camera(37.3, { fx: P(727, 540)[0], fy: P(727, 540)[1], zoom: 1.3, dur: 0.9 });
+      s4.box({ at: 38.4, ...R(300, 452, 1153, 628), until: 41.0 });
+      s4.camera(41.3, { fx: 0.5, fy: 0.5, zoom: 1, dur: 0.9 });
+      s4.box({ at: 42.4, ...R(1004, 664, 1153, 708), until: 44.3 });
+      s4.cursor({ at: 42.6, from: [0.7, 0.6], to: P(1079, 686), dur: 1.0, zoom: 1, click: 0.4 });
+
+      // 5. db-running: 四個步驟
+      const s5 = T2S.shot(tl, $("s-5"), { t: 44.4, dur: 11.2, src: "shots/db-running.png" });
+      s5.start({ fx: P(727, 160)[0], fy: P(727, 160)[1], zoom: 1.3 });
+      s5.box({ at: 45.6, ...R(300, 81, 1153, 232), until: 48.3 });
+      s5.box({ at: 48.9, ...R(305, 140, 380, 212), until: 51.6 });
+      s5.box({ at: 52.2, ...R(560, 140, 1140, 212) });
+
+      // 6. db-done
+      const s6 = T2S.shot(tl, $("s-6"), { t: 55.2, dur: 4.9, src: "shots/db-done.png" });
+      s6.box({ at: 56.1, ...R(300, 113, 1153, 466), until: 59.4 });
+
+      // 7. db-merge-empty
+      const s7 = T2S.shot(tl, $("s-7"), { t: 59.7, dur: 4.7, src: "shots/db-merge-empty.png" });
+      s7.box({ at: 60.5, ...R(300, 80, 545, 118), until: 62.2 });
+      s7.box({ at: 62.4, ...R(300, 172, 1153, 312) });
+
+      // 8. db-merge-ready
+      const s8 = T2S.shot(tl, $("s-8"), { t: 64.0, dur: 8.3, src: "shots/db-merge-ready.png" });
+      s8.box({ at: 64.8, ...R(300, 452, 1153, 628), until: 68.2 });
+      s8.box({ at: 68.8, ...R(300, 512, 1153, 570) });
+
+      // 9. db-merge-done
+      const s9 = T2S.shot(tl, $("s-9"), { t: 71.9, dur: 11.5, src: "shots/db-merge-done.png" });
+      s9.box({ at: 73.1, ...R(300, 113, 1153, 466), until: 76.2 });
+      s9.camera(76.4, { fx: P(570, 520)[0], fy: P(570, 520)[1], zoom: 1.4, dur: 0.9 });
+      s9.box({ at: 79.8, ...R(300, 536, 850, 566) });
+
+      T2S.captions(tl, $("s-caps"), [
+        { at: 3.4,  dur: 3.4, text: "三樣都要自己準備\n程式不代為下載" },
+        { at: 6.9,  dur: 3.4, text: "序列 FASTA 的標頭\n以 accession 開頭" },
+        { at: 10.4, dur: 3.5, text: "accession2taxid\n用來查每條序列的 taxid" },
+        { at: 14.0, dur: 3.3, text: "taxdb：BLAST 用它\n把 taxid 轉成學名" },
+        { at: 18.0, dur: 3.3, text: "自己加的序列\n沒有 accession" },
+        { at: 21.5, dur: 3.6, text: "查不到 taxid 的序列\n會全部列出並拒絕建庫" },
+        { at: 25.8, dur: 3.6, text: "改用序列對照表\n兩欄：序列編號、taxid", top: true },
+        { at: 29.6, dur: 3.6, text: "畫面列出反查的學名\n請自行核對有沒有填錯", top: true },
+        { at: 33.8, dur: 3.6, text: "名稱用英數字、底線、連字號\n輸出資料夾路徑不能有中文" },
+        { at: 37.5, dur: 3.6, text: "開始前先列出將要做什麼\n序列數、taxid 數與磁碟空間", top: true },
+        { at: 41.3, dur: 3.0, text: "確認後再按\n「開始建庫」", top: true },
+        { at: 45.0, dur: 3.3, text: "建庫分四個步驟\n進度列顯示目前是哪一步" },
+        { at: 48.4, dur: 3.3, text: "1 對應 taxid：查出每條\n序列的 taxid" },
+        { at: 51.8, dur: 3.3, text: "整理標頭後建庫\n再放進輸出資料夾" },
+        { at: 55.8, dur: 3.8, text: "完成後列出序列數與紀錄檔\n可以直接開啟輸出資料夾" },
+        { at: 60.3, dur: 3.6, text: "臨時要加的序列\n先建小庫，再與主庫合併" },
+        { at: 64.6, dur: 3.6, text: "「將要做什麼」會寫出\n要複製的檔案與容量", top: true },
+        { at: 68.4, dur: 3.4, text: "不在輸出資料夾的來源\n會整個複製進來", top: true },
+        { at: 72.5, dur: 3.8, text: "合併不重建，來源不改動\n只產生 .nal 別名檔與紀錄檔", top: true },
+        { at: 76.4, dur: 3.0, text: "在 NGS 頁選這個資料夾" },
+        { at: 79.5, dur: 3.4, text: "資料庫選單會出現\n「(Combined) 名稱」", top: true },
+      ], $("s-caps-top"));
+
+      T2S.card(tl, $("s-end"), { t: 83.0, dur: 4.4, fadeOut: false, kicker: "TRIM2SORT 示範", title: "需要時隨時查看說明", sub: "各區塊標題旁的「?」可以點開" });
+
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

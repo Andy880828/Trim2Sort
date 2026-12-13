@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="lib/gsap.min.js"></script>
+    <link rel="stylesheet" href="lib/theme.css" />
+    <style>
+      /* 輸出表場景 (第 4 幕) 的樣式: 唯一在影片內自寫的畫面, 配色與字級沿用 theme.css 的變數 */
+      .xl .head { position: absolute; left: 80px; top: 64px; width: 1760px; display: flex; align-items: baseline; justify-content: space-between; }
+      .xl .head h2 { font-size: 44px; font-weight: 700; color: var(--ink); }
+      .xl .head p { font-size: 24px; color: var(--faint); }
+      .xl table { position: absolute; left: 80px; top: 170px; width: 1760px; border-collapse: collapse; background: var(--panel);
+        border: 2px solid var(--raised); font-variant-numeric: tabular-nums; }
+      .xl th, .xl td { height: 52px; padding: 0 12px; white-space: nowrap; border-bottom: 1px solid var(--raised); font-size: 23px; color: var(--ink); text-align: left; }
+      .xl th { background: var(--raised); color: var(--muted); font-family: Consolas, monospace; font-size: 19px; font-weight: 700; }
+      .xl td.num { text-align: right; font-family: Consolas, monospace; font-size: 22px; }
+      .xl td.mono { font-family: Consolas, monospace; font-size: 22px; }
+      .xl td.sci { font-style: italic; }
+      .xl tr.gap td { height: 40px; text-align: center; color: var(--faint); font-size: 26px; border-bottom: 1px solid var(--raised); background: var(--bg); }
+    </style>
+  </head>
+  <body>
+    <!-- 影片二: 結果判讀 (80.8 秒, 30 fps)。分鏡與字幕出處見 ../storyboards.md; 由 ../run.mjs 暫存後執行。
+         場景依序疊放, 每個場景的 data-duration = 到下一個場景開始的時間 + 0.4 秒。 -->
+    <div id="root" data-composition-id="main" data-start="0" data-duration="80.8" data-width="1920" data-height="1080" data-fps="30">
+      <section id="s-title" class="clip scene" data-start="0"    data-duration="3.2"  data-track-index="0" style="z-index:1"></section>
+      <section id="s-1"     class="clip scene" data-start="2.8"  data-duration="29.0" data-track-index="1" style="z-index:2"></section>
+      <section id="s-2"     class="clip scene" data-start="31.4" data-duration="5.0"  data-track-index="2" style="z-index:3"></section>
+      <section id="s-3"     class="clip scene" data-start="36.0" data-duration="8.4"  data-track-index="3" style="z-index:4"></section>
+      <section id="s-4"     class="clip scene xl" data-start="44.0" data-duration="32.8" data-track-index="4" style="z-index:5"></section>
+      <section id="s-end"   class="clip scene" data-start="76.4" data-duration="4.4"  data-track-index="5" style="z-index:6"></section>
+      <section id="s-caps-top" class="clip scene" data-start="0" data-duration="80.8" data-track-index="7" style="z-index:51"></section>
+      <section id="s-caps"  class="clip scene" data-start="0"    data-duration="80.8" data-track-index="6" style="z-index:50"></section>
+    </div>
+    <script src="lib/components.js"></script>
+    <script>
+      const { P, R } = T2S;               // 座標都在「縮成 1200x720 的預覽圖」上量 (見 components.js)
+      const $ = (id) => document.getElementById(id);
+      const tl = gsap.timeline({ paused: true });
+
+      // 標題卡
+      T2S.card(tl, $("s-title"), { t: 0, dur: 2.9, fadeOut: "text", first: true, kicker: "TRIM2SORT 示範", title: "結果判讀", sub: "結果頁與結果檔的每一欄" });
+
+      // 1. results-ngs-all-ok: 摘要 -> 表格 -> 逐欄
+      const s1 = T2S.shot(tl, $("s-1"), { t: 2.8, dur: 29.0, src: "shots/results-ngs-all-ok.png" });
+      s1.box({ at: 3.6, ...R(298, 78, 505, 106), until: 6.4 });
+      s1.box({ at: 7.1, ...R(300, 118, 1155, 562), until: 10.0 });
+      s1.camera(10.2, { fx: P(600, 250)[0], fy: P(600, 250)[1], zoom: 1.6, dur: 1.0 });
+      s1.box({ at: 11.4, ...R(560, 125, 640, 365), until: 14.0 });
+      s1.camera(14.1, { fx: P(700, 250)[0], fy: P(700, 250)[1], zoom: 1.6, dur: 0.9 });
+      s1.box({ at: 15.2, ...R(650, 125, 745, 365), until: 21.6 });
+      s1.camera(22.2, { fx: P(900, 250)[0], fy: P(900, 250)[1], zoom: 1.5, dur: 1.0 });
+      s1.box({ at: 23.3, ...R(758, 165, 1010, 365), until: 25.8 });
+      s1.camera(26.4, { fx: P(1060, 250)[0], fy: P(1060, 250)[1], zoom: 1.6, dur: 1.0 });
+      s1.box({ at: 27.6, ...R(1018, 125, 1095, 365) });
+
+      // 2. help-results-ngs-table: 說明卡片 (逐字與 help_cards.py 的 results-ngs-table 相同)
+      const s2 = T2S.shot(tl, $("s-2"), { t: 31.4, dur: 5.0, src: "shots/help-results-ngs-table.png" });
+      s2.camera(31.9, { fx: P(525, 215)[0], fy: P(525, 215)[1], zoom: 1.5, dur: 1.0 });
+      s2.box({ at: 33.1, ...R(302, 112, 750, 312), until: 35.6 });
+
+      // 3. results-ngs-partial: 失敗與沒有結果的列
+      const s3 = T2S.shot(tl, $("s-3"), { t: 36.0, dur: 8.4, src: "shots/results-ngs-partial.png" });
+      s3.box({ at: 36.8, ...R(300, 188, 1155, 265), until: 40.0 });
+      s3.camera(40.1, { fx: P(900, 210)[0], fy: P(900, 210)[1], zoom: 1.6, dur: 1.0 });
+      s3.box({ at: 41.3, ...R(1103, 192, 1140, 226) });
+
+      // 4. 輸出表 (3CH 樣本的真實輸出, 3CH_zh_added.xlsx; 欄名與數值照 xlsx, 只節錄列與欄)
+      const XL_COLS = ["OTU", "Identity", "Coverage", "Scientific_name", "Stat", "Reads", "Ratio", "Accession_number", "Family", "Family_cn", "Scientific_name_cn"];
+      const XL_KIND = ["mono", "num", "num", "sci", "mono", "num", "num", "mono", "", "", ""];   // 單元格樣式
+      const XL_ROWS = [   // 取自資料列序號 (不含表頭, 從 0 起) 0、1、2 / 8 至 12 / 68, 其間以 ⋮ 表示略過
+        ["Zotu1", 99.408, 100, "Gymnothorax favagineus", null, 1541, 0.1056130491398807, "MW133236", "Muraenidae", "鯙科", "大斑裸胸鯙"],
+        ["Zotu1", 99.408, 100, "Gymnothorax isingteena", "*DUPE*", null, null, "LC020878", "Muraenidae", "鯙科", "魔斑裸胸鯙"],
+        ["Zotu2", 99.432, 100, "Acrossocheilus wuyiensis", null, 1417, 0.09711465972174628, "KY131977", "Cyprinidae", "鯉科", "厚唇光唇魚"],
+        "gap",
+        ["Zotu7", 98.83, 100, "Homo sapiens", null, 547, 0.03748886299773833, "OQ731991", null, null, null],
+        ["Zotu8", 99.457, 98, "Anas platyrhynchos", null, 546, 0.03742032759920499, "MK770342", null, null, null],
+        ["Zotu8", 96.277, 100, "Spatula clypeata", "*FILTERED*", null, null, "NC_028346", null, null, null],
+        ["Zotu9", 100, 100, "Oreochromis sp. KM-2006", null, 446, 0.03056678774587074, "AP009126", "Cichlidae", "麗魚科", null],
+        ["Zotu9", 100, 100, "Oreochromis niloticus", "*DUPE*", null, null, "GU370126", "Cichlidae", "麗魚科", "尼羅口孵非鯽"],
+        "gap",
+        ["Zotu45", null, null, null, "*NO HIT*", 59, 0.004043588513467206, null, null, null, null],
+      ];
+      const fmt = (v, c) => v == null ? "" : (c === 6 ? v.toFixed(6) : String(v));   // Ratio 在 xlsx 存完整精度, 畫面顯示到小數 6 位
+      const xl = $("s-4");
+      const head = document.createElement("div"); head.className = "head";
+      head.innerHTML = "<h2>3CH 樣本的結果檔（節錄）</h2><p>3CH_zh_added.xlsx 的 11 欄、9 列；Ratio 顯示到小數 6 位</p>";
+      xl.append(head);
+      const tbl = document.createElement("table");
+      let h = "<tr>" + XL_COLS.map((n, c) => `<th class="c${c}">${n}</th>`).join("") + "</tr>";
+      let rowIdx = 0; const rowIds = [];
+      XL_ROWS.forEach((r) => {
+        if (r === "gap") { h += `<tr class="gap"><td colspan="11">⋮</td></tr>`; rowIds.push(null); return; }
+        h += `<tr class="r${rowIdx}">` + r.map((v, c) => `<td class="c${c} ${XL_KIND[c]}">${fmt(v, c)}</td>`).join("") + "</tr>";
+        rowIds.push(rowIdx++);
+      });
+      tbl.innerHTML = h; xl.append(tbl);
+      tbl.setAttribute("data-layout-allow-overflow", "");
+      // r0..r8 = 資料列 (Zotu1 代表, Zotu1 DUPE, Zotu2, Homo, Anas, Spatula FILTERED, Oreo sp., Oreo DUPE, NO HIT)
+      tl.fromTo(xl, { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "power2.out" }, 44.0);
+      const ON = "rgba(255,214,10,0.20)", OFF = "rgba(255,214,10,0)";
+      const hl = (sel, on, off) => {
+        const els = xl.querySelectorAll(sel);
+        tl.set(els, { backgroundColor: OFF }, 0);
+        tl.to(els, { backgroundColor: ON, duration: 0.35, ease: "power2.out" }, on);
+        tl.to(els, { backgroundColor: OFF, duration: 0.3, ease: "power2.in" }, off);
+      };
+      const col = (...cs) => cs.map((c) => `.c${c}`).join(",");
+      hl("th", 45.0, 47.6);                                   // a. 表頭
+      hl(col(1), 48.6, 51.4);                                 // b. Identity
+      hl(col(6), 52.2, 55.0);                                 // c. Ratio
+      hl(".r0 td", 55.8, 58.6);                               // d. Stat 空白 = 代表列
+      hl(".r1 td", 59.4, 62.4);                               // e. *DUPE*
+      hl(".r5 td", 63.2, 65.9);                               // f. *FILTERED*
+      hl(".r8 td", 66.5, 69.2);                               //    *NO HIT*
+      hl(".r0 .c9, .r0 .c10, .r1 .c9, .r1 .c10, .r2 .c9, .r2 .c10", 69.8, 72.8);   // g. 在表裡
+      hl(".r6 .c9, .r6 .c10, .r3 .c8, .r3 .c9, .r3 .c10", 73.4, 76.4);              // h. 由屬名補科 / 全部空白
+
+      // 字幕 (一次一組, 每行 <= 16 字, 每則 >= 3 秒; 出處見 ../storyboards.md)
+      T2S.captions(tl, $("s-caps"), [
+        { at: 3.4,  dur: 3.3, text: "上方列出樣本數\n與各狀態的數目" },
+        { at: 6.9,  dur: 3.3, text: "每列是一個樣本\n欄位由左向右依序看" },
+        { at: 10.6, dur: 3.4, text: "讀數是結果檔 Reads 欄\n的總和" },
+        { at: 14.6, dur: 3.3, text: "OTU 是不重複的\nZOTU 數" },
+        { at: 18.2, dur: 3.4, text: "物種是代表列的不同學名數\n不含 N/A" },
+        { at: 22.4, dur: 3.4, text: "百分比的分母\n是該樣本的總讀數" },
+        { at: 26.8, dur: 4.0, text: "NO HIT 是 BLAST\n沒有任何比對的讀數比例" },
+        { at: 32.0, dur: 3.5, text: "說明卡片寫了這些算法\n「—」代表沒有算，不是 0", top: true },
+        { at: 36.6, dur: 3.4, text: "失敗與沒有結果的樣本\n直接寫出原因" },
+        { at: 40.3, dur: 3.4, text: "失敗列的按鈕是「看 Log」\n其餘樣本照常列出" },
+        { at: 44.6, dur: 3.3, text: "每個樣本一個 xlsx\n有對照表時另有中文名版本" },
+        { at: 48.2, dur: 3.3, text: "Identity 是與資料庫序列\n的相似度" },
+        { at: 51.8, dur: 3.3, text: "Ratio 是佔總讀數的比例\nZotu1 是 0.105613" },
+        { at: 55.4, dur: 3.3, text: "Stat 空白為代表列\nIdentity 達 97%" },
+        { at: 59.0, dur: 3.5, text: "*DUPE* 是另一物種\n也達 97%，兩者無法區分" },
+        { at: 62.8, dur: 3.1, text: "未達 97% 的是\n*FILTERED*" },
+        { at: 66.1, dur: 3.1, text: "沒有任何比對的是\n*NO HIT*" },
+        { at: 69.4, dur: 3.4, text: "物種在對照表裡\n就帶出中文名與科" },
+        { at: 73.0, dur: 3.4, text: "不在表裡由屬名補科\n屬也查不到就全部空白" },
+      ], $("s-caps-top"));
+
+      // 結尾卡
+      T2S.card(tl, $("s-end"), { t: 76.4, dur: 4.4, fadeOut: false, kicker: "TRIM2SORT 示範", title: "下一支：建立與合併資料庫", sub: "BLAST 要比對的參考序列" });
+
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

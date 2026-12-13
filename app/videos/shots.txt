@@ -1,5 +1,4 @@
 # 每行: <影片資料夾> <ui_preview 狀態>。截圖不進 git, 由本清單重新產生 (指令見 storyboards.md)
-# 影片二、三的狀態由各自的製作者補上
 01-ngs-flow ngs-empty
 01-ngs-flow ngs-partial
 01-ngs-flow ngs-ready
@@ -9,3 +8,15 @@
 01-ngs-flow results-ngs-all-ok
 01-ngs-flow help-ngs-samples
 01-ngs-flow help-ngs-flow
+02-results results-ngs-all-ok
+02-results results-ngs-partial
+02-results help-results-ngs-table
+03-database db-empty
+03-database db-unmapped
+03-database db-ready-table
+03-database db-ready
+03-database db-running
+03-database db-done
+03-database db-merge-empty
+03-database db-merge-ready
+03-database db-merge-done

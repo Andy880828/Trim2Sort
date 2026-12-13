@@ -28,6 +28,7 @@
 | `app/static/` | 圖示、標誌、蝦虎圖、Sanger 的 Primer 檔 |
 | `app/dependencies/` | 外部工具清單 `tools.toml`；執行檔啟動時下載，不進 git |
 | `app/logs/` | log、介面記錄、對照表更新的快取；不進 git |
+| `app/videos/` | 示範影片的原始檔（HyperFrames 的 HTML、共用樣板、文稿 `storyboards.md`）；截圖、MP4、`node_modules` 不進 git，製作方式寫在文稿開頭 |
 
 不進 git 的還有 `ref/custom_ref.xlsx` 與 `db-12S/`、`db-CO1/`。
 
@@ -74,9 +75,19 @@
   欄位問題由 `FieldProblem.field` 對到 `StepRow`；輸出資料夾已有同名資料庫（`code="exists"`）是唯一會跳確認框的情形，同意才以 `allow_overwrite=True` 重新檢查。
   介面不傳 `allow_unmapped`（只給命令列）；`run()` 丟出 `unmapped` 時回到設定頁，完整清單寫在 FASTA 欄位下方。
 - **每格一行說明**：`HINTS` 是唯一來源，欄位沒有檢查結果時顯示在回饋行；有結果就由結果取代。
-- **區塊標題**用 `SectionHeader`，右側 `trailing` 版面留給之後的說明按鈕。
+- **就緒時**把「將要做什麼」捲進視野一次（輸入框還在編輯時延到 `editingFinished`）；取消後底欄持續顯示「已取消」直到使用者改欄位。
 - **導覽**：側邊欄的「主要入口」（`page_base.PRIMARY_MODES`：NGS、資料庫）在分頁項目之後，Sanger 仍是「切換到 …」的次要入口。
 - **蝦虎**：資料庫頁的句子在 `fish_lines.UNREVIEWED_LINES`（使用者還沒審），審過後移進 `LINES`。
+
+## 說明卡片（`ui/help_cards.py`）
+
+區塊標題旁的「?」（`widgets.HelpButton`）點開 `HelpPopup`：標題、內文、0–3 個外部連結。頁面只用編號取用（`SectionHeader(help_id=…)`），文字全部在 `help_cards.CARDS`。
+
+- **內文照程式實際行為寫**：改了流程、參數或欄位，要一起改對應的卡片；卡片裡的數字（97%、至少 8 次、前三筆、品質 30）是抄常數的，沒有自動連動。
+- **內文用「」引用的介面名稱**必須是介面上真的有的字串，英文卡片要逐字含它的英文（`test_ui_help.py` 會擋）。
+- **位置**（`widgets.place_card`）：卡片放在它所解釋的區塊下方，放不下放上方，都放不下才貼著「?」並讓內文捲動；距視窗邊緣至少 `SIZE["help_edge"]`。
+  「?」沒有懸停提示（懸停提示只留「設計決定」列的那幾種）。
+- **連結**只放官方文件或論文的 DOI，常數在 `help_cards.py` 開頭；新增連結要實際請求確認存在。
 
 ## 唯一決定點
 
@@ -92,6 +103,9 @@
 | Sanger 資料庫與 Primer | `sanger.py` 的 `SANGER_DATABASES` |
 | 顏色、字型、間距、尺寸 | `ui/tokens.py`（每個值的用途與對比度寫在該檔） |
 | 蝦虎的台詞 | `ui/fish_lines.py` |
+| 說明卡片的內文與連結 | `ui/help_cards.py` |
+| BLAST 讀不讀得到某個資料庫路徑 | `utils/path_utils.py` 的 `blast_can_read()`（Windows 上路徑含非 ASCII 字元就不行，實測） |
+| 表單到動作列的 Tab 順序 | 各頁的 `setup_tab_order()`，由 `widgets.chain_tab_order()` 串；外殼把頁面與動作列掛好後再呼叫一次 |
 
 **外部工具的查找順序**：GUI 欄位 → 環境變數（`TRIM2SORT_CUTADAPT`、`TRIM2SORT_VSEARCH`、`TRIM2SORT_BLASTN`、`TRIM2SORT_MAKEBLASTDB`）
 → `app/dependencies/`（cutadapt 為 `app/.venv`）→ `PATH`。
@@ -133,7 +147,8 @@
 | `test_launcher.py` | `.bat` 的格式與 `git pull` 位移、`.sh`／`.command` 的換行與執行位元、舊版資料夾轉換 |
 | `test_i18n.py` | 靜態：中文字串都經過 `tr()`／`N_()` 且有翻譯、沒有死翻譯；執行期：英文模式逐一擺出畫面掃描 |
 | `test_ui_docs.py` | 說明視窗：Markdown 轉換、目錄、連結、搜尋、鍵盤、窄視窗；README 沒有失效連結 |
-| `test_ui_*.py` | 外殼、分析頁、結果頁、共用元件；offscreen 平台 |
+| `test_ui_help.py` | 說明卡片：每則都有人用、連結格式、翻譯齊全、引用的介面名稱屬實、卡片不出視窗也不蓋住所解釋的區塊 |
+| `test_ui_*.py` | 外殼、分析頁、資料庫頁、結果頁、共用元件；offscreen 平台 |
 
 依字寬的版面斷言（英文 900×540 不截字、對話框高度）在子行程用真實視窗平台量，offscreen 沒有系統字型。
 

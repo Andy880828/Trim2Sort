@@ -18,7 +18,7 @@ node run.mjs 01-ngs-flow render                         # 輸出 out/01-ngs-flow
 它把 `lib/` 與該影片資料夾複製到 `.stage/<影片>/` 再執行，因為 HyperFrames 以 composition 所在資料夾為專案根，不能用 `../lib`。
 截圖用 `QT_SCALE_FACTOR=4` 配 900×540 視窗，得到 3600×2160（5:3），影片裡以 1800×1080 擺放，推近 2 倍仍是原生解析度。
 
-## 元件與慣例（給影片二、三；範例見 `01-ngs-flow/index.html`）
+## 元件與慣例（範例見 `01-ngs-flow/index.html`）
 
 - 一支影片 = `NN-名稱/index.html` + `shots/*.png`；樣式與元件只用 `lib/theme.css`、`lib/components.js`，不複製、不在影片內另寫元件。新增狀態就在 `shots.txt` 加一行。
 - 結構：根 `<div id="root" data-composition-id="main" data-duration=總秒數 data-fps="30">` 內，每個場景一個 `<section class="clip scene" data-start data-duration data-track-index style="z-index:遞增">`，另有 `s-caps`（字幕層，z-index:50）與 `s-caps-top`（上方字幕層，z-index:51，用不到可省）。
@@ -59,42 +59,41 @@ T2S.captions(tl, $("s-caps"), [{ at: 14.6, dur: 3.4, text: "樣本要成對的 R
 
 與分鏡草稿的差異：不放 Log 面板的鏡頭（`log-open` 狀態的 Log 內容是示意用的假紀錄行）；Primer 與門檻改為「預設組合是 MiFish-U」＋「參數不存檔」（設定對話框的截圖看不到門檻欄位，門檻的說法放在流程的品質、長度兩步）；預讀只描述 README 寫的事實，不寫效果。
 
-## 影片二：結果判讀（目標 70 秒，未做）
+## 影片二：結果判讀（80.8 秒，已完成）
 
-| # | 畫面狀態 | 鏡頭 | 字幕 |
+截圖狀態：`results-ngs-all-ok`、`help-results-ngs-table`、`results-ngs-partial`；第 4 幕是 `index.html` 內以 HTML 畫的輸出表（資料取自 3CH 樣本現行對照表實跑的 `3CH_zh_added.xlsx`，不是 `ui_preview` 狀態，`shots.txt` 無對應行）。
+
+| 秒 | 畫面 | 鏡頭與標示 | 字幕（出處） |
 | --- | --- | --- | --- |
-| 1 | 標題卡 | — | 標題「結果判讀」；副標「每個樣本測到什麼、可信度如何」 |
-| 2 | `results-ngs-all-ok` | 全景 → 推近上方摘要 | 上方是這一批的總結 / 樣本數、耗時、輸出位置 |
-| 3 | `results-ngs-all-ok` | 推近表格的讀數與 ZOTU／物種欄 | 讀數是通過過濾的序列數 / ZOTU 是去噪後的序列型 |
-| 4 | `results-ngs-all-ok` | 平移到主要物種欄 | 主要物種依讀數比例排列 |
-| 5 | `results-ngs-all-ok` | 平移到 NO HIT 欄 | NO HIT 是資料庫裡 / 找不到相近序列的比例 |
-| 6 | `results-ngs-partial` | 全景 → 框線強調失敗列 | 失敗的樣本直接寫出原因 / 其他樣本不受影響 |
-| 7 | `results-ngs-partial` | 游標點失敗列 | 點失敗的樣本可以看 Log |
-| 8 | 輸出表（由 3CH 真實輸出的 xlsx 轉成的表格畫面） | 推近欄位：Identity、Ratio、中文名、科 | 每個樣本一份 Excel / 含相似度、比例與中文名 |
-| 9 | 同上 | 平移到中文名與有效名欄 | 中文名來自對照表 / 查不到的物種會留空 |
-| 10 | 結尾卡 | — | 「下一支：建立與合併資料庫」 |
+| 0–3 | 標題卡 | 結果判讀／結果頁與結果檔的每一欄 | — |
+| 3–10 | `results-ngs-all-ok` | 框摘要列 → 框整張表 | 上方列出樣本數／與各狀態的數目（畫面）<br>每列是一個樣本／欄位由左向右依序看（help `results-ngs-table`） |
+| 10–22 | 同上 | 推近讀數欄 → OTU／物種欄（框住前五列） | 讀數是結果檔 Reads 欄／的總和（help `results-ngs-table`）<br>OTU 是不重複的／ZOTU 數（同）<br>物種是代表列的不同學名數／不含 N/A（同） |
+| 22–31 | 同上 | 推近最多的物種欄 → NO HIT 欄 | 百分比的分母／是該樣本的總讀數（同）<br>NO HIT 是 BLAST／沒有任何比對的讀數比例（同；README「結果頁的數字」） |
+| 31–36 | `help-results-ngs-table` | 推近並框住說明卡片（上方字幕） | 說明卡片寫了這些算法／「—」代表沒有算，不是 0（同） |
+| 36–44 | `results-ngs-partial` | 框失敗與沒有結果兩列 → 推近並框列尾按鈕 | 失敗與沒有結果的樣本／直接寫出原因（README「看結果」表、畫面）<br>失敗列的按鈕是「看 Log」／其餘樣本照常列出（README「看結果」；`results_view.action_of`、`action_text`） |
+| 44–76.4 | 輸出表（HTML） | 表頭 → Identity 欄 → Ratio 欄 → 第一列 → *DUPE* 列 → *FILTERED* 列 → *NO HIT* 列 → 中文名與科（三列）→ Oreochromis sp. 與 Homo sapiens 的空白儲存格；以黃色底色標示 | 每個樣本一個 xlsx／有對照表時另有中文名版本（help `results-ngs-file`）<br>Identity 是與資料庫序列／的相似度（同）<br>Ratio 是佔總讀數的比例／Zotu1 是 0.105613（同；數值取自 xlsx）<br>Stat 空白為代表列／Identity 達 97%（同）<br>\*DUPE\* 是另一物種／也達 97%，兩者無法區分（同）<br>未達 97% 的是／\*FILTERED\*（同）<br>沒有任何比對的是／\*NO HIT\*（同）<br>物種在對照表裡／就帶出中文名與科（help `ngs-settings`）<br>不在表裡由屬名補科／屬也查不到就全部空白（同） |
+| 76.4–80.8 | 片尾卡 | 下一支：建立與合併資料庫／BLAST 要比對的參考序列 | — |
 
-（欄位名稱與意義以結果頁實際表頭與 README「看結果」章節為準；字幕要逐句對照 README 與 `help_cards.py`，草稿字幕未對照過。輸出表的資料用
-`C:\Users\Andy\AppData\Local\Temp\claude\s\045273519933\scratchpad\ngs_win_out\I_sorted_blasts\3CH_zh_added.xlsx` 的前十幾列，畫成與程式同色系的表格，標明「輸出的 Excel（示意）」；
-該表格畫面不是 `ui_preview` 的狀態，要自己產生 PNG 放進 `shots/`，並在 `shots.txt` 註明產生方式。）
+輸出表：標題「3CH 樣本的結果檔（節錄）」，右側註明「3CH_zh_added.xlsx 的 11 欄、9 列；Ratio 顯示到小數 6 位」。取 xlsx 的前 11 欄（OTU 至 Scientific_name_cn；略 Valid_name、Habitat、Distribution），資料列序號（不含表頭、從 0 起）0、1、2、8–12、68，其間以 ⋮ 表示略過。Ratio 在 xlsx 存完整精度（如 0.1056130491398807），畫面四捨五入顯示。
 
-## 影片三：建立與合併資料庫（目標 85 秒，未做）
+與草稿的差異：不放「點失敗的樣本看 Log」的點擊（`log-open` 的 Log 內容是示意用的假紀錄行，且程式的失敗列操作是列尾「看 Log」鈕／雙擊／Enter，只框出按鈕）；讀數、OTU、物種、NO HIT 的說法改以 `results-ngs-table` 卡片為準；沒有「主要物種依讀數比例排列」「可信度」之類草稿字幕；片頭副標改為中性描述；不說任何數字算好或不好。
 
-畫面狀態名稱以 `ui_preview.py --help` 為準（`db-empty`、`db-errors`、`db-ready`、`db-done`、`db-merge-ready`、`db-merge-done`、`help-db-*` 等）。
+## 影片三：建立與合併資料庫（87 秒，已完成）
 
-| # | 畫面 | 鏡頭 | 字幕 |
+截圖狀態：`db-empty`、`db-unmapped`、`db-ready-table`、`db-ready`、`db-running`、`db-done`、`db-merge-empty`、`db-merge-ready`、`db-merge-done`。
+
+| 秒 | 畫面 | 鏡頭與標示 | 字幕（出處） |
 | --- | --- | --- | --- |
-| 1 | 標題卡 | — | 標題「建立與合併資料庫」；副標「BLAST 要比對的參考序列」 |
-| 2 | 資料庫頁（空白） | 全景 | 建庫需要三樣東西 |
-| 3 | 同上 | 推近 FASTA 欄 | 一：參考序列的 FASTA / 標頭開頭是序列編號 |
-| 4 | 同上 | 平移到 accession2taxid 欄 | 二：序列編號對應的物種 / NCBI 的 accession2taxid |
-| 5 | 同上 | 平移到 taxdb 欄 | 三：物種的名稱資料 taxdb / BLAST 才印得出學名 |
-| 6 | 檢查有錯的狀態 | 框線強調錯誤訊息 | 自己定序的序列沒有 accession / 程式會列出來並停下 |
-| 7 | 檢查通過、顯示摘要 | 推近摘要裡的學名清單 | 用對照表指定它們的 taxid / 開始前先確認學名 |
-| 8 | 執行中 → 完成 | 游標點「開始」，切到完成 | 建好的庫與紀錄檔 / 都在輸出資料夾 |
-| 9 | 合併資料庫（已選兩個來源） | 分段控制切換，推近來源清單 | 臨時要加的序列另外建一個小庫 / 再和主庫合併 |
-| 10 | 合併完成 | 推近結果 | 合併只產生一個別名檔 / 原本的庫不會被改動 |
-| 11 | `ngs-ready`（資料庫選單） | 推近資料庫欄 | 在 NGS 頁選 Combined 開頭的名稱 |
-| 12 | 結尾卡 | — | 「詳細說明見程式內的使用說明」 |
+| 0–3 | 標題卡 | 建立與合併資料庫／BLAST 要比對的參考序列 | — |
+| 3–17 | `db-empty` | 框整個欄位區 → 推近依序框 FASTA、accession2taxid、taxdb | 三樣都要自己準備／程式不代為下載（README「資料庫」開頭）<br>序列 FASTA 的標頭／以 accession 開頭（help `db-sequences`）<br>accession2taxid／用來查每條序列的 taxid（同上）<br>taxdb：BLAST 用它／把 taxid 轉成學名（help `db-taxdb`） |
+| 17–25 | `db-unmapped` | 框錯誤區 → 推近框未對應的序列清單 | 自己加的序列／沒有 accession（help `db-sequences`）<br>查不到 taxid 的序列／會全部列出並拒絕建庫（同上、README） |
+| 25–33 | `db-ready-table` | 推近框序列對照表 → 框反查學名欄 | 改用序列對照表／兩欄：序列編號、taxid（help `db-sequences`）<br>畫面列出反查的學名／請自行核對有沒有填錯（README「自己加序列」） |
+| 33–44 | `db-ready` | 框名稱與輸出資料夾 → 推近框「將要做什麼」→ 游標點「開始建庫」 | 名稱用英數字、底線、連字號／輸出資料夾路徑不能有中文（help `db-output`）<br>開始前先列出將要做什麼／序列數、taxid 數與磁碟空間（help `db-plan`）<br>確認後再按「開始建庫」（README 建立步驟 3） |
+| 44–55 | `db-running` | 框步驟列 → 框第 1 步 → 框第 2–4 步 | 建庫分四個步驟／進度列顯示目前是哪一步（help `db-build-flow`）<br>1 對應 taxid：查出每條／序列的 taxid（同上）<br>整理標頭後建庫／再放進輸出資料夾（同上 2–4） |
+| 55–60 | `db-done` | 框結果表 | 完成後列出序列數與紀錄檔／可以直接開啟輸出資料夾（README 建立步驟 5） |
+| 60–64 | `db-merge-empty` | 框「合併資料庫」分頁 → 框來源列 | 臨時要加的序列／先建小庫，再與主庫合併（README「合併資料庫」） |
+| 64–72 | `db-merge-ready` | 框「將要做什麼」→ 框「要複製到輸出資料夾」列 | 「將要做什麼」會寫出／要複製的檔案與容量（help `db-plan`）<br>不在輸出資料夾的來源／會整個複製進來（help `db-merge-sources`、`db-merge-flow`） |
+| 72–83 | `db-merge-done` | 框結果表 → 推近框底部提示列 | 合併不重建，來源不改動／只產生 .nal 別名檔與紀錄檔（help `db-merge-sources`）<br>在 NGS 頁選這個資料夾（README「合併資料庫」末段）<br>資料庫選單會出現／「(Combined) 名稱」（同上；`db-merge-done` 提示列） |
+| 83–87 | 片尾卡 | — | 需要時隨時查看說明／各區塊標題旁的「?」可以點開 |
 
-（字幕草稿尚未逐句對照 README「資料庫」章節與 `help_cards.py` 的 `db-*` 卡片；製作時逐句核對，對不上的改寫成不含具體宣稱的句子。）
+與分鏡草稿的差異：不放 `ngs-ready`（其資料庫欄示意值為「(Combined) 12S_fish_v3」、資料夾 D:\eDNA_Data\db\12S，與合併完成畫面的 Mix_12S_v2 不同，改用 `db-merge-done` 底部提示列）；不放說明卡片截圖（節省時間，字幕出處仍引用卡片）；未講「多重 taxid 報告」（卡片與 README 無對應說明）；字幕不寫具體名稱，只寫「(Combined) 名稱」；accession2taxid「序列都在對照表時可不選」只在畫面欄位提示出現，字幕未講；片尾卡不指向下一支。
