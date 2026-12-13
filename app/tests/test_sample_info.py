@@ -312,6 +312,53 @@ def _info(tmp_path: Path, names: list[str]) -> SampleInfo:
     return info
 
 
+def test_control_characters_are_refused_with_their_position() -> None:
+    """控制字元寫不進 xlsx (整份彙整表會因此產生不了): 檢查時就擋下, 指出列與欄"""
+    rows = _rows(["A", "st\x01", None, None, None, None, "ok"], ["B\x02", "s2"] + [None] * 5)
+    info = check_sample_info(rows, ["A"])
+    assert len(info.errors) == 2 and info.values is None
+    assert "第 2 列的 station" in info.errors[0] and "控制字元" in info.errors[0]
+    assert "第 3 列的 sample" in info.errors[1]
+    header = check_sample_info([["sample", "bad\x07name"], ["A", "x"]], ["A"])
+    assert any("第 2 欄的欄名" in error for error in header.errors)
+
+
+def test_text_starting_with_equals_is_stored_as_text_not_a_formula(tmp_path: Path) -> None:
+    """樣本資訊表的內容是外部輸入: 以 = 開頭的文字不可在 summary.xlsx 變成公式"""
+    run = _summary_run(tmp_path)
+    path = _xlsx(tmp_path / "info.xlsx", [["sample", "station", "memo"], ["S1", "x", "y"]])
+    workbook = load_workbook(path)
+    sheet = workbook.active
+    assert sheet is not None
+    for cell, text in (("B2", "=1+1"), ("C2", '=HYPERLINK("http://example.invalid")')):
+        sheet[cell].value = text
+        sheet[cell].data_type = "s"
+    workbook.save(path)
+    info = load_sample_info(path, ["S1", "S2", "S3"])
+    assert info.errors == ()
+    files = _write(run, info)
+    for name in ("樣本資訊", "長表"):
+        cells = [c for row in load_workbook(files.xlsx)[name].iter_rows() for c in row]
+        assert not [c.coordinate for c in cells if c.data_type == "f"], name
+        assert "=1+1" in {c.value for c in cells}, name
+
+
+def test_failed_write_leaves_no_half_written_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """xlsx 寫好、csv 寫不進去: 兩個檔都不可留下 (使用者會把半套當成完整的)"""
+    run = _summary_run(tmp_path)
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("pandas.DataFrame.to_csv", broken)
+    with pytest.raises(OSError, match="disk full"):
+        _write(run, None)
+    left = sorted(p.name for p in run.outputs.iterdir() if p.is_file())
+    assert not [name for name in left if name.startswith("summary")], left
+
+
 def test_info_sheet_long_table_and_csv_carry_the_columns(tmp_path: Path) -> None:
     run = _summary_run(tmp_path)
     info = _info(tmp_path, ["S1", "S2", "S3"])

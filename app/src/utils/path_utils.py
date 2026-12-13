@@ -3,6 +3,8 @@
 Path-related utility functions.
 """
 
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
 import os
 from pathlib import Path
 import platform
@@ -279,3 +281,23 @@ def get_database_examples_dir() -> Path:
     Folder with the example files for the database page.
     """
     return get_app_root() / "static" / "examples" / "database"
+
+
+@contextmanager
+def atomic_target(path: Path) -> Generator[Path]:
+    """寫輸出檔用: 先寫到同資料夾的暫存檔, 區塊正常結束才換成正式檔名
+
+    寫到一半失敗 (磁碟滿、內容寫不進去、被中斷) 時刪掉暫存檔並把例外丟出去, 正式檔名不會出現半個檔:
+    使用者會把留在輸出資料夾裡的半成品當成完整的結果。暫存檔與正式檔在同一個資料夾, 換名才是原子的。
+
+        with atomic_target(folder / "report.html") as temp:
+            temp.write_text(html, encoding="utf-8")
+    """
+    temp = path.with_name(path.name + ".tmp")
+    try:
+        yield temp
+        os.replace(temp, path)
+    except BaseException:
+        with suppress(OSError):
+            temp.unlink(missing_ok=True)
+        raise

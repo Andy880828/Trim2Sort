@@ -26,6 +26,7 @@ from pathlib import Path
 import re
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
@@ -263,6 +264,11 @@ def _date_text(value: datetime) -> str:
     return value.isoformat(sep=" ")
 
 
+def _has_control(value: object) -> bool:
+    """文字裡有 xlsx 不允許的控制字元 (openpyxl 的同一條規則)"""
+    return isinstance(value, str) and ILLEGAL_CHARACTERS_RE.search(value) is not None
+
+
 def _is_blank(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
@@ -371,6 +377,11 @@ def check_sample_info(
     reserved = reserved_columns()
     for index, cell in enumerate(header):
         title = _text(cell)
+        if _has_control(title):
+            errors.append(
+                tr("第 {column} 欄的欄名含有不能寫進 Excel 的控制字元，請刪掉", column=index + 1)
+            )
+            continue
         if not title:
             if any(not _is_blank(row[index]) for row in rows[1:] if index < len(row)):
                 errors.append(tr("第 {column} 欄有資料但沒有欄名", column=index + 1))
@@ -433,6 +444,17 @@ def check_sample_info(
             errors.append(tr("第 {row} 列的 sample 是空白，但其他欄有資料", row=number))
             continue
         converted: list[Cell] = []
+        # 控制字元寫不進 xlsx (openpyxl 會丟例外, 整份彙整表與報告都產生不了): 在這裡就擋下並指出位置
+        checked = [(SAMPLE_COLUMN, sample_index), *zip(columns, source, strict=True)]
+        for column, index in checked:
+            if _has_control(cells[index]):
+                errors.append(
+                    tr(
+                        "第 {row} 列的 {column}：含有不能寫進 Excel 的控制字元，請刪掉",
+                        row=number,
+                        column=column,
+                    )
+                )
         for column, index in zip(columns, source, strict=True):
             spec = SPEC_BY_NAME.get(column)
             if spec is None:

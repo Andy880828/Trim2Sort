@@ -46,6 +46,7 @@ from src.sample_info import SAMPLE_COLUMN, SampleInfo
 from src.utils.excel_utils import STAT_DUPE, STAT_FILTERED, STAT_NO_HIT, Reference
 from src.utils.i18n import LANGUAGES, N_, join_items, tr, tr_in
 from src.utils.logger_utils import get_logger
+from src.utils.path_utils import atomic_target
 from src.utils.subprocess_utils import describe_error
 from src.utils.tools import get_version_number
 
@@ -442,8 +443,11 @@ def dupe_rows(data: SampleData, families: Mapping[str, str]) -> list[list[object
     if table is None:
         return []
     rows: list[list[object]] = []
-    for otu in dict.fromkeys(table.loc[table["Stat"] == STAT_DUPE, "OTU"]):
-        group = table[table["OTU"] == otu]
+    dupe_otus = list(dict.fromkeys(table.loc[table["Stat"] == STAT_DUPE, "OTU"]))
+    # 先分組一次: 逐條 ZOTU 對整張表做遮罩是 ZOTU 數乘列數 (實測 500 條 ZOTU 一個樣本要 0.19 秒)
+    groups = dict(iter(table[table["OTU"].isin(dupe_otus)].groupby("OTU", sort=False)))
+    for otu in dupe_otus:
+        group = groups[otu]
         representative = group[group["Stat"] == ""]
         others = [str(name) for name in group.loc[group["Stat"] == STAT_DUPE, "Scientific_name"]]
         rep_name = str(representative["Scientific_name"].iloc[0]) if len(representative) else ""
@@ -625,6 +629,10 @@ def _write_sheet(workbook: Workbook, title: str, header: Sequence[object], rows:
         cell.font = Font(bold=True)
     for row in rows:
         sheet.append([_cell(value) for value in row])
+        for cell in sheet[sheet.max_row]:
+            # 以 = 開頭的文字 openpyxl 會存成公式 (樣本資訊表的內容是外部輸入): 一律存成文字
+            if cell.data_type == "f":
+                cell.data_type = "s"
     sheet.freeze_panes = "A2"
 
 
@@ -922,8 +930,10 @@ def write_summary_files(data: Summary, outputs_dir: Path) -> SummaryFiles:
 
     xlsx = outputs_dir / SUMMARY_XLSX
     csv = outputs_dir / SUMMARY_CSV
-    workbook.save(xlsx)
-    long.to_csv(csv, index=False, encoding="utf-8-sig")
+    # 兩個檔一起成功才出現: 不留寫到一半的 xlsx, 也不留「有 xlsx 沒有 csv」的狀態
+    with atomic_target(xlsx) as temp_xlsx, atomic_target(csv) as temp_csv:
+        workbook.save(temp_xlsx)
+        long.to_csv(temp_csv, index=False, encoding="utf-8-sig")
     logger.info(tr("已輸出彙整表：{path}", path=xlsx))
     return SummaryFiles(xlsx=xlsx, csv=csv, data=data, problems=data.problems)
 

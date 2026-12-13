@@ -213,6 +213,12 @@ SUMMARY: dict[str, str] = {
     ),
     "第 {row} 列的 sample 是空白，但其他欄有資料": "Row {row} has other data but its sample cell is blank",
     "樣本名重複：{name}（第 {rows} 列）": "Duplicate sample name: {name} (rows {rows})",
+    "第 {column} 欄的欄名含有不能寫進 Excel 的控制字元，請刪掉": (
+        "The name of column {column} contains control characters that Excel cannot store. Remove them"
+    ),
+    "第 {row} 列的 {column}：含有不能寫進 Excel 的控制字元，請刪掉": (
+        "Row {row}, column {column}: contains control characters that Excel cannot store. Remove them"
+    ),
     "第 {row} 列的 {column}：填了「{value}」，需要{rule}": 'Row {row}, column {column}: got "{value}", expected {rule}',
     "樣本資訊表讀不進來 {path}：{error}": "Sample info table cannot be read {path}: {error}",
     "樣本資訊表有問題": "Sample info table has problems",

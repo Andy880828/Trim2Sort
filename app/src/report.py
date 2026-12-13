@@ -48,6 +48,7 @@ from src.summary import (
 from src.utils.excel_utils import STAT_FILTERED, STAT_NO_HIT
 from src.utils.i18n import LANGUAGES, N_, get_language, join_items, tr
 from src.utils.logger_utils import get_logger
+from src.utils.path_utils import atomic_target
 
 logger = get_logger(__name__)
 
@@ -1066,7 +1067,8 @@ def render_report(data: Summary, context: ReportContext) -> str:
 def write_report(data: Summary, context: ReportContext) -> Path:
     """寫出 report.html (輸出資料夾根目錄); 失敗丟例外, 由 NGSRun.run 轉成提醒"""
     path = context.outputs_dir / REPORT_HTML
-    path.write_text(render_report(data, context), encoding="utf-8")
+    with atomic_target(path) as temp:  # 不留寫到一半的報告
+        temp.write_text(render_report(data, context), encoding="utf-8")
     logger.info(tr("已輸出報告：{path}", path=path))
     return path
 

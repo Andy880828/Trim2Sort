@@ -157,6 +157,7 @@
 | 蝦虎的台詞 | `ui/fish_lines.py` |
 | 說明卡片的內文與連結 | `ui/help_cards.py` |
 | BLAST 讀不讀得到某個資料庫路徑 | `utils/path_utils.py` 的 `blast_can_read()`（Windows 上路徑含非 ASCII 字元就不行，實測）；前端欄位即時檢查與後端 `prepare_*` 都呼叫同一個 `blast_path_problem()`，只有 BLAST 要開資料庫的資料夾要查（NGS 的資料庫資料夾、建庫與合併的輸出資料夾），FASTA 與合併的來源資料夾不用 |
+| 輸出檔怎麼寫才不會留下半個檔 | `utils/path_utils.py` 的 `atomic_target()`：先寫同資料夾的暫存檔，成功才換成正式檔名。`summary.xlsx` 與 `summary_long.csv`（兩個一起成功才出現）、`report.html`、`run.json` 都經過它 |
 | 表單到動作列的 Tab 順序 | 各頁的 `setup_tab_order()`，由 `widgets.chain_tab_order()` 串；外殼把頁面與動作列掛好後再呼叫一次 |
 
 **外部工具的查找順序**：GUI 欄位 → 環境變數（`TRIM2SORT_CUTADAPT`、`TRIM2SORT_VSEARCH`、`TRIM2SORT_BLASTN`、`TRIM2SORT_MAKEBLASTDB`）

@@ -128,6 +128,11 @@ def _set(value: object, *keys: str) -> Any:
         (_set("昨天", "written_at"), None, "written_at"),
         (_set([1], "samples"), None, "samples[0]"),
         (_set({"blastn": 3}, "parameters", "tools"), None, "parameters.tools"),
+        # 門檻的範圍與設定對話框同一條規則 (ngs.parse_threshold): 負數不可載入
+        (_set(-5, "parameters", "quality_threshold"), None, "parameters.quality_threshold"),
+        (_set(-1, "parameters", "length_threshold"), None, "parameters.length_threshold"),
+        (_set("yes", "parameters", "primer_set", "builtin"), None, "primer_set.builtin"),
+        (_set("", "parameters", "sample_info"), None, "parameters.sample_info"),
     ],
 )
 def test_broken_files_are_refused_with_the_reason(

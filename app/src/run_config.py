@@ -20,6 +20,7 @@ from pathlib import Path
 from src.primers import FORWARD_LABEL, REVERSE_LABEL, PrimerSet, normalize_sequence
 from src.utils.i18n import join_items, tr
 from src.utils.logger_utils import get_logger
+from src.utils.path_utils import atomic_target
 from src.utils.tools import get_app_version
 
 logger = get_logger(__name__)
@@ -121,7 +122,8 @@ def write_run_file(settings: RunSettings) -> Path:
     """
     path = run_file_path(settings.outputs_dir)
     text = json.dumps(to_json(settings), ensure_ascii=False, indent=2) + "\n"
-    path.write_text(text, encoding="utf-8")
+    with atomic_target(path) as temp:  # 寫到一半失敗時不留壞檔, 上一次的 run.json 也不動
+        temp.write_text(text, encoding="utf-8")
     logger.info(tr("已寫入設定紀錄：{path}", path=path))
     return path
 
@@ -209,6 +211,17 @@ def read_run_file(path: Path) -> RunFile:
     except ValueError as e:
         raise RunFileError(tr("Primer 序列不能用：{reason}", reason=e)) from e
     builtin = primer.get("builtin", False)
+    if not isinstance(builtin, bool):
+        raise RunFileError(tr("欄位的內容不對：{field}", field="parameters.primer_set.builtin"))
+    # 門檻的允許範圍只有一個決定點 (設定對話框也用它); ngs 匯入本模組, 所以在這裡才匯入
+    from src.ngs import parse_threshold
+
+    thresholds: dict[str, int] = {}
+    for key in ("quality_threshold", "length_threshold"):
+        try:
+            thresholds[key] = parse_threshold(key, str(_count(parameters, key, "parameters.")))
+        except ValueError as e:
+            raise RunFileError(tr("欄位的內容不對：{field}", field=f"parameters.{key}")) from e
     tools = _need(parameters, "tools", dict, "parameters.")
     assert isinstance(tools, dict)
     if not all(isinstance(k, str) and isinstance(v, str) for k, v in tools.items()):
@@ -218,7 +231,7 @@ def read_run_file(path: Path) -> RunFile:
         raise RunFileError(tr("欄位的內容不對：{field}", field="parameters.reference_table"))
     # 後來才加的欄位 (只增不改, 格式版本不變): 舊檔沒有它, 視為沒有使用
     info = parameters.get("sample_info")
-    if info is not None and not isinstance(info, str):
+    if info is not None and (not isinstance(info, str) or not info.strip()):
         raise RunFileError(tr("欄位的內容不對：{field}", field="parameters.sample_info"))
     raw_samples = _need(data, "samples", list, "")
     assert isinstance(raw_samples, list)
@@ -240,8 +253,8 @@ def read_run_file(path: Path) -> RunFile:
         samples_dir=_text(inputs, "samples_dir", "inputs."),
         outputs_dir=_text(inputs, "outputs_dir", "inputs."),
         primer_set=PrimerSet(name or "", forward, reverse, builtin=builtin is True),
-        quality_threshold=_count(parameters, "quality_threshold", "parameters."),
-        length_threshold=_count(parameters, "length_threshold", "parameters."),
+        quality_threshold=thresholds["quality_threshold"],
+        length_threshold=thresholds["length_threshold"],
         tools=dict(tools),
         ref_path=ref,
         samples=tuple(samples),
