@@ -254,6 +254,8 @@ CORE: dict[str, str] = {
     "=== 步驟 3：建立 BLAST 資料庫 ===": "=== Step 3: Build the BLAST database ===",
     "執行命令：{command}": "Running command: {command}",
     "執行目錄：{path}": "Working directory: {path}",
+    "輸出資料夾的路徑含空白，改在 {path} 建庫後搬進輸出資料夾": "The output folder path contains a space; building in {path} and moving the files into the output folder afterwards",
+    "輸出資料夾的路徑含空白，BLAST 無法在那裡建庫，而且找不到不含空白的暫存位置：{path}": "The output folder path contains a space, so BLAST cannot build the database there, and no temporary location without a space was found: {path}",
     "第二層解壓縮完成：{path}": "Second-level extraction complete: {path}",
     "讀取 taxdb 失敗，清單中不會有物種名：{error}": (
         "Failed to read taxdb, the list will have no species names: {error}"
@@ -477,10 +479,8 @@ CORE: dict[str, str] = {
         "table {genus}, existing value {kept} (ECoF {ecof}). The {differs} rows where ECoF is "
         "known and differs from the output are listed in review.csv."
     ),
-    "ECoF：表內 {total} 個二名法學名中，已查到 {covered} 個（{dates} 取得）。2026-12-13 依 ECoF 的速率規定查到第 1,035 個名稱時被封鎖（403），之後不再查詢。": (
-        "ECoF: {covered} of the {total} binomials in the table were found (fetched {dates}). On "
-        "2026-12-13 ECoF blocked us (403) at name 1,035 while we kept to its rate limit; it has "
-        "not been queried since."
+    "ECoF：表內 {total} 個二名法學名中，已查到 {covered} 個（{dates} 取得）。": (
+        "ECoF: {covered} of the {total} binomials in the table were found (fetched {dates})."
     ),
     "FishBase {version}（檔案日期 {date}）": "FishBase {version} (file date {date})",
     "FishBase 的屬": "FishBase genus",
@@ -617,10 +617,11 @@ CORE: dict[str, str] = {
     "有效名：ECoF、FishBase、WoRMS 都沒有判定，沿用原值": (
         "Valid name: no decision from ECoF, FishBase or WoRMS; existing value kept"
     ),
-    "查詢 ECoF 快取沒有的學名（預設只用既有快取）。2026-12-13 曾在約 1,000 個請求後被封鎖；先取得加州科學院的許可再使用": (
-        "Query ECoF for names not in its cache (by default only the existing cache is used). ECoF"
-        " blocked us on 2026-12-13 after about 1,000 requests; get permission from the California"
-        " Academy of Sciences first"
+    "查詢 ECoF 快取沒有的學名（預設只用既有快取）：先按屬查，判定不了的才按種查，間隔 5 秒。2026-12-13 曾在約 1,000 個請求後被擋數小時；被擋時腳本會停下，不要繞過": (
+        "Query ECoF for names not in its cache (by default only the existing cache is used): genus"
+        " pages first, then species pages for what they cannot settle, 5 seconds apart. ECoF blocked"
+        " us for a few hours on 2026-12-13 after about 1,000 requests; the script stops when blocked"
+        " and must not be worked around"
     ),
     "棲地由 ECoF 補上的列：{count}": "Rows with the habitat filled from ECoF: {count}",
     "比對的值": "Compared value",

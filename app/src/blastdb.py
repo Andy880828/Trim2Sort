@@ -18,7 +18,7 @@ Building and merging BLAST nucleotide databases.
 import bisect
 from collections.abc import Collection, Iterable, Mapping, Set
 import csv
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import gzip
 import os
@@ -38,7 +38,7 @@ from src.ngs import TAXDB_FILES, _alias_members
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
 from src.utils.i18n import join_items, tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import blast_path_problem
+from src.utils.path_utils import blast_path_problem, blast_work_dir, is_windows
 from src.utils.subprocess_utils import describe_error, run_command
 from src.utils.tools import (
     ToolStatus,
@@ -947,7 +947,12 @@ class _BuildJob:
 
         self.step = tr("建立輸出資料夾")
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.temp_dir = Path(tempfile.mkdtemp(prefix="temp_", dir=self.output_dir))
+        # 暫存資料夾 (makeblastdb 的 cwd): 路徑含空白時 makeblastdb 會失敗, 改放不含空白的位置
+        self.temp_dir = Path(tempfile.mkdtemp(prefix="temp_", dir=blast_work_dir(self.output_dir)))
+        if self.temp_dir.parent != self.output_dir:
+            logger.info(
+                tr("輸出資料夾的路徑含空白，改在 {path} 建庫後搬進輸出資料夾", path=self.temp_dir)
+            )
 
         # 步驟 1: taxid 對照表 (序列對照表優先, 其餘查 accession2taxid)
         self.step = tr("建立 taxid 對照表")
@@ -1074,7 +1079,7 @@ class _BuildJob:
         cmd = [
             str(makeblastdb),
             "-in",
-            str(fasta_path),
+            _blast_in_argument(fasta_path),
             "-dbtype",
             "nucl",
             "-title",
@@ -1117,7 +1122,7 @@ class _BuildJob:
         files_list: list[Path] = []
         for path in built:
             target = self.output_dir / path.name
-            files_list.append(self._create_file(path.replace(target)))
+            files_list.append(self._create_file(_move_file(path, target)))
         for source in self.run._taxdb.files:
             target = self.output_dir / source.name
             shutil.copy2(source, target)
@@ -1199,6 +1204,26 @@ class _BuildJob:
         }
 
 
+def _blast_in_argument(path: Path) -> str:
+    """makeblastdb -in 的參數值: Windows 上含空白的路徑要把雙引號包在值裡 (實測, BLAST+ 2.17.0)
+
+    只給一般引號 (subprocess 加的那層) 時, makeblastdb 把路徑在空白處切開而找不到檔案;
+    -out 與 -taxid_map 則相反 (加引號反而被拒), 所以只有 -in 走這裡。
+    """
+    text = str(path)
+    return f'"{text}"' if is_windows() and " " in text else text
+
+
+def _move_file(source: Path, target: Path) -> Path:
+    """搬檔並覆蓋同名檔; 跨磁碟時改成複製後刪除 (暫存資料夾可能不在輸出資料夾的磁碟上)"""
+    try:
+        return source.replace(target)
+    except OSError:
+        shutil.copy2(source, target)
+        source.unlink()
+        return target
+
+
 def prepare_build(
     request: BuildRequest,
     report: ProgressReporter | None = None,
@@ -1214,6 +1239,15 @@ def prepare_build(
         DatabasePreflightError: 任何一項檢查沒過 (problems 逐欄位列出)。
         TaskCancelled: cancel 被 set。
     """
+    # 路徑一開始就轉成絕對路徑: makeblastdb 的 cwd 是暫存資料夾, 相對路徑會指到別的地方
+    request = replace(
+        request,
+        fasta=_absolute(request.fasta),
+        accession2taxid=_absolute_or_none(request.accession2taxid),
+        taxdb=_absolute(request.taxdb),
+        output_dir=_absolute(request.output_dir),
+        seq_table=_absolute_or_none(request.seq_table),
+    )
     problems: list[FieldProblem] = []
 
     def add(
@@ -1657,6 +1691,15 @@ def _inspect_source(source: DatabaseSource) -> tuple[list[Path], str, list[str]]
     return sorted(files.values()), kind, problems
 
 
+def _absolute(path: Path) -> Path:
+    """轉成絕對路徑 (不解析連結, 與 blast_can_read 看的是同一個字串)"""
+    return Path(os.path.abspath(path))
+
+
+def _absolute_or_none(path: Path | None) -> Path | None:
+    return None if path is None else _absolute(path)
+
+
 def _same_dir(a: Path, b: Path) -> bool:
     return a.resolve() == b.resolve()
 
@@ -1677,6 +1720,11 @@ def prepare_merge(request: MergeRequest) -> "MergeRun":
     Raises:
         DatabasePreflightError: 任何一項檢查沒過 (problems 逐欄位列出)。
     """
+    request = replace(
+        request,
+        sources=tuple(DatabaseSource(_absolute(s.directory), s.name) for s in request.sources),
+        output_dir=_absolute(request.output_dir),
+    )
     problems: list[FieldProblem] = []
 
     def add(

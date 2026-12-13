@@ -8,6 +8,7 @@
 import dataclasses
 import gzip
 from pathlib import Path
+import random
 import struct
 import subprocess
 import sys
@@ -409,6 +410,107 @@ def test_build_with_own_sequences_end_to_end(tmp_path: Path, inputs: dict[str, P
     assert result.record_file.is_file()
     assert progress[-1] == 1.0
     assert not [f for f in inputs["out"].iterdir() if f.name.startswith("temp_")]
+
+
+@needs_blast
+def test_build_with_spaces_in_paths(tmp_path: Path, inputs: dict[str, Path]) -> None:
+    """輸出資料夾與 FASTA 路徑含空白也要建得起來 (Windows 使用者名稱常有空白)
+
+    實際事故: makeblastdb 的 cwd 含空白時, 建完庫驗證資料庫路徑在空白處被切開, 以結束碼 2 失敗;
+    -in 含空白的路徑也找不到檔案。修法見 path_utils.blast_work_dir 與 blastdb._blast_in_argument。
+    """
+    spaced = tmp_path / "lab pc"
+    spaced.mkdir()
+    rng = random.Random(7)  # 固定種子: 兩條互不相似的序列
+    sequences = {k: "".join(rng.choices("ACGT", k=150)) for k in ("MN1.1", "MN2.1")}
+    fasta = spaced / "my seq.fasta"
+    fasta.write_text("".join(f">{k}\n{v}\n" for k, v in sequences.items()), encoding="utf-8")
+    request = _request(tmp_path, inputs, [], fasta=fasta, output_dir=spaced / "out dir")
+
+    result = prepare_build(request).run()
+
+    out = spaced / "out dir"
+    assert result.sequences == 2
+    for ext in ("ndb", "nin", "nsq", "nhr"):
+        assert (out / f"test_db.{ext}").is_file()
+    assert (out / "taxdb.btd").is_file()
+    assert not [f for f in out.iterdir() if f.name.startswith("temp_")]
+    # 建出來的資料庫要真的能比對, 而且 taxid 對得上 (blastn 與 NGS 流程一樣用 cwd + 名稱)
+    blastn = find_tool("blastn")
+    assert blastn is not None
+    query = tmp_path / "query.fasta"
+    query.write_text(f">q1\n{sequences['MN1.1']}\n>q2\n{sequences['MN2.1']}\n", encoding="utf-8")
+    hits = run_command(
+        [str(blastn), "-db", "test_db", "-query", str(query), "-outfmt", "6 qseqid sseqid staxid"],
+        cwd=out,
+    ).stdout
+    top: dict[str, list[str]] = {}
+    for line in hits.splitlines():  # 每條查詢的第一列是最佳比對
+        top.setdefault(line.split("\t")[0], line.split("\t")[1:])
+    assert top == {"q1": ["MN1.1", "9606"], "q2": ["MN2.1", "7955"]}
+
+
+def test_build_and_merge_requests_become_absolute_paths(
+    tmp_path: Path, inputs: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """相對路徑在 prepare_* 一開始就轉成絕對路徑 (makeblastdb 的 cwd 是暫存資料夾, 相對路徑會指到別處)"""
+    monkeypatch.chdir(tmp_path)
+    _fasta(tmp_path / "rel.fasta", ["MN1"])
+    (tmp_path / "out").mkdir()
+    request = _request(
+        tmp_path,
+        inputs,
+        [],
+        fasta=Path("rel.fasta"),
+        taxdb=inputs["taxdb_tar"].relative_to(tmp_path),
+        output_dir=Path("out"),
+    )
+    monkeypatch.setattr(
+        blastdb, "check_tools", lambda names, _explicit=None, **_kw: [_ok_status(n) for n in names]
+    )
+    run = prepare_build(request)
+    assert run.request.fasta == tmp_path / "rel.fasta"
+    assert run.request.output_dir == tmp_path / "out"
+    assert run.request.taxdb.is_absolute()
+
+    _fake_db(tmp_path / "da", "da")
+    _fake_db(tmp_path / "db", "db")
+    merge = prepare_merge(
+        MergeRequest(
+            sources=(
+                DatabaseSource(Path("da"), "da"),
+                DatabaseSource(Path("db"), "db"),
+            ),
+            name="mix",
+            output_dir=Path("out"),
+        )
+    )
+    assert merge.request.output_dir == tmp_path / "out"
+    assert all(s.directory.is_absolute() for s in merge.request.sources)
+
+
+def test_blast_work_dir_avoids_spaces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """路徑含空白時改用不含空白的暫存位置; 系統暫存也有空白就往後找; 全都不行要明講"""
+    from src.utils import path_utils
+
+    monkeypatch.setattr(path_utils, "is_windows", lambda: True)
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    spaced = tmp_path / "a b"
+    spaced.mkdir()
+    assert path_utils.blast_work_dir(clean) == clean
+    monkeypatch.setattr(path_utils.tempfile, "gettempdir", lambda: str(clean))
+    assert path_utils.blast_work_dir(spaced) == clean
+    monkeypatch.setattr(path_utils.tempfile, "gettempdir", lambda: str(spaced))
+    monkeypatch.setenv("PUBLIC", str(clean))
+    assert path_utils.blast_work_dir(spaced) == clean
+    for name in ("PUBLIC", "PROGRAMDATA"):
+        monkeypatch.setenv(name, str(spaced))
+    monkeypatch.setenv("SYSTEMDRIVE", str(spaced))
+    with pytest.raises(OSError, match="空白"):
+        path_utils.blast_work_dir(spaced)
+    monkeypatch.setattr(path_utils, "is_windows", lambda: False)
+    assert path_utils.blast_work_dir(spaced) == spaced
 
 
 @needs_blast

@@ -19,7 +19,7 @@ Rebuild the Chinese-name reference table (ref) from the sources the lab chose (2
 
 資料來源 (只連這些網域):
     - Eschmeyer's Catalog of Fishes (researcharchive.calacademy.org): 預設只用既有快取, 不連線;
-      要查必須加 --fetch-ecof (2026-12-13 曾在約 1,000 個請求後被封鎖, 先取得加州科學院的許可)
+      要查必須加 --fetch-ecof (先按屬查、判定不了的才按種查, 間隔 5 秒; 被擋就停)
     - FishBase (Source Cooperative 的 parquet, FISHBASE_VERSION; CC BY-NC): 整包下載, 讀取需要 pyarrow
     - 臺灣魚類資料庫魚類名錄 (fishdb.sinica.edu.tw): 分頁清單, 間隔 11 秒
     - WoRMS (www.marinespecies.org): 一次 50 個名稱, 間隔 >= 1 秒, 單次執行上限 300
@@ -204,8 +204,9 @@ VERDICT_ACCEPTED, VERDICT_SYNONYM, VERDICT_NONE = "accepted", "synonym", "none"
 # 沒有整包下載也沒有 API, 只能逐一查物種頁。首頁對腳本的規定 (2026-12-13 讀到): 每 2 秒最多 1 個請求、
 # 同時只跑一份、不可從 VPN 或租用的雲端主機連線 (那些位址整批封鎖, 無法解除)。
 # 查詢只認「原始組合」與「現行組合」; 其他組合 (例: Chelon affinis, 原始 Mugil、現行 Planiliza) 查無。
-# 2026-12-13 依上述速率查到第 1,035 個名稱 (字母序 A 到 Caranx) 時回 403, 已停止; 使用者規定被擋就停、
-# 不繞過。所以預設只用既有快取, 要再查必須加 --fetch-ecof (先取得加州科學院的許可)。
+# 2026-12-13 以 2.5 秒的間隔逐一按種查到第 1,035 個名稱時回 403, 數小時後解除。使用者規定被擋就停、不繞過,
+# 所以預設只用既有快取, 要查才加 --fetch-ecof; 之後改成先按屬查 (請求數少一半以上) 並把間隔放慢到 5 秒,
+# 同一天查完全表 (按屬 1,613 個、按種約 2,400 個請求) 沒有再被擋。
 SOURCE_ECOF = "ECoF"
 ECOF_HOST = "researcharchive.calacademy.org"
 ECOF_URL = (
@@ -451,10 +452,7 @@ SUMMARY_LINES = (
 )
 
 # --- ECoF 的實情 (summary 與 about 都要寫; 不可讓讀的人以為全表都對過 ECoF) ---
-ECOF_COVERAGE = N_(
-    "ECoF：表內 {total} 個二名法學名中，已查到 {covered} 個（{dates} 取得）。"
-    "2026-12-13 依 ECoF 的速率規定查到第 1,035 個名稱時被封鎖（403），之後不再查詢。"
-)
+ECOF_COVERAGE = N_("ECoF：表內 {total} 個二名法學名中，已查到 {covered} 個（{dates} 取得）。")
 ECOF_NOT_FETCHED = N_("這次沒有查詢 ECoF，只用既有快取。")
 ECOF_FROM_GENUS = N_(
     "ECoF 的紀錄有 {count} 個學名取自屬頁（一個屬一個請求），其中 {synonyms} 個判定為異名、"
@@ -3246,8 +3244,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--fetch-ecof",
         action="store_true",
         help=tr(
-            "查詢 ECoF 快取沒有的學名（預設只用既有快取）。2026-12-13 曾在約 1,000 個請求後被封鎖；"
-            "先取得加州科學院的許可再使用"
+            "查詢 ECoF 快取沒有的學名（預設只用既有快取）：先按屬查，判定不了的才按種查，間隔 5 秒。"
+            "2026-12-13 曾在約 1,000 個請求後被擋數小時；被擋時腳本會停下，不要繞過"
         ),
     )
     return parser.parse_args(argv)

@@ -8,6 +8,7 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import tempfile
 
 from src.utils.i18n import tr
 from src.utils.logger_utils import get_logger
@@ -71,6 +72,7 @@ def blast_path_problem(path: Path, what: str) -> tuple[str, str] | None:
 
     哪些路徑要檢查 (Windows 實測, BLAST+ 2.17.0): BLAST 要「開啟資料庫」的資料夾 —— blastn 讀的資料庫資料夾、
     makeblastdb 的輸出資料夾 (暫存與成品都在那裡)、blastdb_aliastool 的輸出資料夾。
+    空白不在這裡擋 (建庫的限制由 blast_work_dir 處理, 其餘實測都正常)。
     不必檢查: 建庫的 FASTA (makeblastdb -in 讀中文路徑正常)、合併的來源資料夾 (用 Python 複製到輸出資料夾,
     別名檔只用檔名指到複製後的檔案)、查詢檔與輸出檔。
     """
@@ -84,6 +86,43 @@ def blast_path_problem(path: Path, what: str) -> tuple[str, str] | None:
             what=what,
             path=path,
         ),
+    )
+
+
+def blast_work_dir(preferred: Path) -> Path:
+    """makeblastdb 的工作資料夾 (cwd): 路徑含空白時改用不含空白的位置; 其餘維持 preferred
+
+    實測 (BLAST+ 2.17.0, Windows 11): makeblastdb 的 -out 只給名稱時, 它建完庫會用「cwd + 名稱」
+    驗證資料庫, 這個路徑在空白處被切開, 以結束碼 2 失敗 (檔案其實已產生, 但不能當成功); -out 給含空白
+    的完整路徑 (有無引號) 則直接被拒。所以建庫一律在不含空白的資料夾進行, 完成後再搬到輸出資料夾。
+    blastdb_aliastool 與 blastn 以 cwd + 名稱呼叫則不受影響 (實測), 不必經過這裡。
+    候選順序: preferred 本身、系統暫存資料夾、%PUBLIC%、%ProgramData%、系統磁碟根目錄; 選第一個
+    不含空白的 (非 Windows 不處理, 直接用 preferred)。回傳的是已存在的資料夾。
+
+    Raises:
+        OSError: 所有候選都含空白或不能寫入 (呼叫端的錯誤訊息要列出 preferred)。
+    """
+    if not is_windows() or " " not in os.path.abspath(preferred):
+        return preferred
+    candidates = [
+        tempfile.gettempdir(),
+        os.environ.get("PUBLIC", ""),
+        os.environ.get("PROGRAMDATA", ""),
+        os.environ.get("SYSTEMDRIVE", "C:") + "\\",
+    ]
+    for candidate in candidates:
+        if (
+            candidate
+            and " " not in candidate
+            and candidate.isascii()
+            and os.access(candidate, os.W_OK)
+        ):
+            return Path(candidate)
+    raise OSError(
+        tr(
+            "輸出資料夾的路徑含空白，BLAST 無法在那裡建庫，而且找不到不含空白的暫存位置：{path}",
+            path=preferred,
+        )
     )
 
 
