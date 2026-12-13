@@ -178,7 +178,7 @@ def ngs_report(tmp_path: Path, **overrides: object) -> AnalysisReport:
         "notes": ("reference table is old",),
     }
     fields.update(overrides)
-    return AnalysisReport(**fields)  # type: ignore[arg-type]
+    return AnalysisReport(**fields)  # type: ignore
 
 
 def sanger_report(

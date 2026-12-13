@@ -23,7 +23,7 @@
 | 位置 | 屬於誰 |
 | --- | --- |
 | 根目錄 | 使用者：啟動檔（`.bat`、`.command`、`.sh`）、`README.md`、`ref/`（對照表、補充表、自訂 Primer）；5.0 以前 Sanger 固定用的 `db-12S/`、`db-CO1/`（現在只在第一次開 Sanger 頁時預先帶入，資料庫可放任何地方） |
-| `app/src/` | 分析流程（`ngs.py`、`sanger.py`）、Primer 組合（`primers.py`）、建庫與合併資料庫（`blastdb.py`）、介面（`ui/`）、共用工具（`utils/`） |
+| `app/src/` | 分析流程（`ngs.py`、`sanger.py`）、NGS 跨樣本彙整（`summary.py`）、Primer 組合（`primers.py`）、建庫與合併資料庫（`blastdb.py`）、介面（`ui/`）、共用工具（`utils/`） |
 | `app/scripts/` | 不在介面裡的工具：更新對照表、建庫、截圖、資料夾轉換 |
 | `app/static/` | 圖示、標誌、蝦虎圖 |
 | `app/dependencies/` | 外部工具清單 `tools.toml`；執行檔啟動時下載，不進 git |
@@ -54,6 +54,18 @@
   整個流程中斷才改顯示錯誤面板。
 - **BLAST 預讀**：`warm_database` 只讀檔案、不啟動外部程式；資料庫大於實體記憶體的 `WARM_MEMORY_RATIO`（0.5）時略過，
   取不到記憶體大小時照常預讀。
+
+## NGS 跨樣本彙整（`src/summary.py`）
+
+彙整是全部樣本跑完後的後處理，不屬於任何一個樣本的步驟，所以不在 `ngs.py`，也不新增步驟資料夾（進度條仍是 A–I）。
+`NGSRun.run()` 在 `run_analysis()` 之後呼叫一次 `write_ngs_summary()`，在輸出資料夾根目錄寫 `summary.xlsx` 與 `summary_long.csv`（檔名在 `ngs.SUMMARY_FILES`，`prepare_output_folders()` 開始時與步驟資料夾一起清掉）。
+
+- **只讀已寫好的檔案**：結果表從 `I_sorted_blasts/樣本.xlsx` 讀回（openpyxl，保留 "N/A"）；各步讀數直接數各步的輸出檔（FASTQ／FASTA 紀錄數、OTU 表加總、cutadapt JSON 的 `read_counts.input`），不解析工具的文字輸出。不改每樣本結果檔。
+- **寬表的定義**：值是代表列（Stat 空白）的 Reads；學名 N/A、`*FILTERED*`、`*NO HIT*` 各一列合計；`*DUPE*` 列沒有讀數（讀數在代表列），不另列。每欄加總＝該樣本結果檔 Reads 總和（＝結果頁的讀數）。其他帶讀數的 Stat 若出現也會自動多一列，不會讓讀數消失。
+- **沒有算到 ≠ 0**：沒有結果的樣本在寬表是空白；各步讀數依 `SampleOutcome.stopped_at`（`run_analysis()` 記下停在哪一步）：失敗從那一步起寫「—」，沒有結果的那一步照數、之後寫「—」。單一檔案數不到也寫「—」，原因進「說明」表與總結的注意事項。
+- **中文名與科**：`Reference.annotate()`，與 `_zh_added` 同一套查表。
+- **方法段落**：固定樣板（`N_()`）加數值，數值取自 `ngs.py` 的常數（`VSEARCH_MERGE_OPTIONS`、`UNOISE_*`、`OTUTAB_IDENTITY`、`BLAST_MAX_TARGET_SEQS`、`IDENTITY_THRESHOLD`）與開始前的工具檢查結果（`NGSRun.tool_statuses`，寫 `versions.txt` 的同一份）。中英兩段同時寫進檔案，用 `tr_in()`；改流程或常數時要對照樣板的句子。
+- **失敗不拖垮分析**：彙整丟例外時 log 記完整錯誤，`AnalysisReport.warnings` 加「彙整表沒有產生」與原因；成功時 `AnalysisReport.summary_xlsx`／`summary_csv` 帶路徑。
 
 ## 建庫與合併（`src/blastdb.py`）
 
@@ -104,6 +116,7 @@
 | 程式版本 | `app/pyproject.toml` 的 `version` |
 | 外部工具版本、網址、sha256 | `app/dependencies/tools.toml`（cutadapt 由 `pyproject.toml` 管） |
 | NGS 步驟、輸出資料夾、字母 | `ngs.py` 的 `OUTPUT_FOLDERS` 與 `NGS_STEPS` |
+| 彙整檔的檔名、各表的欄位與定義（各步讀數的欄見 `STEP_COLUMNS`） | 檔名：`ngs.py` 的 `SUMMARY_FILES`；欄位與定義：`summary.py` |
 | Primer 組合（內建清單、自訂檔的讀寫、方向） | `primers.py`：`BUILTIN_SETS`；正反向一律存 5'→3'，反向互補只在 `ngs_adapters()`／`sanger_adapter_args()` 產生 |
 | 分析設定的預設值 | NGS：`ngs.py` 的 `NGSConfig`；Sanger：`sanger.py` 的 `SangerConfig`（Primer 組合與品質修剪門檻）；設定對話框的「還原預設」也取這裡 |
 | 開始前檢查選到的 BLAST 資料庫（NGS 與 Sanger 共用） | `ngs.py` 的 `blast_database_problem()`；下拉的選項是 `scan_databases()` |

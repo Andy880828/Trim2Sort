@@ -14,6 +14,7 @@ from src.utils.translations.help import HELP
 from src.utils.translations.ngs import NGS
 from src.utils.translations.pages import PAGES
 from src.utils.translations.results import RESULTS
+from src.utils.translations.summary import SUMMARY
 from src.utils.translations.ui import UI
 
 MODULES: dict[str, dict[str, str]] = {
@@ -26,6 +27,7 @@ MODULES: dict[str, dict[str, str]] = {
     "fish": FISH,
     "blastdb": BLASTDB,
     "help": HELP,
+    "summary": SUMMARY,
 }
 
 EN: dict[str, str] = {}

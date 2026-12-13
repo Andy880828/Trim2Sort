@@ -6,6 +6,7 @@ NGS (Next Generation Sequencing) analysis module.
 from collections.abc import Callable, Mapping, Sequence
 import copy
 import ctypes
+import dataclasses
 from dataclasses import dataclass, field
 from enum import StrEnum
 import json
@@ -49,7 +50,13 @@ from src.utils.path_utils import (
     is_windows,
 )
 from src.utils.subprocess_utils import WORKER_THREADS, describe_error, run_command
-from src.utils.tools import check_tools, format_problems, tool_paths, write_versions_file
+from src.utils.tools import (
+    ToolStatus,
+    check_tools,
+    format_problems,
+    tool_paths,
+    write_versions_file,
+)
 
 logger = get_logger(__name__)
 
@@ -131,6 +138,8 @@ UNOISE_MINSIZE = "8"
 UNOISE_ALPHA = "2.0"
 # 沿用 usearch -otutab 的預設相似度門檻
 OTUTAB_IDENTITY = "0.97"
+# 每條 ZOTU 保留的 BLAST 比對筆數 (blastn -max_target_seqs); 彙整表的方法段落也從這裡取
+BLAST_MAX_TARGET_SEQS = 3
 
 
 # 流程各步驟的輸出資料夾, 依執行順序 (唯一決定點)
@@ -145,6 +154,12 @@ OUTPUT_FOLDERS = (
     "H_blasts",
     "I_sorted_blasts",
 )
+
+# 全部樣本跑完後寫在輸出資料夾根目錄的跨樣本彙整檔 (內容見 src/summary.py);
+# 開始分析時與步驟資料夾一起清掉, 避免上一次的彙整被當成這一次的
+SUMMARY_XLSX = "summary.xlsx"
+SUMMARY_CSV = "summary_long.csv"
+SUMMARY_FILES = (SUMMARY_XLSX, SUMMARY_CSV)
 
 # 各步驟的名稱 (N_ 標記, 顯示時用 tr()), 順序與 OUTPUT_FOLDERS 一一對應
 _STEP_LABELS = (
@@ -271,6 +286,8 @@ class SampleOutcome:
     result_file: 該樣本的結果檔; 有中文名版本時指向它, 否則是不含中文名的版本。
     no_hit_reads: Stat 為 *NO HIT* 的列的讀數總和 (量出來是 0 就是 0)。
     top_species: 讀數最多的物種, 至多 TOP_SPECIES_COUNT 個, 由多到少; 定義見 summarize_result()。
+    stopped_at: 沒有完成的樣本停在哪一步 (OUTPUT_FOLDERS 的資料夾名稱); 完成的樣本為 None。
+        彙整表的各步讀數靠它決定從哪一步起寫「—」。
     """
 
     sample: str
@@ -282,6 +299,7 @@ class SampleOutcome:
     result_file: Path | None = None
     no_hit_reads: int | None = None
     top_species: tuple[SpeciesShare, ...] | None = None
+    stopped_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -293,6 +311,9 @@ class AnalysisReport:
     result_dir: Path
     # 單純的提醒 (例如對照表該更新了): 會顯示在總結裡, 但不把「全部完成」變成警告
     notes: tuple[str, ...] = ()
+    # 跨樣本彙整檔 (NGSRun.run 寫出); 沒有產生時為 None, 原因寫在 warnings
+    summary_xlsx: Path | None = None
+    summary_csv: Path | None = None
 
     @property
     def all_ok(self) -> bool:
@@ -423,9 +444,9 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
 
 
 def prepare_output_folders(outputs_dir: Path) -> dict[str, Path]:
-    """清空並建立各步驟的輸出資料夾
+    """清空並建立各步驟的輸出資料夾, 並刪掉上一次的彙整檔 (SUMMARY_FILES)
 
-    Clear and create the per-step output folders.
+    Clear and create the per-step output folders and remove the previous summary files.
 
     清不掉 (最常見是上一次的 xlsx 還開在 Excel 裡) 就整個停下來:
     殘留的舊檔會讓使用者把上一次的結果當成這一次的。
@@ -440,6 +461,11 @@ def prepare_output_folders(outputs_dir: Path) -> dict[str, Path]:
         if folder.exists():
             shutil.rmtree(folder, onexc=lambda _func, path, _exc: failed.append(str(path)))
         folders[name] = folder
+    for name in SUMMARY_FILES:
+        try:
+            (outputs_dir / name).unlink(missing_ok=True)
+        except OSError:
+            failed.append(str(outputs_dir / name))
     if failed:
         extra = tr("\n… 另有 {extra} 個", extra=len(failed) - 10) if len(failed) > 10 else ""
         raise OutputFolderError(
@@ -953,6 +979,7 @@ class NGSProcessor:
 
         for number, (marked_label, step) in enumerate(steps, 1):
             label = tr(marked_label)
+            folder = NGS_STEPS[number - 1].folder
             logger.info(
                 tr(
                     "步驟 {number}/{total}：{label}（共 {count} 個樣本）",
@@ -987,7 +1014,9 @@ class NGSProcessor:
                     step(files)
                 except EmptyResultError as e:
                     logger.warning(f"{name}: {e}")
-                    stopped[name] = SampleOutcome(name, SampleStatus.EMPTY, str(e))
+                    stopped[name] = SampleOutcome(
+                        name, SampleStatus.EMPTY, str(e), stopped_at=folder
+                    )
                     active.remove(files)
                 except Exception as e:
                     # 完整的錯誤與 stack 寫進 log; 總結裡只放一行原因
@@ -996,6 +1025,7 @@ class NGSProcessor:
                         name,
                         SampleStatus.FAILED,
                         tr("步驟「{label}」：{error}", label=label, error=describe_error(e)),
+                        stopped_at=folder,
                     )
                     active.remove(files)
             logger.info(
@@ -1302,7 +1332,7 @@ class NGSProcessor:
             "-outfmt",
             "6 qseqid pident qcovs sscinames sacc",
             "-max_target_seqs",
-            "3",
+            str(BLAST_MAX_TARGET_SEQS),
             "-num_threads",
             str(WORKER_THREADS),
         ]
@@ -1367,12 +1397,38 @@ class NGSRun:
     samples: list[Sample]
     outputs_dir: Path
     processor: NGSProcessor = field(repr=False)
+    # 開始前的工具檢查結果 (寫 versions.txt 的同一份); 彙整表的方法段落從這裡取版本
+    tool_statuses: tuple[ToolStatus, ...] = ()
 
     def run(
         self, report: ProgressReporter | None = None, cancel: threading.Event | None = None
     ) -> AnalysisReport:
-        """執行分析 (耗時, 介面應在背景執行緒呼叫); cancel 被 set 時丟出 TaskCancelled"""
-        return self.processor.run_analysis(self.samples, report, cancel)
+        """執行分析 (耗時, 介面應在背景執行緒呼叫); cancel 被 set 時丟出 TaskCancelled
+
+        全部樣本跑完後寫一次跨樣本彙整 (src/summary.py)。彙整失敗不影響已寫好的各樣本結果:
+        完整錯誤記 log, 總結的注意事項明講「彙整表沒有產生」與原因。
+        """
+        result = self.processor.run_analysis(self.samples, report, cancel)
+        # 延後 import: summary 模組要用本模組的常數與資料結構, 放在模組層級會循環 import
+        from src.summary import write_ngs_summary
+
+        try:
+            files = write_ngs_summary(self, result)
+        except Exception as e:
+            logger.exception(tr("彙整表沒有產生：{path}", path=self.outputs_dir))
+            return dataclasses.replace(
+                result,
+                warnings=(
+                    *result.warnings,
+                    tr("彙整表沒有產生：{error}", error=describe_error(e)),
+                ),
+            )
+        return dataclasses.replace(
+            result,
+            warnings=(*result.warnings, *files.problems),
+            summary_xlsx=files.xlsx,
+            summary_csv=files.csv,
+        )
 
 
 def _is_inside(path: Path, parent: Path) -> bool:
@@ -1475,4 +1531,9 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
         config=config,
         folders=folders,
     )
-    return NGSRun(samples=samples, outputs_dir=outputs_dir, processor=processor)
+    return NGSRun(
+        samples=samples,
+        outputs_dir=outputs_dir,
+        processor=processor,
+        tool_statuses=tuple(tool_statuses),
+    )

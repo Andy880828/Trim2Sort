@@ -63,8 +63,16 @@ def tr(text: str, /, **values: object) -> str:
     英文模式下查不到翻譯時回傳中文原文並記一次警告: 寧可讓使用者看到中文,
     也不要顯示空白或讓程式出錯。
     """
+    return tr_in(_language, text, **values)
+
+
+def tr_in(language: str, text: str, /, **values: object) -> str:
+    """指定語言的 tr(): 同一份檔案要同時放中文與英文時用 (例如彙整表的方法段落)
+
+    原文要先用 N_() 標記 (靜態稽核只認得 tr() 與 N_())。不支援的語言代碼視同中文。
+    """
     template = text
-    if _language == "en":
+    if language == "en":
         translated = EN.get(text)
         if translated is None:
             if text not in _reported_missing:
