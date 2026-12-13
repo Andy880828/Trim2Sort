@@ -6,8 +6,8 @@
 
 **現在的狀態**
 
-- 版本 5.0.0（深色新介面、資料夾重整、BLAST 資料庫頁、Mac／Linux、新對照表、彙整表與報告、樣本資訊表、`run.json`），在分支 `feat/qt-ui`，**尚未合併到 `main`、尚未 push**。
-  `origin/main` 是 4.5.0，是本分支的祖先（可以快轉）。合併並 push 之後，實驗室電腦下次執行 `.bat` 會自動轉換資料夾結構並在 `app/.venv` 重裝套件。
+- 版本 5.0.0（深色新介面、資料夾重整、BLAST 資料庫頁、Mac／Linux、新對照表、彙整表與報告、樣本資訊表、`run.json`），**2026-12-13 發布**：`feat/qt-ui` 快轉合併到 `main`、標籤 `v5.0.0`、push（使用者同意後執行）。
+  實驗室電腦下次執行 `.bat` 會自動更新、轉換資料夾結構並在 `app/.venv` 重裝套件；這個轉換只在開發機上測過，還沒有在實驗室的電腦上確認。
 - 驗證基準（在 `app/` 底下執行）：`timeout 900 uv run pytest -q` 1182 passed、1 skipped（整套約 8 分鐘；2026-12-13）；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過。
   Linux（ubuntu:24.04 容器，commit `30072a2`）：啟動檔走完、五個工具就緒，3CH 樣本 ZOTU 69／物種 39／讀數 14,591、各步讀數與 Windows 逐欄相同，彙整表、報告、`run.json` 都有產生，資料庫路徑含中文可用。
   含工具的整套測試（commit `192374f`）：1162 passed、17 skipped、1 failed——FASTA 路徑含空白時建庫失敗（`-in` 的引號原本只在 Windows 加）。已修（`8c142a0`），容器裡用套件庫的 BLAST+ 2.12 重跑 `test_blastdb.py` 34 passed；官方的 2.17 還沒重跑（下載很慢）。
@@ -18,14 +18,13 @@
 **發布（使用者 2026-12-13 定的做法）**
 
 兩個途徑拿到同一個 git 倉庫：`git clone`，或含 `.git` 的 ZIP（放實驗室雲端的 `data\04-Softwares`，三支示範影片也放那裡；ZIP 只給 Windows）。步驟在 `ARCHITECTURE.md` 的「發布新版本」，ZIP 用 `scripts/make_release_zip.ps1` 做。
-還沒做的：改更新日誌的日期、合併到 `main`、標籤 `v5.0.0`、push（**push 要使用者明確說好才做**）、做 ZIP、上傳。
+發布當天做完的：更新日誌的日期、合併到 `main`、標籤 `v5.0.0`、push、做 ZIP。使用者要做的：把 ZIP 與三支 MP4 上傳到雲端，並在實驗室的電腦上各試一次（新裝、從 4.5 更新）。
 
 **還開著的小事**
 
-1. 使用者暫放的蝦虎原圖 `app/docs/Gemini_Generated_Image_*.png` 未追蹤、未提交，要留要刪。
-2. 引用格式的作者順序（目前 Lin, C.-H., & Chang, C.-C.）。
-3. 報告的「輸出資料夾」寫完整路徑（含使用者資料夾名稱）；使用者看過清單後沒有要求改。
-4. 對照表裡三組「兩個學名共用一個中文名」（*Anguilla bicolor*／*A. pacifica*、*Platybelone argalus*／*P. platyura*、*Acrossocheilus labiatus*／*A. paradoxus*）與 `logs/ref_update/review.csv` 沒有逐列看。
+1. 引用格式的作者順序（目前 Lin, C.-H., & Chang, C.-C.）。
+2. 報告的「輸出資料夾」寫完整路徑（含使用者資料夾名稱）；使用者看過清單後沒有要求改。
+3. 對照表裡三組「兩個學名共用一個中文名」（*Anguilla bicolor*／*A. pacifica*、*Platybelone argalus*／*P. platyura*、*Acrossocheilus labiatus*／*A. paradoxus*）與 `logs/ref_update/review.csv` 沒有逐列看。
 
 **第十輪（使用者 2026-12-13 選定範圍；原話：「我不希望加入太多不必要的功能讓產品失焦」）**
 
