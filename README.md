@@ -163,8 +163,8 @@ NGS 與 Sanger 都要用 BLAST 資料庫。序列因研究而異，程式不下�
 | 項目 | 是什麼 | 去哪裡拿 |
 | --- | --- | --- |
 | 序列 FASTA | 要建庫的序列；標頭以 accession 開頭 | 可至 [NCBI Nucleotide](https://www.ncbi.nlm.nih.gov/nuccore) 搜尋後下載 FASTA（見「序列 FASTA 怎麼取得」）；有自己定序的序列也可以放進去（見「自己定序的序列」） |
-| `accession2taxid` | accession 對應 taxid 的表，用來查每條序列的物種 | 可至 NCBI Taxonomy FTP [`pub/taxonomy/accession2taxid/`](https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/accession2taxid/) 下載 `nucl_gb.accession2taxid.gz`（約 2.7 GB，不用解壓縮） |
-| `taxdb` | taxid 轉成學名 | 可至 NCBI BLAST FTP [`blast/db/`](https://ftp.ncbi.nlm.nih.gov/blast/db/) 下載 `taxdb.tar.gz`（約 66 MB，不用解壓縮） |
+| `accession2taxid` | accession 對應 taxid 的表，用來查每條序列的物種 | 可至 NCBI Taxonomy FTP [`pub/taxonomy/accession2taxid/`](https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/accession2taxid/) 下載 `nucl_gb.accession2taxid.gz`（數 GB，不用解壓縮） |
+| `taxdb` | taxid 轉成學名 | 可至 NCBI BLAST FTP [`blast/db/`](https://ftp.ncbi.nlm.nih.gov/blast/db/) 下載 `taxdb.tar.gz`（不用解壓縮） |
 
 步驟：
 

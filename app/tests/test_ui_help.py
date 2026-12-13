@@ -128,6 +128,28 @@ def test_link_rule_detects_bad_urls() -> None:
         assert not ok, url
 
 
+# 外部檔案的大小會變 (NCBI 的 accession2taxid 與 taxdb 每週更新): 卡片與連結不寫死「約 2.7 GB」這類數字
+FILE_SIZE = re.compile(r"\d[\d.,]*\s*(?:[KMGT]i?B)\b")
+
+
+def test_cards_do_not_hardcode_download_sizes() -> None:
+    """中英文的卡片內文與連結文字都不可有檔案大小的數字 (過期了沒有人會發現)"""
+    texts = [entry.body for entry in CARDS.values()] + [link.label for link in all_links()]
+    assert len(texts) > len(CARDS), "空跑防護: 要掃得到內文與連結"
+    for text in texts:
+        assert not FILE_SIZE.search(text), text
+        assert text in EN, text
+        assert not FILE_SIZE.search(EN[text]), EN[text]
+
+
+def test_size_rule_detects_hardcoded_sizes() -> None:
+    """偵測規則自身的正反例"""
+    for text in ("檔案很大（約 2.7 GB）", "taxdb.tar.gz (about 66 MB)", "about 1,024 KB", "4.4GiB"):
+        assert FILE_SIZE.search(text), text
+    for text in ("檔案有數 GB，NCBI 每週更新。", "several GB", "Q30", "150 bp", "MiFish-U"):
+        assert not FILE_SIZE.search(text), text
+
+
 def test_link_host_list_has_no_dead_entries() -> None:
     hosts = {urlparse(link.url).hostname for link in all_links()}
     assert set(LINK_HOSTS) == hosts

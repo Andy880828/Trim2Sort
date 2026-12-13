@@ -61,14 +61,13 @@ NCBI_TAXONOMY = HelpLink(
 NUCCORE = HelpLink(
     N_("NCBI Nucleotide（查詢、下載 FASTA）"), "https://www.ncbi.nlm.nih.gov/nuccore"
 )
-# 檔案大小是 2026-12 查到的 (nucl_gb 2,744,185,590 位元組; taxdb.tar.gz 65,779,571 位元組), 只寫約數
+# 這兩個檔 NCBI 固定用同一個檔名、原地更新 (每週), 連結不會過期; 大小會一直變, 所以卡片與連結都不寫數字
+# (2026-12 查到 nucl_gb 約 2.7 GB、taxdb.tar.gz 約 66 MB; tests/test_ui_help.py 擋下寫死的大小)
 ACCESSION2TAXID_FILE = HelpLink(
-    N_("nucl_gb.accession2taxid.gz（約 2.7 GB）"),
+    N_("下載 nucl_gb.accession2taxid.gz"),
     "https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/accession2taxid/nucl_gb.accession2taxid.gz",
 )
-TAXDB_FILE = HelpLink(
-    N_("taxdb.tar.gz（約 66 MB）"), "https://ftp.ncbi.nlm.nih.gov/blast/db/taxdb.tar.gz"
-)
+TAXDB_FILE = HelpLink(N_("下載 taxdb.tar.gz"), "https://ftp.ncbi.nlm.nih.gov/blast/db/taxdb.tar.gz")
 FASTA_FORMAT = HelpLink(
     N_("NCBI FASTA 格式說明"), "https://www.ncbi.nlm.nih.gov/genbank/fastaformat/"
 )
@@ -229,7 +228,7 @@ CARDS: dict[str, HelpEntry] = {
         N_("accession2taxid"),
         N_(
             "依 FASTA 的 accession 查出 taxid。要下載 nucl_gb.accession2taxid.gz（非 WGS、TSA 的核酸序列紀錄），"
-            "不用解壓縮，直接選這個 .gz。檔案很大（約 2.7 GB），NCBI 每週更新。"
+            "不用解壓縮，直接選這個 .gz。檔案有數 GB，NCBI 每週更新。"
         ),
         (ACCESSION2TAXID_FILE, ACCESSION2TAXID_README),
     ),
@@ -246,7 +245,7 @@ CARDS: dict[str, HelpEntry] = {
         N_("taxdb"),
         N_(
             "NCBI 的物種名稱表，BLAST 用它把 taxid 轉成學名；沒有它，結果的學名是 N/A。"
-            "要下載 taxdb.tar.gz（約 66 MB），不用解壓縮，直接選這個檔；建庫時會一起放進輸出資料夾。"
+            "要下載 taxdb.tar.gz，不用解壓縮，直接選這個檔；建庫時會一起放進輸出資料夾。"
         ),
         (TAXDB_FILE, BLASTDB_FTP),
     ),
