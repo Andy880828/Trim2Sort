@@ -602,6 +602,25 @@ def test_scan_databases_names_combined_and_plain_and_skips_volumes(tmp_path: Pat
     assert ngs.get_database_name("(Combined) mix") == "mix"
 
 
+def test_scan_databases_lists_old_format_databases_once(tmp_path: Path) -> None:
+    """舊格式 (第 4 版, 沒有 .ndb) 以 .nin 辨識; 新格式也有 .nin, 不可因此列兩次; 分卷由 .nal 代表"""
+    for name in (
+        "old.nin",
+        "old.nsq",
+        "old.nhr",
+        "new.ndb",
+        "new.nin",
+        "big.00.nin",
+        "big.01.nin",
+        "big.nal",
+    ):
+        (tmp_path / name).write_bytes(b"")
+    assert sorted(ngs.scan_databases(tmp_path)) == ["(Combined) big", "new", "old"]
+    assert ngs.blast_database_problem(tmp_path, "old") is None
+    problem = ngs.blast_database_problem(tmp_path, "absent")
+    assert problem is not None and problem[0] == "找不到 BLAST 資料庫"
+
+
 def test_scan_databases_raises_oserror_when_unreadable(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         ngs.scan_databases(tmp_path / "missing")

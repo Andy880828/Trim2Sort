@@ -1,8 +1,8 @@
 """NGS 分析頁: 資料庫資料夾與下拉、樣本資料夾、輸出資料夾, 與 NGS 設定
 
-NGS analysis page. The shared skeleton is in analysis.py; this file holds what only NGS has:
-database scan, sample pairing feedback, previous-output warning, settings, database warm-up
-and the run request.
+NGS analysis page. The shared skeleton is in analysis.py (database folder and dropdown, primer sets
+and the settings dialog are shared with Sanger); this file holds what only NGS has:
+sample pairing feedback, previous-output warning, thresholds, database warm-up and the run request.
 """
 
 from collections.abc import Callable
@@ -13,12 +13,11 @@ import threading
 from typing import cast
 
 from PySide6.QtCore import QObject, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QWidget
 
 from src.ngs import (
     NGS_STEPS,
-    NGS_TOOLS,
     WARM_MEMORY_RATIO,
     AnalysisReport,
     NGSConfig,
@@ -27,16 +26,13 @@ from src.ngs import (
     SamplePairingError,
     database_files,
     find_previous_outputs,
-    has_taxdb,
     list_sequence_files,
     pair_samples,
     prepare_ngs_run,
-    scan_databases,
     should_warm,
     total_physical_memory,
     warm_database,
 )
-from src.primers import BUILTIN_SETS, DEFAULT_SET, display_name, load_custom_primers, name_key
 from src.ui.analysis import (
     NO_FEEDBACK,
     AnalysisPage,
@@ -44,24 +40,14 @@ from src.ui.analysis import (
     FeedbackKind,
     SampleScan,
     StepInfo,
-    StepRow,
-    path_problem_feedback,
 )
 from src.ui.fish_lines import Mood, Say, line_text
 from src.ui.page_base import Shell
-from src.ui.paint import BadgeState
 from src.ui.results_view import common_suffix
-from src.ui.settings_dialog import (
-    SettingsDialog,
-    SettingsValues,
-    default_values,
-    values_from_config,
-)
+from src.ui.settings_dialog import NGS_PROFILE, SettingsValues, values_from_config
 from src.utils import ui_state
 from src.utils.i18n import N_, tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import blast_path_problem
-from src.utils.tools import find_tool
 
 logger = get_logger(__name__)
 
@@ -109,16 +95,13 @@ class NgsPage(AnalysisPage):
     help_samples = "ngs-samples"
     help_settings = "ngs-settings"
     help_flow = "ngs-flow"
-    clickable_params = True
     per_sample = True
+    settings_profile = NGS_PROFILE
+    # 資料庫列沿用 5.0 的文字 (版面逐像素不變); 「BLAST 資料庫」正名由 NGS 頁的工作包處理,
+    # 合併後兩頁文字一致時刪掉這四行, 改用 AnalysisPage 的共用預設
 
     def __init__(self, shell: Shell, parent: QWidget | None = None) -> None:
         self.config = NGSConfig()
-        self.tool_overrides: dict[str, str] = {}
-        # 記住的 Primer 組合名稱 (ui_state); 找不到時改用預設, 但名稱照樣保留, 直到使用者在設定按「確定」
-        self._remembered_primer = ""
-        self._missing_primer = ""
-        self._auto_tools: dict[str, str] | None = None
         self._warm_key: tuple[str, str] | None = None
         self._warm_state = WarmState.IDLE
         self._warm_cancel: threading.Event | None = None
@@ -126,9 +109,6 @@ class NgsPage(AnalysisPage):
         self._warm_signals = _WarmSignals()
         super().__init__(shell, parent)
         self._warm_signals.done.connect(self._on_warm_done)
-        shortcut = QShortcut(QKeySequence("Ctrl+,"), self)
-        shortcut.activated.connect(self._settings_shortcut)
-        self._settings_shortcut_obj = shortcut
         self.finish_init()
         saved = self.restore_state(ui_state.NGS_FOLDER_KEYS, ui_state.NGS_TEXT_KEYS)
         self._restore_primer(saved.get("primer_set", ""))
@@ -151,102 +131,13 @@ class NgsPage(AnalysisPage):
             for step in NGS_STEPS
         ]
 
-    # --- 資料庫列 ---
-
-    def build_database_row(self) -> StepRow:
-        row = StepRow(1, tr("BLAST 資料庫資料夾"))
-        assert row.path_field is not None
-        row.path_field.setPlaceholderText(tr("尚未選擇"))
-        self._preferred_selector = ""
-        self.choice_row = StepRow(
-            None, tr("使用的 BLAST 資料庫"), kind="drop", placeholder=tr("先選 BLAST 資料庫資料夾")
-        )
-        assert self.choice_row.dropdown is not None
-        self.db_combo = self.choice_row.dropdown
-        self.db_combo.currentIndexChanged.connect(self._on_database_selected)
-        row.committed.connect(lambda _text: self.on_database_changed())
-        row.browse_clicked.connect(self._browse_database)
-        return row
-
-    def input_rows(self) -> list[StepRow]:
-        return [self.database_row, self.choice_row, self.samples_row, self.outputs_row]
-
-    def _refresh_badges(self) -> None:
-        super()._refresh_badges()
-        self.choice_row.set_state(BadgeState.DONE if self.db_combo.isEnabled() else BadgeState.TODO)
-
-    def _browse_database(self) -> None:
-        chosen = self.database_row.browse_folder(tr("選擇 BLAST 資料庫資料夾"))
-        if chosen and self.database_row.path_field:
-            self.database_row.path_field.set_path(chosen)
-            self.on_database_changed()
-
-    def _on_database_selected(self) -> None:
-        self._clear_notices()
-        self._database_ready = self.db_combo.isEnabled() and self.db_combo.currentIndex() >= 0
-        self._maybe_warm()
-        self._after_edit()
-
-    def fill_database(self, database_dir: str, database: str) -> None:
-        if self.database_row.path_field is not None and database_dir:
-            self.database_row.path_field.set_path(database_dir)
-        self._preferred_selector = database
-
-    def eval_database(self) -> None:
-        field_ = self.database_row.path_field
-        assert field_ is not None
-        text = field_.path()
-        combo = self.db_combo
-        wanted = self._preferred_selector or (combo.currentText() if combo.isEnabled() else "")
-        self._preferred_selector = ""
-        self._database_ready, self._database_reason = False, ""
-        feedback = (
-            Feedback(FeedbackKind.MUTED, tr("含 BLAST 資料庫（.nal 或 .ndb）"))
-            if not text
-            else NO_FEEDBACK
-        )
-        mark_field = True
-        names: list[str] = []
-        if text and not Path(text).is_dir():
-            self._database_reason = tr("資料夾不存在，請重新選擇")
-            feedback = Feedback(FeedbackKind.ERROR, self._database_reason)
-        elif found := blast_path_problem(Path(text), tr("BLAST 資料庫資料夾")) if text else None:
-            feedback = path_problem_feedback(found)
-            self._database_reason = feedback.text
-        elif text:
-            try:
-                names = sorted(scan_databases(Path(text)))
-            except OSError as error:
-                self._database_reason = tr("無法讀取資料夾：{error}", error=error)
-                feedback = Feedback(FeedbackKind.ERROR, self._database_reason)
-            else:
-                if not names:
-                    feedback = Feedback(FeedbackKind.ERROR, tr("這個資料夾裡沒有 .nal / .ndb"))
-                    mark_field = False
-                elif not has_taxdb(Path(text)):
-                    feedback = Feedback(
-                        FeedbackKind.WARNING,
-                        tr("找不到 taxdb.btd / taxdb.bti，結果的學名會是 N/A"),
-                    )
-                else:
-                    feedback = Feedback(
-                        FeedbackKind.OK, tr("找到 {count} 個 BLAST 資料庫", count=len(names))
-                    )
-        combo.blockSignals(True)
-        combo.set_items(names, names.index(wanted) if wanted in names else (0 if names else -1))
-        combo.blockSignals(False)
-        combo.set_error(bool(text) and not names and not self._database_reason)
-        self._database_ready = bool(names)
-        self.database_row.set_feedback(feedback, mark_field=mark_field)
-        self._maybe_warm()
-
     def samples_hint(self) -> str:
         return tr("成對的 R1、R2 FASTQ")
 
-    def missing_database(self) -> bool:
-        return not self._database_ready
-
     # --- 資料庫預讀 ---
+
+    def on_database_evaluated(self) -> None:
+        self._maybe_warm()
 
     def _current_warm_key(self) -> tuple[str, str] | None:
         field_ = self.database_row.path_field
@@ -403,128 +294,27 @@ class NgsPage(AnalysisPage):
             return Feedback(FeedbackKind.ERROR, tr("無法讀取資料夾：{error}", error=error))
         return NO_FEEDBACK
 
-    # --- 記住的欄位 ---
-
-    def save_values(self) -> dict[str, str]:
-        values: dict[str, str] = {}
-        for key, row in (
-            ("database_path", self.database_row),
-            ("samples_path", self.samples_row),
-            ("outputs_path", self.outputs_row),
-        ):
-            path = row.path_field.path() if row.path_field else ""
-            if path and Path(path).is_dir():
-                values[key] = path
-        if self._database_ready:
-            values["database_selector"] = self.db_combo.currentText()
-        if self._remembered_primer:
-            values["primer_set"] = self._remembered_primer
-        return values
-
-    def _restore_primer(self, name: str) -> None:
-        """套用上次選的 Primer 組合; 名稱已不存在 (檔案被改或刪) 時用預設並明講, 不無聲換掉"""
-        self._remembered_primer = name
-        if not name:
-            return
-        key = name_key(name)
-        found = next(
-            (s for s in (*BUILTIN_SETS, *load_custom_primers().sets) if name_key(s.name) == key),
-            None,
-        )
-        if found is None:
-            logger.warning(
-                tr(
-                    "上次用的「{name}」找不到，已改用 {fallback}",
-                    name=name,
-                    fallback=DEFAULT_SET.name,
-                )
-            )
-            self._missing_primer = name
-            self.config.primer_set = DEFAULT_SET
-        else:
-            self.config.primer_set = found
-        self._after_eval()  # 參數列與標頭的摘要跟著換
-
-    def primer_notice(self) -> str:
-        """上次的組合找不到時的完整說明 (設定對話框顯示); 沒有則空字串"""
-        if not self._missing_primer:
-            return ""
-        return tr(
-            "上次用的「{name}」找不到，已改用 {fallback}",
-            name=self._missing_primer,
-            fallback=DEFAULT_SET.name,
-        )
-
     # --- 設定 ---
 
-    def settings_modified(self) -> bool:
-        """設定是否和預設不同 (Primer、門檻或手動指定的工具)"""
-        return values_from_config(self.config, self.tool_overrides) != default_values() or bool(
-            self.tool_overrides
-        )
+    def primer_config(self) -> NGSConfig:
+        return self.config
 
-    def summary_text(self) -> str:
-        primer = display_name(self.config.primer_set)
-        if self._missing_primer:
-            primer = tr("找不到上次的組合，改用 {name}", name=primer)
-        text = SUMMARY_FORMAT.format(
-            primer=primer,
-            quality=self.config.quality_threshold,
-            length=self.config.length_threshold,
-        )
-        if self.settings_modified():
-            text = tr("{summary} · 已修改", summary=text)
-        return text
+    def settings_values(self) -> SettingsValues:
+        return values_from_config(self.config, self.tool_overrides)
 
-    def summary_warning(self) -> bool:
-        return bool(self._missing_primer)
-
-    def auto_tools(self) -> dict[str, str]:
-        """自動偵測的工具路徑 (第一次開設定時才偵測); 找不到的為空字串"""
-        if self._auto_tools is None:
-            self._auto_tools = {
-                name: str(path) if (path := find_tool(name)) else "" for name in NGS_TOOLS
-            }
-        return self._auto_tools
-
-    def _settings_shortcut(self) -> None:
-        if self.isVisible() and not self._running:
-            self.open_settings()
-
-    def _on_params_clicked(self) -> None:
-        self.open_settings()
-
-    def make_settings_dialog(self) -> SettingsDialog:
-        return SettingsDialog(
-            values_from_config(self.config, self.tool_overrides),
-            self.auto_tools(),
-            self,
-            notice=self.primer_notice(),
-        )
-
-    def open_settings(self) -> None:
-        """開設定對話框; 確定後套用到這次執行 (只記住 Primer 組合的名稱, 門檻與工具不記)"""
-        if self._running:
-            return
-        dialog = self.make_settings_dialog()
-        if dialog.exec() != SettingsDialog.DialogCode.Accepted:
-            return
-        self.apply_settings(dialog.values())
-
-    def apply_settings(self, values: SettingsValues) -> None:
-        self.config.primer_set = values.primer_set
-        # 未儲存的自訂組合沒有名稱可記: 下次啟動回到預設 (摘要寫著「自訂（未儲存）」)
-        self._remembered_primer = values.primer_set.name
-        self._missing_primer = ""
+    def apply_config(self, values: SettingsValues) -> None:
+        assert values.length_threshold is not None  # NGS 的設定對話框一定有長度門檻
         self.config.quality_threshold = values.quality_threshold
         self.config.length_threshold = values.length_threshold
-        self.tool_overrides = dict(values.tool_overrides)
-        self._clear_notices()
-        self._save_state()
-        self._after_eval()
 
-    def extra_tab_widgets(self) -> list[QWidget]:
-        return []
+    def summary_text(self) -> str:
+        return self.mark_modified(
+            SUMMARY_FORMAT.format(
+                primer=self.primer_summary(),
+                quality=self.config.quality_threshold,
+                length=self.config.length_threshold,
+            )
+        )
 
     # --- 開始 ---
 

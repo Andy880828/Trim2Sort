@@ -1,4 +1,4 @@
-"""Sanger 流程中不呼叫外部工具的部分: 樣本編號、輸出檔名、結果表、資料庫檢查"""
+"""Sanger 流程中不呼叫外部工具的部分: 樣本編號、輸出檔名、結果表、BLAST 資料庫與設定的檢查"""
 
 from datetime import datetime
 from pathlib import Path
@@ -6,7 +6,8 @@ import threading
 
 import pytest
 
-from src import sanger
+from src import ngs, sanger
+from src.primers import COI_F1R1, MIFISH_U
 from src.utils.background import PreflightError, TaskCancelled
 from src.utils.tools import ToolOrigin, ToolStatus
 
@@ -61,34 +62,31 @@ def test_result_when_blast_found_nothing(tmp_path: Path) -> None:
     assert list(table["No"]) == ["S1", "S2"]
 
 
-def test_missing_database_is_reported_before_analysis(
+def test_legacy_database_folder_is_found_only_where_5_0_put_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """5.0 以前 Sanger 的資料庫固定在 Trim2Sort 資料夾底下: 只用來預先帶入, 依 db-12S、db-CO1 的順序"""
     monkeypatch.setattr(sanger, "get_workspace_root", lambda: tmp_path)
-    database = sanger.SANGER_DATABASES["Teleostei-12S"]
-    with pytest.raises(sanger.SangerInputError, match="db-12S"):
-        sanger.check_sanger_database(database)
-    db_dir = tmp_path / database.folder
-    db_dir.mkdir()
-    (db_dir / f"{database.name}.ndb").write_bytes(b"")
-    assert sanger.check_sanger_database(database) == db_dir
+    assert sanger.legacy_database_dir() is None
+    (tmp_path / "db-CO1").mkdir()
+    assert sanger.legacy_database_dir() == tmp_path / "db-CO1"
+    (tmp_path / "db-12S").mkdir()
+    assert sanger.legacy_database_dir() == tmp_path / "db-12S"
 
 
 def test_database_path_blast_cannot_read_is_reported_before_analysis(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Windows 上 BLAST 讀不到路徑含中文的資料庫 (實測): Sanger 的資料庫在專案資料夾下, 專案路徑有中文就擋"""
-    root = tmp_path / "專案"
-    monkeypatch.setattr(sanger, "get_workspace_root", lambda: root)
-    database = sanger.SANGER_DATABASES["Teleostei-12S"]
-    db_dir = root / database.folder
-    db_dir.mkdir(parents=True)
-    (db_dir / f"{database.name}.ndb").write_bytes(b"")
+    """Windows 上 BLAST 讀不到路徑含中文的資料庫 (實測): 開始前就擋, 不等到 BLAST 步驟"""
+    db_dir = tmp_path / "資料庫"
+    db_dir.mkdir()
+    (db_dir / "12S.ndb").write_bytes(b"")
     monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
-    with pytest.raises(sanger.SangerInputError, match="Trim2Sort"):
-        sanger.check_sanger_database(database)
+    problem = ngs.blast_database_problem(db_dir, "12S")
+    assert problem is not None and problem[0] == "路徑含非英文字元"
     monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: False)
-    assert sanger.check_sanger_database(database) == db_dir
+    assert ngs.blast_database_problem(db_dir, "12S") is None
+    assert ngs.blast_database_problem(db_dir, "16S") is not None  # 資料夾裡沒有這個資料庫
 
 
 def test_blastn_finds_the_database_by_name_from_its_folder(
@@ -113,14 +111,6 @@ def test_report_summary_distinguishes_clean_and_partial_runs(tmp_path: Path) -> 
     )
     assert clean.all_ok and not partial.all_ok
     assert "沒有結果 1" in partial.summary() and "S1" in partial.summary()
-
-
-def test_every_database_option_uses_a_builtin_primer_set() -> None:
-    """Sanger 的 Primer 只來自內建清單 (與 NGS 共用同一份定義, 不另外放 Primer 檔)"""
-    from src.primers import BUILTIN_SETS
-
-    for label, database in sanger.SANGER_DATABASES.items():
-        assert database.primer_set in BUILTIN_SETS, label
 
 
 def test_numeric_sample_ids_stay_text(tmp_path: Path) -> None:
@@ -148,6 +138,7 @@ def test_both_result_files_list_samples_in_the_same_order(
 
     monkeypatch.setattr(sanger, "merge_ab1_to_fastq", lambda _files, _fastq: None)
     monkeypatch.setattr(sanger, "trim_with_cutadapt", lambda *_a: None)
+    monkeypatch.setattr(sanger, "primer_found_note", lambda *_a: "")
     monkeypatch.setattr(
         sanger, "convert_fastq_to_fasta", lambda _q, fasta: fasta.write_text(">x\nA\n")
     )
@@ -161,8 +152,9 @@ def test_both_result_files_list_samples_in_the_same_order(
     prefix = tmp_path / "out"
     report = sanger.run_sanger_analysis(
         [Path("312.ab1"), Path("001.ab1"), Path("310.ab1")],
-        sanger.SANGER_DATABASES["Teleostei-12S"],
+        sanger.SangerConfig(),
         tmp_path,
+        "12S",
         prefix,
         {"cutadapt": Path("c"), "blastn": Path("b")},
         ref_path=find_latest_ref_file(),
@@ -201,17 +193,15 @@ def _fake_tools(ok: bool = True):
 @pytest.fixture
 def ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> sanger.SangerRequest:
     """資料庫、工具、ab1 都齊全的請求; 各測試再破壞其中一項"""
-    root = tmp_path / "root"
-    database = sanger.SANGER_DATABASES["Teleostei-12S"]
-    (root / database.folder).mkdir(parents=True)
-    (root / database.folder / f"{database.name}.ndb").write_bytes(b"")
-    monkeypatch.setattr(sanger, "get_workspace_root", lambda: root)
+    db_dir = tmp_path / "shared db"  # 與 NGS 共用的資料夾; 路徑有空白也要能用
+    db_dir.mkdir()
+    (db_dir / "12S_fish.ndb").write_bytes(b"")
     monkeypatch.setattr(sanger, "check_tools", _fake_tools(True))
     samples, outputs = tmp_path / "samples", tmp_path / "outputs"
     samples.mkdir()
     outputs.mkdir()
     (samples / "A01.ab1").write_bytes(b"")
-    return sanger.SangerRequest("Teleostei-12S", samples, outputs, ref_path="C:/ref/ref_x.xlsx")
+    return sanger.SangerRequest(db_dir, "12S_fish", samples, outputs, ref_path="C:/ref/ref_x.xlsx")
 
 
 def _preflight_field(request: sanger.SangerRequest) -> str:
@@ -230,6 +220,45 @@ def test_prepare_sanger_run_succeeds_and_records_the_ref_used(
     assert "C:/ref/ref_x.xlsx" in versions
 
 
+def test_versions_file_records_the_chosen_primer_set_cutoff_and_database(
+    ready: sanger.SangerRequest,
+) -> None:
+    """Primer 組合與門檻改成可調之後, versions.txt 要記下這次實際用的值 (不是預設值)"""
+    from dataclasses import replace
+
+    config = sanger.SangerConfig(primer_set=COI_F1R1, quality_cutoff=20)
+    run = sanger.prepare_sanger_run(replace(ready, config=config))
+    versions = Path(f"{run.output_prefix}_versions.txt").read_text(encoding="utf-8")
+    for expected in (
+        "Primer 組合: COI F1/R1",
+        f"正向 Primer（5'→3'）: {COI_F1R1.forward}",
+        f"反向 Primer（5'→3'）: {COI_F1R1.reverse}",
+        "品質修剪門檻: 20",
+        f"BLAST 資料庫: 12S_fish ({ready.database_dir})",
+    ):
+        assert expected in versions
+    # 分析期間改設定不影響這次執行
+    config.quality_cutoff = 5
+    assert run.config.quality_cutoff == 20 and run.config.primer_set is COI_F1R1
+    assert sanger.SangerConfig().primer_set is MIFISH_U
+
+
+def test_tool_overrides_reach_the_tool_check(
+    ready: sanger.SangerRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    seen: list[dict[str, str] | None] = []
+
+    def fake(names, explicit=None):
+        seen.append(explicit)
+        return _fake_tools(True)(names, explicit)
+
+    monkeypatch.setattr(sanger, "check_tools", fake)
+    sanger.prepare_sanger_run(replace(ready, tool_overrides={"cutadapt": "", "blastn": "C:/b.exe"}))
+    assert seen == [{"blastn": "C:/b.exe"}]
+
+
 def test_prepare_sanger_run_each_failure_names_its_field(
     ready: sanger.SangerRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -237,12 +266,17 @@ def test_prepare_sanger_run_each_failure_names_its_field(
 
     assert _preflight_field(replace(ready, samples_dir=ready.samples_dir / "no")) == "samples"
     assert _preflight_field(replace(ready, outputs_dir=ready.outputs_dir / "no")) == "outputs"
-    assert _preflight_field(replace(ready, database_key="不存在")) == "database"
+    assert _preflight_field(replace(ready, database_selector="不存在")) == "database"
     (ready.samples_dir / "A01.ab1").unlink()
     assert _preflight_field(ready) == "samples"  # 沒有 ab1
     (ready.samples_dir / "A01.ab1").write_bytes(b"")
-    monkeypatch.setattr(sanger, "get_workspace_root", lambda: ready.outputs_dir / "elsewhere")
-    assert _preflight_field(ready) == "database"  # 資料庫檔不在
+    elsewhere = replace(ready, database_dir=ready.outputs_dir / "elsewhere")
+    assert _preflight_field(elsewhere) == "database"  # 資料庫檔不在
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
+    chinese = ready.database_dir.parent / "中文"
+    chinese.mkdir()
+    (chinese / "12S_fish.ndb").write_bytes(b"")
+    assert _preflight_field(replace(ready, database_dir=chinese)) == "database"
 
 
 def test_prepare_sanger_run_tool_problem_and_same_folder(
@@ -271,7 +305,6 @@ def test_sanger_cancel_stops_before_the_next_step(
     monkeypatch.setattr(
         sanger, "trim_with_cutadapt", lambda *_a: pytest.fail("取消後不應再執行下一步")
     )
-    database = sanger.SANGER_DATABASES["Teleostei-12S"]
     steps: list[str] = []
 
     def report(text: str, fraction: float | None = None) -> None:
@@ -280,8 +313,9 @@ def test_sanger_cancel_stops_before_the_next_step(
     with pytest.raises(TaskCancelled):
         sanger.run_sanger_analysis(
             [Path("A.ab1")],
-            database,
+            sanger.SangerConfig(),
             tmp_path,
+            "12S",
             tmp_path / "out",
             {"cutadapt": Path("c"), "blastn": Path("b")},
             report=report,
@@ -297,8 +331,9 @@ def test_sanger_cancelled_before_the_first_step_does_nothing(tmp_path: Path) -> 
     with pytest.raises(TaskCancelled):
         sanger.run_sanger_analysis(
             [Path("A.ab1")],
-            sanger.SANGER_DATABASES["Teleostei-12S"],
+            sanger.SangerConfig(),
             tmp_path,
+            "12S",
             tmp_path / "out",
             {},
             cancel=cancel,

@@ -160,8 +160,6 @@ NGS: dict[str, str] = {
         "folder: {path}"
     ),
     "無法讀取樣本資料夾": "Cannot read the samples folder",
-    "請先選擇資料庫。": "Select a database first.",
-    "未選擇資料庫": "No database selected",
     "無法開始分析": "Cannot start analysis",
     # Sanger 步驟名稱
     "讀取 ab1 檔": "Reading ab1 files",

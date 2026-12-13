@@ -1,7 +1,12 @@
-"""Sanger 分析頁: 資料庫下拉、ab1 樣本資料夾、輸出資料夾 (可取消)
+"""Sanger 分析頁: BLAST 資料庫資料夾與下拉、ab1 樣本資料夾、輸出資料夾, 與 Sanger 設定 (可取消)
 
-Sanger analysis page. The shared skeleton is in analysis.py; this file holds what only Sanger has:
-the database dropdown, ab1 scan feedback, the result file name hint and the run request.
+Sanger analysis page. The shared skeleton is in analysis.py (the BLAST database folder and dropdown,
+primer sets and the settings dialog work exactly as on the NGS page); this file holds what only
+Sanger has: the first-run database folder, ab1 scan feedback, the result file name hint and the
+run request.
+
+BLAST 資料庫與 NGS 是同一種 (一般的核酸資料庫加 taxdb), 可以共用同一個資料夾; 不預讀
+(理由見 SangerPage 的說明)。
 """
 
 from collections.abc import Callable
@@ -12,14 +17,14 @@ from typing import cast
 from PySide6.QtWidgets import QWidget
 
 from src.sanger import (
-    SANGER_DATABASES,
-    SANGER_QUALITY_CUTOFF,
     SANGER_STEPS,
+    SangerConfig,
     SangerInputError,
     SangerReport,
     SangerRequest,
     SangerRun,
     choose_output_prefix,
+    legacy_database_dir,
     list_ab1_files,
     prepare_sanger_run,
     sanger_sample_id,
@@ -31,34 +36,73 @@ from src.ui.analysis import (
     FeedbackKind,
     SampleScan,
     StepInfo,
-    StepRow,
 )
 from src.ui.page_base import Shell
+from src.ui.settings_dialog import SANGER_PROFILE, SettingsValues, values_from_sanger_config
 from src.utils import ui_state
 from src.utils.i18n import N_, tr
+from src.utils.logger_utils import get_logger
+
+logger = get_logger(__name__)
 
 # 里程碑的標籤: 步驟順序與 SANGER_STEPS 一一對應; 完整名稱取自 SANGER_STEPS
 SHORT_LABELS = (N_("讀取 ab1"), N_("修剪"), N_("BLAST"), N_("整理"))
 
 
+def initial_database_dir() -> tuple[str, str]:
+    """還沒選過 BLAST 資料庫資料夾時預先帶入的資料夾與來源說明 (已翻譯); 都沒有回傳 ("", "")
+
+    依序: 1. 5.0 以前 Sanger 的固定位置 (Trim2Sort 資料夾底下的 db-12S、db-CO1): 升級後的電腦照舊用
+    同一個資料庫, 最不會讓人意外; 2. NGS 頁記住的資料夾 (同一種 BLAST 資料庫, 很可能就是要用的那個)。
+    兩者都只是預先帶入, 欄位下方寫明來源; 使用者改過之後就照 ui_state 記住的。
+    """
+    legacy = legacy_database_dir()
+    if legacy is not None:
+        return str(legacy), tr("帶入舊版的位置 {folder}", folder=legacy.name)
+    ngs = ui_state.load_state(ui_state.NGS_SECTION, ("database_path",), ())
+    if ngs.get("database_path"):
+        return ngs["database_path"], tr("帶入 NGS 頁的資料夾")
+    return "", ""
+
+
 class SangerPage(AnalysisPage):
-    """Sanger 分析頁"""
+    """Sanger 分析頁
+
+    不沿用 NGS 的資料庫預讀: NGS 在 BLAST 前還有幾分鐘的 A–G 步驟, 預讀和它們同時進行才省得到時間;
+    Sanger 開始後幾秒就進入 BLAST, 沒有可以重疊的時間, 預讀只會和 blastn 搶同一顆硬碟。
+    """
 
     mode_key = "sanger"
     results_kind = "sanger"
     help_samples = "sanger-samples"
     help_settings = "sanger-settings"
     help_flow = "sanger-flow"
+    settings_profile = SANGER_PROFILE
 
     def __init__(self, shell: Shell, parent: QWidget | None = None) -> None:
+        self.config = SangerConfig()
+        self._database_source = ""  # 預先帶入的資料夾的來源說明; 使用者改了資料夾就清掉
         super().__init__(shell, parent)
         self.finish_init()
         saved = self.restore_state(ui_state.SANGER_FOLDER_KEYS, ui_state.SANGER_TEXT_KEYS)
-        if saved:
+        self._restore_primer(saved.get("primer_set", ""))
+        database_dir = saved.get("database_path", "")
+        if not database_dir:
+            database_dir, self._database_source = initial_database_dir()
+            if database_dir:
+                logger.info(
+                    tr(
+                        "Sanger 的 BLAST 資料庫資料夾預先帶入 {path}（{source}）",
+                        path=database_dir,
+                        source=self._database_source,
+                    )
+                )
+        if saved or database_dir:
             self.fill(
                 samples=saved.get("samples_path"),
                 outputs=saved.get("outputs_path"),
-                database=saved.get("database", ""),
+                database_dir=database_dir,
+                database=saved.get("database_selector", ""),
             )
 
     def mode_title(self) -> str:
@@ -70,27 +114,14 @@ class SangerPage(AnalysisPage):
             for i, (short, name) in enumerate(zip(SHORT_LABELS, SANGER_STEPS, strict=True), start=1)
         ]
 
-    # --- 資料庫列 ---
+    # --- BLAST 資料庫 ---
 
-    def build_database_row(self) -> StepRow:
-        row = StepRow(1, tr("資料庫"), kind="drop", placeholder=tr("尚未選擇"))
-        assert row.dropdown is not None
-        self.db_combo = row.dropdown
-        self.db_combo.set_items(list(SANGER_DATABASES))
-        self.db_combo.currentIndexChanged.connect(lambda _i: self.on_database_changed())
-        return row
+    def database_source_note(self) -> str:
+        return self._database_source
 
-    def fill_database(self, database_dir: str, database: str) -> None:
-        names = list(SANGER_DATABASES)
-        self.db_combo.blockSignals(True)
-        self.db_combo.set_items(names, names.index(database) if database in names else -1)
-        self.db_combo.blockSignals(False)
-
-    def eval_database(self) -> None:
-        self._database_ready = self.db_combo.currentIndex() >= 0
-        self._database_reason = ""
-        self.db_combo.set_error(False)
-        self.database_row.set_feedback(NO_FEEDBACK)
+    def on_database_changed(self) -> None:
+        self._database_source = ""  # 使用者自己選了: 不再是預先帶入的
+        super().on_database_changed()
 
     # --- 樣本與輸出 ---
 
@@ -137,35 +168,39 @@ class SangerPage(AnalysisPage):
         prefix = choose_output_prefix(folder, sample_count, datetime.now()).name
         return Feedback(FeedbackKind.MUTED, tr("結果檔名為 {prefix}.xlsx", prefix=prefix))
 
-    # --- 記住的欄位 ---
+    # --- 設定 ---
 
-    def save_values(self) -> dict[str, str]:
-        values: dict[str, str] = {}
-        for key, row in (("samples_path", self.samples_row), ("outputs_path", self.outputs_row)):
-            path = row.path_field.path() if row.path_field else ""
-            if path and Path(path).is_dir():
-                values[key] = path
-        if self._database_ready:
-            values["database"] = self.db_combo.currentText()
-        return values
+    def primer_config(self) -> SangerConfig:
+        return self.config
+
+    def settings_values(self) -> SettingsValues:
+        return values_from_sanger_config(self.config, self.tool_overrides)
+
+    def apply_config(self, values: SettingsValues) -> None:
+        self.config.quality_cutoff = values.quality_threshold
 
     def summary_text(self) -> str:
-        database = SANGER_DATABASES.get(self.db_combo.currentText())
-        return tr(
-            "Primer：{name} · 品質修剪 Q{cutoff}",
-            name=database.primer_set.name if database is not None else tr("未設定"),
-            cutoff=SANGER_QUALITY_CUTOFF,
+        return self.mark_modified(
+            tr(
+                "Primer：{name} · 品質修剪 Q{cutoff}",
+                name=self.primer_summary(),
+                cutoff=self.config.quality_cutoff,
+            )
         )
 
     # --- 開始 ---
 
     def prepare_run(self) -> object:
+        database_dir = self.database_row.path_field
         samples, outputs = self.samples_row.path_field, self.outputs_row.path_field
-        assert samples is not None and outputs is not None
+        assert database_dir is not None and samples is not None and outputs is not None
         request = SangerRequest(
-            database_key=self.db_combo.currentText(),
+            database_dir=Path(database_dir.path()),
+            database_selector=self.db_combo.currentText(),
             samples_dir=Path(samples.path()),
             outputs_dir=Path(outputs.path()),
+            config=self.config,
+            tool_overrides=dict(self.tool_overrides),
             ref_path=self.shell.current_ref_path(),
         )
         return prepare_sanger_run(request)
@@ -186,7 +221,7 @@ class SangerPage(AnalysisPage):
         sample_name = Path(samples.path()).name
         count = cast("SangerRun", self._run).sample_count if self._run is not None else 0
         items = [
-            (tr("資料庫"), self.db_combo.currentText()),
+            (tr("BLAST 資料庫"), self.db_combo.currentText()),
             (tr("樣本"), tr("{name} · {count} 個", name=sample_name, count=count)),
             (tr("輸出"), self._output_name()),
             (tr("參數"), self.summary_text()),

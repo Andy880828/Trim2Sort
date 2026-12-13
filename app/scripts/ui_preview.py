@@ -33,7 +33,7 @@ from PySide6.QtCore import QCoreApplication, QPoint
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
 
-from src import primers
+from src import primers, sanger
 from src.blastdb import (
     BuildResult,
     BuildRun,
@@ -49,7 +49,7 @@ from src.blastdb import (
 )
 from src.ngs import AnalysisReport, SampleOutcome, SampleStatus, SpeciesShare
 from src.sanger import SangerReport
-from src.ui import fish_lines, main_window, ngs_page, sanger_page, tokens
+from src.ui import analysis, fish_lines, main_window, ngs_page, sanger_page, tokens
 from src.ui.analysis import AnalysisPage, BarMode, _RunInfo
 from src.ui.database_page import (
     BUILD_STEP_STARTS,
@@ -140,6 +140,7 @@ SHOWN_PATHS = {
     "outputs": r"D:\eDNA_Data\out_1203",
 }
 SANGER_SHOWN_PATHS = {
+    "database": SHOWN_PATHS["database"],  # 與 NGS 共用同一個 BLAST 資料庫資料夾
     "samples": r"D:\Sanger\ab1_1213",
     "outputs": r"D:\Sanger\out",
 }
@@ -156,8 +157,8 @@ SANGER_COUNT = len(SANGER_SAMPLES)
 SANGER_REPORT_NAME = "12.13_N=12"  # 月.日_N=樣本數 (與 sanger.py 的結果檔命名同格式)
 
 
-def _make_ngs_folders(root: Path, suffix: str = "", broken: bool = False) -> dict[str, str]:
-    """假的 NGS 資料夾: 資料庫 (3 個選項)、10 個配對樣本、已有上次結果的輸出"""
+def _make_database(root: Path) -> Path:
+    """假的 BLAST 資料庫資料夾 (3 個選項, 含 taxdb); NGS 與 Sanger 共用"""
     database = root / "db" / "12S"
     database.mkdir(parents=True, exist_ok=True)
     for name in (DB_NAME, "12S_teleo_v2"):
@@ -166,6 +167,12 @@ def _make_ngs_folders(root: Path, suffix: str = "", broken: bool = False) -> dic
     (database / f"{DB_NAME}.nal").write_text(f"TITLE x\nDBLIST {DB_NAME}\n", encoding="utf-8")
     for name in ("taxdb.btd", "taxdb.bti"):
         (database / name).write_bytes(b"")
+    return database
+
+
+def _make_ngs_folders(root: Path, suffix: str = "", broken: bool = False) -> dict[str, str]:
+    """假的 NGS 資料夾: 資料庫 (3 個選項)、10 個配對樣本、已有上次結果的輸出"""
+    database = _make_database(root)
     samples = root / "run_1203"
     samples.mkdir(parents=True, exist_ok=True)
     for station in STATIONS:
@@ -184,13 +191,20 @@ def _make_ngs_folders(root: Path, suffix: str = "", broken: bool = False) -> dic
 
 
 def _make_sanger_folders(root: Path) -> dict[str, str]:
+    """假的 Sanger 資料夾: 與 NGS 同一種 BLAST 資料庫、12 個 ab1、輸出"""
+    database = _make_database(root)
     samples = root / "ab1_1213"
     samples.mkdir(parents=True, exist_ok=True)
     for name in SANGER_SAMPLES:
         (samples / f"{name}.ab1").write_bytes(b"")
     outputs = root / "out"
     outputs.mkdir(parents=True, exist_ok=True)
-    return {"samples": str(samples), "outputs": str(outputs), "database": "Teleostei-12S"}
+    return {
+        "database_dir": str(database),
+        "database": f"(Combined) {DB_NAME}",
+        "samples": str(samples),
+        "outputs": str(outputs),
+    }
 
 
 def _show_paths(page: AnalysisPage, shown: dict[str, str]) -> None:
@@ -359,14 +373,21 @@ def _sanger_running(window: MainWindow) -> None:
 
 
 def _dialog_pixmap(
-    window: MainWindow, errors: bool, setup: Callable[[SettingsDialog], None] | None = None
+    window: MainWindow,
+    errors: bool,
+    setup: Callable[[SettingsDialog], None] | None = None,
+    mode: str = "ngs",
 ) -> QPixmap:
-    """NGS 設定對話框 (含遮罩): 主視窗截圖 (遮罩是它的子元件) 加上對話框截圖, 不從螢幕擷取 (不受其他視窗遮住影響)"""
-    page = _ngs(window)
+    """設定對話框 (含遮罩; mode 是 ngs 或 sanger): 主視窗截圖 (遮罩是它的子元件) 加上對話框截圖,
+    不從螢幕擷取 (不受其他視窗遮住影響)"""
+    page = window.pages[mode]
+    assert isinstance(page, AnalysisPage)
     dialog = page.make_settings_dialog()
     dialog.show()
     if errors:
-        dialog.length_edit.setText("15o")
+        # 打錯一個字: NGS 示範長度門檻, Sanger 沒有長度門檻, 示範品質修剪門檻
+        edit = dialog.length_edit if dialog.length_edit is not None else dialog.quality_edit
+        edit.setText("15o")
     if setup is not None:
         setup(dialog)
     settle(300)
@@ -529,9 +550,17 @@ def _sanger_report_of(kind: str) -> SangerReport:
     assert set(unmatched) <= set(SANGER_SAMPLES)
     total = SANGER_COUNT
     outputs = Path(SANGER_SHOWN_PATHS["outputs"])
+    # 結果的提醒: 幾條序列找到 Primer (sanger.primer_found_note 的格式); 沒有結果的樣本中一條沒找到
+    found = total - 1 if kind == "partial" else total
+    note = tr(
+        "{total} 條序列中 {found} 條找到 Primer（{name}）",
+        total=total,
+        found=found,
+        name="MiFish-U",
+    )
     return SangerReport(
         total, total - len(unmatched), unmatched, outputs / f"{SANGER_REPORT_NAME}.xlsx",
-        outputs / f"{SANGER_REPORT_NAME}_zh.xlsx", (),
+        outputs / f"{SANGER_REPORT_NAME}_zh.xlsx", (), (note,),
     )  # fmt: skip
 
 
@@ -1137,8 +1166,9 @@ def _help_pixmap(
 
 
 def _help_dialog_pixmap(window: MainWindow, card_id: str) -> QPixmap:
-    """設定對話框裡的「?」: 主視窗加對話框加卡片 (對話框與卡片都留著不關)"""
-    dialog = _ngs(window).make_settings_dialog()
+    """設定對話框裡的「?」: 主視窗加對話框加卡片 (對話框與卡片都留著不關); sanger- 開頭的用 Sanger 頁的"""
+    page: AnalysisPage = _sanger_page(window) if card_id.startswith("sanger-") else _ngs(window)
+    dialog = page.make_settings_dialog()
     dialog.show()
     settle(300)
     shot = window.grab()
@@ -1160,6 +1190,8 @@ HELP_SCREENS: dict[str, Callable[[MainWindow], None] | None] = {
     "results-ngs-file": _results_ngs("all-ok"),
     "sanger-samples": _sanger_ready,
     "sanger-settings": _sanger_ready,
+    "sanger-primer": None,
+    "sanger-tools": None,
     "sanger-flow": _sanger_running,
     "results-sanger-table": _results_sanger("partial"),
     "results-sanger-file": _results_sanger("partial"),
@@ -1272,6 +1304,12 @@ STATES: dict[str, State] = {
         apply=_missing_primer, render=lambda w: _dialog_pixmap(w, errors=False)
     ),
     "ngs-primer-missing": State(apply=lambda w: (_ngs_ready(w), _missing_primer(w))[0]),
+    "sanger-settings": State(
+        apply=_sanger_ready, render=lambda w: _dialog_pixmap(w, errors=False, mode="sanger")
+    ),
+    "sanger-settings-error": State(
+        apply=_sanger_ready, render=lambda w: _dialog_pixmap(w, errors=True, mode="sanger")
+    ),
     **{f"help-{card_id}": _help_state(card_id) for card_id in HELP_SCREENS},
 }
 
@@ -1312,7 +1350,9 @@ def open_state(name: str, size: str | None = None) -> tuple[MainWindow, QWidget]
     mock.patch.object(main_window, "count_supplement_rows", lambda _path: 1).start()
     mock.patch.object(sanger_page, "datetime", _PreviewClock).start()  # 結果檔名的「月.日」固定
     # 設定對話框的工具路徑: 示意路徑 (不帶出本機的真實資料夾)
-    mock.patch.object(ngs_page, "find_tool", lambda name: PREVIEW_TOOL_DIR / f"{name}.exe").start()
+    mock.patch.object(analysis, "find_tool", lambda name: PREVIEW_TOOL_DIR / f"{name}.exe").start()
+    # Sanger 頁第一次開啟會帶入 Trim2Sort 資料夾底下的 db-12S / db-CO1: 預覽不受本機真的資料夾影響
+    mock.patch.object(sanger, "get_workspace_root", lambda: temp / "workspace").start()
     window = MainWindow(startup=state.startup() if state.startup else fake_startup())
     width, height = parse_size(size or state.size or DEFAULT_SIZE)
     window.setGeometry(20, 20, width, height)

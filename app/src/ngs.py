@@ -89,19 +89,26 @@ def validate_config_values(
         normalize_sequence(FORWARD_LABEL, forward_primer),
         normalize_sequence(REVERSE_LABEL, reverse_primer),
     ]
+    quality = parse_threshold(N_("品質門檻"), quality_text)
+    length = parse_threshold(N_("長度門檻"), length_text)
+    return primers[0], primers[1], quality, length
 
-    numbers = []
-    for label, text in ((N_("品質門檻"), quality_text), (N_("長度門檻"), length_text)):
-        try:
-            value = int(str(text).strip())
-        except ValueError:
-            raise ValueError(
-                tr("{label}須為整數（目前：{entered}）", label=tr(label), entered=text)
-            ) from None
-        if value < 0:
-            raise ValueError(tr("{label} 不可為負數：{value}", label=tr(label), value=value))
-        numbers.append(value)
-    return primers[0], primers[1], numbers[0], numbers[1]
+
+def parse_threshold(label: str, text: str) -> int:
+    """設定對話框的門檻欄 (NGS 與 Sanger 共用): 非負整數; label 是 N_() 標記的欄位名稱
+
+    Raises:
+        ValueError: 不是整數或為負數, 訊息可直接顯示給使用者 / Invalid input.
+    """
+    try:
+        value = int(str(text).strip())
+    except ValueError:
+        raise ValueError(
+            tr("{label}須為整數（目前：{entered}）", label=tr(label), entered=text)
+        ) from None
+    if value < 0:
+        raise ValueError(tr("{label} 不可為負數：{value}", label=tr(label), value=value))
+    return value
 
 
 # 合併門檻沿用原流程 usearch 12 的 fastq_mergepairs 預設值 (vsearch 自己的預設較寬鬆),
@@ -455,6 +462,8 @@ def scan_databases(database_dir: Path) -> list[str]:
     """列出資料庫資料夾內可選的資料庫名稱 (下拉選單用)
 
     .nal 顯示為 "(Combined) 名稱", .ndb 顯示為檔名; 排除 .NN.ndb 附屬檔。
+    舊格式 (BLAST 資料庫第 4 版, 沒有 .ndb) 以 .nin 辨識: 舊版 Sanger 接受這種資料庫, 實驗室原有的
+    db-12S 可能就是, 升級後要仍然選得到 (blastn 2.17.0 實測讀得了第 4 版)。分卷 (.NN.nin) 由它的 .nal 代表。
 
     Raises:
         OSError: 資料夾讀不到 / Folder cannot be read.
@@ -465,7 +474,11 @@ def scan_databases(database_dir: Path) -> list[str]:
             continue
         if file_path.suffix == ".nal":
             names.append(f"(Combined) {file_path.stem}")
-        elif file_path.suffix == ".ndb" and not re.search(r"\.\d{2}\.ndb$", file_path.name):
+        elif (file_path.suffix == ".ndb" and not re.search(r"\.\d{2}\.ndb$", file_path.name)) or (
+            file_path.suffix == ".nin"
+            and not re.search(r"\.\d{2}\.nin$", file_path.name)
+            and not file_path.with_suffix(".ndb").exists()
+        ):
             names.append(file_path.stem)
     return names
 
@@ -625,6 +638,26 @@ def warm_database(
 def has_taxdb(database_dir: Path) -> bool:
     """資料庫資料夾內是否有物種名稱資料 (taxdb.btd 與 taxdb.bti 都在); 沒有時學名會是 N/A"""
     return (database_dir / "taxdb.btd").exists() and (database_dir / "taxdb.bti").exists()
+
+
+def blast_database_problem(database_dir: Path, selector: str) -> tuple[str, str] | None:
+    """開始前檢查選到的 BLAST 資料庫 (NGS 與 Sanger 共用); 有問題回傳 (標題, 說明), 沒問題回傳 None
+
+    selector 是 scan_databases() 回傳的其中一個。路徑 BLAST 讀不到時一定要在開始前擋下:
+    否則要跑到 BLAST 步驟才失敗 (NGS 前面幾分鐘白做), 錯誤訊息還是亂碼。
+    """
+    name = get_database_name(selector)
+    if not any((database_dir / f"{name}{ext}").is_file() for ext in (".nal", ".ndb", ".nin")):
+        return (
+            tr("找不到 BLAST 資料庫"),
+            tr(
+                "在 BLAST 資料庫資料夾中找不到 {name}：\n{directory}\n請重新選擇資料庫。",
+                name=name,
+                directory=database_dir,
+            ),
+        )
+    # 路徑 BLAST 讀不到 (Windows 上含中文): 判斷與文字只在 path_utils.blast_path_problem, 與欄位上的即時檢查相同
+    return blast_path_problem(database_dir, tr("BLAST 資料庫資料夾"))
 
 
 def find_previous_outputs(outputs_dir: Path) -> list[str]:
@@ -1405,18 +1438,8 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
 
     database_dir = request.database_dir
     database_name = get_database_name(request.database_selector)
-    if not any((database_dir / f"{database_name}{ext}").is_file() for ext in (".nal", ".ndb")):
-        raise fail(
-            "database",
-            tr("找不到 BLAST 資料庫"),
-            tr(
-                "在 BLAST 資料庫資料夾中找不到 {name}：\n{directory}\n請重新選擇資料庫。",
-                name=database_name,
-                directory=database_dir,
-            ),
-        )
-    if problem := blast_path_problem(database_dir, tr("BLAST 資料庫資料夾")):
-        # 不擋的話要跑到 H 步驟 (BLAST) 才失敗, 前面幾分鐘白做, 錯誤訊息還是亂碼
+    problem = blast_database_problem(database_dir, request.database_selector)
+    if problem is not None:
         raise fail("database", *problem)
 
     try:

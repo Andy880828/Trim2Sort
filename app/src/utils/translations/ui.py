@@ -80,8 +80,21 @@ UI: dict[str, str] = {
     "結果檔：{path}": "Result file: {path}",
     "資料夾內沒有 .ab1 檔：\n{folder}": "No .ab1 files in the folder:\n{folder}",
     "以下樣本編號對應到多個 ab1 檔，結果會分不出是哪一個，請修改檔名：\n": "The following sample IDs match more than one ab1 file, so results cannot be told apart. Please rename the files:\n",
-    "找不到資料庫 {name}。\nSanger 分析的資料庫要放在 Trim2Sort 資料夾下的 {folder}：\n{path}": "Database {name} not found.\nThe database for Sanger analysis must be placed in {folder} in the Trim2Sort folder:\n{path}",
-    "資料庫資料夾的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到：\n{path}\n請把整個 Trim2Sort 資料夾搬到只有英文與數字的路徑。": "The path of the database folder contains Chinese or other non-English characters, which BLAST cannot read on Windows:\n{path}\nMove the whole Trim2Sort folder to a path with only English letters and digits.",
+    "無法讀取 cutadapt 報告：{path} ({error})": "Cannot read the cutadapt report: {path} ({error})",
+    "讀不到 cutadapt 報告，不知道幾條序列找到 Primer（{name}）": (
+        "Cannot read the cutadapt report, so the number of sequences with a primer ({name}) "
+        "is unknown"
+    ),
+    "cutadapt：{total} 條序列中 {found} 條找到 Primer": (
+        "cutadapt: primers found in {found} of {total} sequences"
+    ),
+    "{total} 條序列都沒有找到 Primer（{name}），請確認 Primer 組合與定序的基因片段相符": (
+        "No primer ({name}) was found in any of the {total} sequences. Check that the primer set "
+        "matches the sequenced gene region"
+    ),
+    "{total} 條序列中 {found} 條找到 Primer（{name}）": (
+        "Primers ({name}) found in {found} of {total} sequences"
+    ),
     "步驟 {step}/{total} {name}": "Step {step}/{total} {name}",
     "找到 {count} 個 ab1 檔": "Found {count} ab1 files",
     "品質修剪門檻": "Quality trimming threshold",

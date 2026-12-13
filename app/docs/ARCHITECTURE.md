@@ -22,7 +22,7 @@
 
 | 位置 | 屬於誰 |
 | --- | --- |
-| 根目錄 | 使用者：啟動檔（`.bat`、`.command`、`.sh`）、`README.md`、`ref/`（對照表、補充表、自訂 Primer）、自備的 `db-12S/`、`db-CO1/` |
+| 根目錄 | 使用者：啟動檔（`.bat`、`.command`、`.sh`）、`README.md`、`ref/`（對照表、補充表、自訂 Primer）；5.0 以前 Sanger 固定用的 `db-12S/`、`db-CO1/`（現在只在第一次開 Sanger 頁時預先帶入，資料庫可放任何地方） |
 | `app/src/` | 分析流程（`ngs.py`、`sanger.py`）、Primer 組合（`primers.py`）、建庫與合併資料庫（`blastdb.py`）、介面（`ui/`）、共用工具（`utils/`） |
 | `app/scripts/` | 不在介面裡的工具：更新對照表、建庫、截圖、資料夾轉換 |
 | `app/static/` | 圖示、標誌、蝦虎圖 |
@@ -46,6 +46,9 @@
 - **背景執行**（`ui/worker.py`）：耗時的 `run()` 在背景執行緒跑，進度以 Qt 訊號回到主執行緒。
   取消只在兩個外部指令之間生效；視窗關閉後執行緒仍要被追蹤，避免下一輪與收尾中的分析同時寫同一個資料夾。
 - **頁面與外殼**：`MainWindow` 是外殼（側邊欄、標頭、動作列、Log、橫幅）；NGS／Sanger 是頁面（`AnalysisPageBase` 的子類別）。
+  兩頁共用 `ui/analysis.py` 的 `AnalysisPage`：BLAST 資料庫的選法（資料夾 + 下拉、`blast_can_read` 的即時檢查）、
+  Primer 組合的記憶與設定對話框（`ui/settings_dialog.py`，兩種分析的差異只在 `SettingsProfile`）都只有這一份；
+  頁面只寫自己才有的部分（樣本掃描、門檻、NGS 的預讀、Sanger 第一次開啟時帶入的資料夾）。
   兩者只透過 `page_base.py` 的 `Shell` protocol 與頁面的訊號溝通，外殼測試因此能用 `tests/placeholder_page.py` 的替身頁面。
 - **單一樣本與整個流程分開回報**：`SampleStatus` 分「完成／沒有結果／失敗」，分類軸是使用者接下來該做什麼；
   整個流程中斷才改顯示錯誤面板。
@@ -102,7 +105,9 @@
 | 外部工具版本、網址、sha256 | `app/dependencies/tools.toml`（cutadapt 由 `pyproject.toml` 管） |
 | NGS 步驟、輸出資料夾、字母 | `ngs.py` 的 `OUTPUT_FOLDERS` 與 `NGS_STEPS` |
 | Primer 組合（內建清單、自訂檔的讀寫、方向） | `primers.py`：`BUILTIN_SETS`；正反向一律存 5'→3'，反向互補只在 `ngs_adapters()`／`sanger_adapter_args()` 產生 |
-| Sanger 資料庫對應的 Primer 組合 | `sanger.py` 的 `SANGER_DATABASES`（組合取自 `primers.py`） |
+| 分析設定的預設值 | NGS：`ngs.py` 的 `NGSConfig`；Sanger：`sanger.py` 的 `SangerConfig`（Primer 組合與品質修剪門檻）；設定對話框的「還原預設」也取這裡 |
+| 開始前檢查選到的 BLAST 資料庫（NGS 與 Sanger 共用） | `ngs.py` 的 `blast_database_problem()`；下拉的選項是 `scan_databases()` |
+| Sanger 第一次開啟時帶入的資料庫資料夾 | `sanger.py` 的 `LEGACY_DATABASE_FOLDERS`（5.0 以前的固定位置），其次是 NGS 頁記住的資料夾（`ui/sanger_page.py` 的 `initial_database_dir()`） |
 | 顏色、字型、間距、尺寸 | `ui/tokens.py`（每個值的用途與對比度寫在該檔） |
 | 蝦虎的台詞 | `ui/fish_lines.py` |
 | 說明卡片的內文與連結 | `ui/help_cards.py` |

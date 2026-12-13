@@ -11,7 +11,7 @@ from typing import ClassVar
 from placeholder_page import PlaceholderPage
 import pytest
 
-from src import primers
+from src import primers, sanger
 from src.ui import fish_lines, main_window
 from src.utils.i18n import tr
 
@@ -53,6 +53,12 @@ def custom_primers_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     path = tmp_path / "ref" / "custom_primers.json"
     monkeypatch.setattr(primers, "CUSTOM_FILE", path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def _no_legacy_sanger_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sanger 頁第一次開啟會帶入 Trim2Sort 資料夾底下的 db-12S / db-CO1: 測試不可受開發機上真的資料夾影響"""
+    monkeypatch.setattr(sanger, "get_workspace_root", lambda: tmp_path / "workspace")
 
 
 @pytest.fixture(autouse=True)

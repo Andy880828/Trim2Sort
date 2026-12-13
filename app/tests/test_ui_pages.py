@@ -31,9 +31,10 @@ from PySide6.QtGui import QDropEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
+from src import sanger as sanger_flow
 from src.ngs import AnalysisReport, NGSRequest, Sample, SampleOutcome, SampleStatus
 from src.primers import COI_F1R1, MIFISH_U, PrimerSet, save_custom_primers
-from src.sanger import SangerReport
+from src.sanger import SangerConfig, SangerReport, SangerRequest
 from src.ui import analysis, fish_lines, main_window, ngs_page, sanger_page
 from src.ui.analysis import (
     ActionBar,
@@ -49,7 +50,13 @@ from src.ui.ngs_page import NgsPage, WarmState
 from src.ui.page_base import TAB_ANALYSIS, TAB_RESULTS, RefState, RefStatus
 from src.ui.paint import BadgeState
 from src.ui.sanger_page import SangerPage
-from src.ui.settings_dialog import SettingsDialog, SettingsValues, default_values
+from src.ui.settings_dialog import (
+    SANGER_PROFILE,
+    SettingsDialog,
+    SettingsValues,
+    default_values,
+    sanger_default_values,
+)
 from src.ui.theme import apply_theme
 from src.ui.tokens import SIZE
 from src.ui.widgets import PathField
@@ -555,24 +562,74 @@ def test_outputs_equal_to_samples_is_an_error(ngs: NgsPage, folders: dict[str, s
     assert ngs.action.status_text == "輸出資料夾不可與樣本資料夾相同"
 
 
+def fill_sanger_database(page: SangerPage, tmp_path: Path) -> None:
+    """Sanger 用與 NGS 同一種 BLAST 資料庫資料夾 (同一個 make_database)"""
+    page.fill(database_dir=str(make_database(tmp_path / "db")), database="12S_fish_v3")
+
+
 def test_sanger_feedback_and_result_name_hint(sanger: SangerPage, tmp_path: Path) -> None:
     samples = make_ab1(tmp_path / "ab1", ("SXT-01", "SXT-02"))
     out = tmp_path / "out"
     out.mkdir()
-    sanger.fill(samples=str(samples), outputs=str(out), database="Teleostei-12S")
+    fill_sanger_database(sanger, tmp_path)
+    sanger.fill(samples=str(samples), outputs=str(out))
     assert sanger.samples_row.feedback_text == "找到 2 個 ab1 檔"
     assert sanger.samples_row.feedback.detail_rows[0] == ("SXT-01", "SXT-01.ab1")
     assert sanger.outputs_row.feedback.kind is FeedbackKind.MUTED
     assert sanger.outputs_row.feedback_text.endswith("_N=2.xlsx")
     assert sanger.action.mode is BarMode.READY
     assert sanger.header_fact() == "Primer：MiFish-U · 品質修剪 Q30"
-    assert not sanger.params_row.clickable  # Sanger 沒有可設定的參數, 不放假的箭頭
+    assert sanger.params_row.clickable  # 與 NGS 一樣可以開設定
+    assert sanger.db_combo.currentText() == "12S_fish_v3"
+    assert sanger.database_row.feedback_text == "找到 2 個 BLAST 資料庫"
+
+
+def test_sanger_database_rows_are_the_ngs_rows(
+    sanger: SangerPage, ngs: NgsPage, tmp_path: Path
+) -> None:
+    """兩頁的 BLAST 資料庫列是同一套: 同一個資料夾得到同樣的下拉與回饋 (只差標題用字)"""
+    folder = str(make_database(tmp_path / "db", taxdb=False))
+    for page in (sanger, ngs):
+        page.fill(database_dir=folder)
+    assert [sanger.db_combo.itemText(i) for i in range(sanger.db_combo.count())] == [
+        ngs.db_combo.itemText(i) for i in range(ngs.db_combo.count())
+    ]
+    assert sanger.database_row.feedback == ngs.database_row.feedback
+    assert len(sanger.input_rows()) == len(ngs.input_rows()) == 4
+    assert sanger.database_row.title == "BLAST 資料庫資料夾"
+    assert sanger.choice_row.title == "使用的 BLAST 資料庫"
+
+
+def test_sanger_database_path_blast_cannot_read_blocks_on_the_field(
+    sanger: SangerPage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows 上 BLAST 讀不到含中文的路徑: 欄位下方直接說明, 不必等按下開始"""
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
+    samples = make_ab1(tmp_path / "ab1", ("SXT-01",))
+    out = tmp_path / "out"
+    out.mkdir()
+    sanger.fill(
+        database_dir=str(make_database(tmp_path / "資料庫")),
+        samples=str(samples),
+        outputs=str(out),
+    )
+    assert sanger.database_row.feedback.kind is FeedbackKind.ERROR
+    assert sanger.database_row.feedback_text == (
+        "BLAST 資料庫資料夾的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到"
+    )
+    assert not sanger.db_combo.isEnabled()
+    assert not sanger.action.start_button.isEnabled()
+    assert (
+        sanger.action.status_text
+        == "BLAST 資料庫資料夾的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到"
+    )
 
 
 def test_sanger_no_ab1_and_duplicate_ids(sanger: SangerPage, tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
-    sanger.fill(samples=str(empty), database="Teleostei-12S")
+    fill_sanger_database(sanger, tmp_path)
+    sanger.fill(samples=str(empty))
     assert sanger.samples_row.feedback_text == "資料夾內沒有 .ab1 檔"
     assert not sanger.action.start_button.isEnabled()
     dup = make_ab1(tmp_path / "dup", ("A", "A_Primer-Added"))
@@ -689,13 +746,24 @@ def test_sanger_run_delivers_sanger_report(
     samples = make_ab1(tmp_path / "ab1", ("SXT-01",))
     out = tmp_path / "out"
     out.mkdir()
-    sanger.fill(samples=str(samples), outputs=str(out), database="Teleostei-12S")
+    fill_sanger_database(sanger, tmp_path)
+    sanger.fill(samples=str(samples), outputs=str(out))
     report = SangerReport(1, 1, (), tmp_path / "x.xlsx", None, ())
     run = FakeRun(result=report, sample_count=1)
-    monkeypatch.setattr(sanger_page, "prepare_sanger_run", lambda _request: run)
+    requests: list[SangerRequest] = []
+    monkeypatch.setattr(
+        sanger_page, "prepare_sanger_run", lambda request: (requests.append(request), run)[1]
+    )
+    sanger.apply_settings(SettingsValues(COI_F1R1, 20, None, {"blastn": "C:/b.exe"}))
     sanger.start_analysis()
     wait_until(run.started.is_set)
     assert sanger.progress.per_sample is False  # Sanger 沒有每樣本進度
+    (request,) = requests
+    assert request.database_dir == tmp_path / "db"
+    assert request.database_selector == "12S_fish_v3"
+    assert request.config == SangerConfig(COI_F1R1, 20)
+    assert request.tool_overrides == {"blastn": "C:/b.exe"}
+    assert sanger.run_summary.items[0] == ("BLAST 資料庫", "12S_fish_v3")
     run.gate.set()
     wait_until(lambda: not sanger.is_running())
     assert results_of(sanger).calls[-1][0] == "sanger"
@@ -890,7 +958,8 @@ def test_sanger_progress_has_steps_but_no_sample_numbers(
     samples = make_ab1(tmp_path / "ab1", ("SXT-01",))
     out = tmp_path / "out"
     out.mkdir()
-    sanger.fill(samples=str(samples), outputs=str(out), database="Teleostei-12S")
+    fill_sanger_database(sanger, tmp_path)
+    sanger.fill(samples=str(samples), outputs=str(out))
 
     class StepRun(FakeRun):
         def run(self, report: ProgressReporter, cancel: threading.Event) -> object:
@@ -1123,13 +1192,112 @@ def test_sanger_fields_are_saved_and_restored(
     app: QApplication, state_file: Path, shell: FakeShell, tmp_path: Path
 ) -> None:
     samples = make_ab1(tmp_path / "ab1", ("SXT-01",))
-    ui_state.save_state("sanger", {"samples_path": str(samples), "database": "Teleostei-COI"})
+    database = make_database(tmp_path / "db")
+    ui_state.save_state(
+        "sanger",
+        {
+            "samples_path": str(samples),
+            "database_path": str(database),
+            "database_selector": "12S_fish_v3",
+        },
+    )
+    # NGS 記的是另一個資料夾: Sanger 有自己的記錄時不受影響
+    ui_state.save_state("ngs", {"database_path": str(make_database(tmp_path / "ngs_db"))})
     page = SangerPage(shell)  # type: ignore[arg-type]
     try:
-        assert page.db_combo.currentText() == "Teleostei-COI"
+        assert page.database_row.path_field is not None
+        assert page.database_row.path_field.path() == str(database)
+        assert page.db_combo.currentText() == "12S_fish_v3"
+        assert page.database_row.feedback_text == "找到 2 個 BLAST 資料庫"  # 不是帶入的, 不加註來源
         assert page.samples_row.feedback_text == "找到 1 個 ab1 檔"
     finally:
         page.close()
+
+
+def test_sanger_first_open_fills_the_old_database_folder_and_says_so(
+    app: QApplication,
+    state_file: Path,
+    shell: FakeShell,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """5.0 以前的 db-12S 在 Trim2Sort 資料夾底下: 第一次開啟時帶入並寫明來源; 使用者改了就不再加註"""
+    root = tmp_path / "Trim2Sort"
+    make_database(root / "db-12S", name="12S_Osteichthyes_db")
+    monkeypatch.setattr(sanger_flow, "get_workspace_root", lambda: root)
+    ui_state.save_state("ngs", {"database_path": str(make_database(tmp_path / "ngs_db"))})
+    page = SangerPage(shell)  # type: ignore[arg-type]
+    try:
+        assert page.database_row.path_field is not None
+        assert page.database_row.path_field.path() == str(root / "db-12S")
+        assert page.database_row.feedback_text == "找到 2 個 BLAST 資料庫 · 帶入舊版的位置 db-12S"
+        assert page.db_combo.currentText() == "(Combined) 12S_Osteichthyes_db"
+        page.database_row.path_field.set_path(str(tmp_path / "ngs_db"))
+        page.on_database_changed()
+        assert page.database_row.feedback_text == "找到 2 個 BLAST 資料庫"
+        saved = ui_state.load_state("sanger", ui_state.SANGER_FOLDER_KEYS, ())
+        assert saved["database_path"] == str(tmp_path / "ngs_db")
+    finally:
+        page.close()
+
+
+def test_sanger_first_open_falls_back_to_the_ngs_database_folder(
+    app: QApplication, state_file: Path, shell: FakeShell, tmp_path: Path
+) -> None:
+    ngs_db = make_database(tmp_path / "ngs_db")
+    ui_state.save_state("ngs", {"database_path": str(ngs_db)})
+    page = SangerPage(shell)  # type: ignore[arg-type]
+    try:
+        assert page.database_row.path_field is not None
+        assert page.database_row.path_field.path() == str(ngs_db)
+        assert page.database_row.feedback_text == "找到 2 個 BLAST 資料庫 · 帶入 NGS 頁的資料夾"
+    finally:
+        page.close()
+    state_file.unlink()
+    page = SangerPage(shell)  # type: ignore[arg-type]
+    try:  # 都沒有: 欄位空白, 不猜
+        assert page.database_row.path_field is not None
+        assert page.database_row.path_field.path() == ""
+        assert page.action.status_text.startswith("還缺：BLAST 資料庫")
+    finally:
+        page.close()
+
+
+def test_sanger_settings_are_its_own_and_only_the_primer_set_is_remembered(
+    sanger: SangerPage, ngs: NgsPage, state_file: Path
+) -> None:
+    """Sanger 的 Primer 組合與 NGS 分開記; 門檻與工具不記 (與 NGS 相同的規則)"""
+    assert not sanger.settings_modified()
+    assert sanger.settings_values() == sanger_default_values()
+    sanger.apply_settings(SettingsValues(COI_F1R1, 20, None, {}))
+    assert sanger.config == SangerConfig(COI_F1R1, 20)
+    assert sanger.params_row.value == "Primer：COI F1/R1 · 品質修剪 Q20 · 已修改"
+    assert ui_state.load_state("sanger", (), ui_state.SANGER_TEXT_KEYS)["primer_set"] == (
+        "COI F1/R1"
+    )
+    assert "primer_set" not in ui_state.load_state("ngs", (), ui_state.NGS_TEXT_KEYS)
+    assert ngs.config.primer_set is MIFISH_U
+    assert "20" not in state_file.read_text(encoding="utf-8")
+
+
+def test_sanger_settings_dialog_has_no_length_threshold(sanger: SangerPage) -> None:
+    dialog = sanger.make_settings_dialog()
+    try:
+        assert dialog.profile is SANGER_PROFILE
+        assert dialog.title_label.text() == "Sanger 設定"
+        assert dialog.length_edit is None and "length" not in dialog.rows
+        assert list(dialog.tool_fields) == ["cutadapt", "blastn"]
+        assert dialog.quality_edit.text() == "30"
+        dialog.quality_edit.setText("-1")
+        assert dialog.error_text("quality") == "品質修剪門檻 不可為負數：-1"
+        assert not dialog.ok_button.isEnabled()
+        dialog.quality_edit.setText("20")
+        dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findText("COI F1/R1"))
+        assert dialog.values() == SettingsValues(COI_F1R1, 20, None, {})
+        dialog.restore_defaults()
+        assert dialog.values() == sanger_default_values()
+    finally:
+        dialog.close()
 
 
 # --- 設定 ---
@@ -1164,6 +1332,7 @@ def test_settings_validation_is_live_shows_errors_under_fields_and_disables_ok(
     dialog.forward_edit.setText("GTC!X")
     dialog.reverse_edit.setText("AC#")
     dialog.quality_edit.setText("abc")
+    assert dialog.length_edit is not None
     dialog.length_edit.setText("-")
     assert not dialog.ok_button.isEnabled()
     for key in ("forward", "reverse", "quality", "length"):
@@ -1576,6 +1745,7 @@ def test_settings_dialog_height_fits_the_old_screen_with_and_without_errors(
     dialog.show()
     QCoreApplication.processEvents()
     assert dialog.height() <= SIZE["dialog_max_h"]
+    assert dialog.length_edit is not None
     dialog.length_edit.setText("x")
     dialog.quality_edit.setText("y")
     QCoreApplication.processEvents()

@@ -552,8 +552,8 @@ def test_form_candidates_follow_the_conditions() -> None:
     assert half == ["half-1", "half-2", "half-3"]  # 資料庫欄未填才說路徑不能有中文
     assert F.form_candidates("ngs", {F.FIELD_OUTPUTS}) == ["half-1", "half-2", "half-4"]
     assert F.form_candidates("ngs", {F.FIELD_SAMPLES}) == ["half-1", "half-2"]
-    # Sanger 的資料庫是下拉, 不適用「路徑不能有中文」
-    assert "half-3" not in F.form_candidates("sanger", {F.FIELD_DATABASE})
+    # Sanger 的 BLAST 資料庫也改成選資料夾 (5.0): 同樣適用「路徑不能有中文」
+    assert "half-3" in F.form_candidates("sanger", {F.FIELD_DATABASE})
     assert F.form_candidates("ngs", {F.FIELD_SAMPLES}, errors={F.FIELD_SAMPLES}) == ["form-error-1"]
     with pytest.raises(ValueError):
         F.form_candidates("ngs", {"nonsense"})

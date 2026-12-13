@@ -149,28 +149,45 @@ CARDS: dict[str, HelpEntry] = {
     ),
     # --- Sanger 頁 ---
     "sanger-samples": HelpEntry(
-        N_("樣本與資料庫"),
+        N_("樣本與 BLAST 資料庫"),
         N_(
-            "選資料庫同時決定 Primer 組合。"
-            "資料庫固定放在 Trim2Sort 資料夾底下，缺少時開始前會說明。"
+            "BLAST 資料庫與 NGS 是同一種，可以選同一個資料夾，但基因片段要和定序的相同（12S 的庫配 12S 的 Primer）；缺 taxdb 時學名是 N/A。"
             "樣本資料夾放 .ab1 檔；樣本編號取自檔名（去掉 _Primer-Added），編號重複就不能開始。"
         ),
-        (MIFISH_PAPER,),
+        (BLASTDB_README, MIFISH_PAPER),
     ),
     "sanger-settings": HelpEntry(
         N_("分析設定"),
         N_(
-            "「參數」只顯示這次的 Primer 組合與品質修剪門檻，Sanger 不能在這裡調整。"
-            "中文名來自「中文名對照表」：物種在表裡，帶出表上的中文名與科，表上空白的照樣空白；不在表裡，由屬名補科；屬也查不到就全部空白。"
+            "「參數」可改 Primer 組合、品質修剪門檻與工具路徑；關閉程式後只記住 Primer 組合，與 NGS 分開記。"
+            "中文名來自「中文名對照表」（以臺灣的魚為主）：物種在表裡，帶出表上的中文名與科，表上空白的照樣空白；不在表裡，由屬名補科；屬也查不到就全部空白。"
         ),
         (FISHDB, TAICOL, FISHBASE),
+    ),
+    "sanger-primer": HelpEntry(
+        N_("Primer 與門檻"),
+        N_(
+            "cutadapt 從兩個方向找 Primer，剪掉它與外側的序列；沒找到的序列照樣比對，結果會寫幾條找到。"
+            "正反向都填訂購或文獻上的 5'→3'。品質修剪門檻用 Phred 值，從兩端修剪。"
+            "組合與 NGS 共用，命名的組合按「確定」後儲存。"
+        ),
+        (CUTADAPT_GUIDE, MIFISH_PAPER),
+    ),
+    "sanger-tools": HelpEntry(
+        N_("外部工具"),
+        N_(
+            "分析用兩個外部程式：cutadapt 修剪 Primer 與低品質端，blastn 比對。"
+            "cutadapt 隨程式安裝，BLAST+ 在啟動時自動下載，開始前都會檢查。"
+            "要用自己安裝的版本，按「選擇」指定路徑。"
+        ),
+        (CUTADAPT_GUIDE, BLAST_PAPER),
     ),
     "sanger-flow": HelpEntry(
         N_("四個步驟"),
         N_(
             "1 · 讀取 ab1：取出序列與品質值。\n"
-            "2 · 修剪：cutadapt 剪掉 Primer（兩個方向、頭尾各一處）與兩端品質低於 30 的鹼基。\n"
-            "3 · BLAST：每個樣本比對資料庫，只取一筆。\n"
+            "2 · 修剪：cutadapt 剪掉 Primer（兩個方向、頭尾各一處）與兩端品質低於門檻的鹼基，並計算幾條找到 Primer。\n"
+            "3 · BLAST：每個樣本比對 BLAST 資料庫，只取一筆。\n"
             "4 · 整理：輸出 Excel；沒有結果的樣本列在最前面，只有編號。"
         ),
         (CUTADAPT_GUIDE, BLAST_PAPER),

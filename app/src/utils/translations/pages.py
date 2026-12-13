@@ -10,10 +10,14 @@ PAGES: dict[str, str] = {
     "{summary} · 已修改": "{summary} · modified",
     # 步驟與欄位
     "樣本與 BLAST 資料庫": "Samples and BLAST database",
-    "樣本與資料庫": "Samples and database",
     "分析設定": "Analysis settings",
     "BLAST 資料庫資料夾": "BLAST database folder",
     "使用的 BLAST 資料庫": "BLAST database",
+    "帶入舊版的位置 {folder}": "filled in from the old location {folder}",
+    "帶入 NGS 頁的資料夾": "filled in from the NGS page",
+    "Sanger 的 BLAST 資料庫資料夾預先帶入 {path}（{source}）": (
+        "Sanger BLAST database folder filled in: {path} ({source})"
+    ),
     "參數": "Parameters",
     "補充表 {n}": "Supplement {n}",
     "這次的設定": "This run",
@@ -115,6 +119,9 @@ PAGES: dict[str, str] = {
     ),
     "找不到上次的組合，改用 {name}": "Last set not found; using {name}",
     "從第一個品質等於或低於此值的鹼基起截斷": "Truncate at the first base at or below this quality",
+    "Sanger 設定": "Sanger Settings",
+    "品質修剪": "Quality trim",
+    "從兩端修剪品質低於此值的鹼基": "Trim bases below this quality from both ends",
     "bp，較短的序列捨棄": "bp; shorter sequences are discarded",
     "自動偵測": "Auto-detected",
     "手動指定": "Set manually",

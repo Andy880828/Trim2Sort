@@ -234,7 +234,7 @@ def form_candidates(
     """還沒開始時: 這個時刻條件成立的候選句編號
 
     全缺 → blank (blank-3 只在 NGS); 有欄位標紅 → form-error-1; 都有 → ready (ready-2 需要樣本數);
-    其餘 → half (half-3 只在 NGS 且資料庫欄未填、half-4 只在輸出資料夾未填)。
+    其餘 → half (half-3 只在資料庫欄未填、half-4 只在輸出資料夾未填; 兩頁的資料庫欄都是路徑)。
     """
     unknown = (set(missing) | set(errors)) - set(FORM_FIELDS)
     if unknown:
@@ -246,7 +246,7 @@ def form_candidates(
     if set(missing) == set(FORM_FIELDS):
         return ["blank-1", "blank-2", *(["blank-3"] if mode == "ngs" else []), "blank-4", "blank-5"]
     ids = ["half-1", "half-2"]
-    if mode == "ngs" and FIELD_DATABASE in missing:
+    if FIELD_DATABASE in missing:
         ids.append("half-3")
     if FIELD_OUTPUTS in missing:
         ids.append("half-4")

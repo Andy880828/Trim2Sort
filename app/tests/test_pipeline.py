@@ -21,7 +21,14 @@ from src.ngs import (
     pair_samples,
 )
 from src.primers import COI_F1R1, MIFISH_U, PrimerSet
-from src.sanger import SANGER_DATABASES, trim_with_cutadapt
+from src.sanger import (
+    SANGER_BLAST_OUTFMT,
+    SANGER_QUALITY_CUTOFF,
+    SangerConfig,
+    primer_found_note,
+    run_sanger_analysis,
+    trim_with_cutadapt,
+)
 from src.utils.path_utils import get_app_root
 from src.utils.sequence_utils import reverse_complement
 from src.utils.subprocess_utils import WORKER_THREADS
@@ -153,7 +160,14 @@ def test_sanger_cutadapt_trims_primer_in_both_orientations(tmp_path: Path, cutad
     input_fastq = tmp_path / "in.fastq"
     _write_fastq(input_fastq, [("fwd_read", forward_read, 40), ("rev_read", reverse_read, 40)])
     output_fastq = tmp_path / "out.fastq"
-    trim_with_cutadapt(cutadapt, input_fastq, output_fastq, tmp_path / "report.json", MIFISH_U)
+    trim_with_cutadapt(
+        cutadapt,
+        input_fastq,
+        output_fastq,
+        tmp_path / "report.json",
+        MIFISH_U,
+        SANGER_QUALITY_CUTOFF,
+    )
 
     assert _read_fastq(output_fastq) == {
         "fwd_read": insert,
@@ -187,7 +201,14 @@ def test_sanger_cutadapt_removes_both_primers_and_flanking_sequence(
         ],
     )
     output_fastq = tmp_path / "out.fastq"
-    trim_with_cutadapt(cutadapt, input_fastq, output_fastq, tmp_path / "report.json", MIFISH_U)
+    trim_with_cutadapt(
+        cutadapt,
+        input_fastq,
+        output_fastq,
+        tmp_path / "report.json",
+        MIFISH_U,
+        SANGER_QUALITY_CUTOFF,
+    )
 
     assert _read_fastq(output_fastq) == {
         "both_primers": insert,
@@ -205,7 +226,14 @@ def test_sanger_cutadapt_drops_all_low_quality_read(tmp_path: Path, cutadapt: Pa
         [("bad", _random_dna(rng, 80), 10), ("good", _random_dna(rng, 80), 40)],
     )
     output_fastq = tmp_path / "out.fastq"
-    trim_with_cutadapt(cutadapt, input_fastq, output_fastq, tmp_path / "report.json", MIFISH_U)
+    trim_with_cutadapt(
+        cutadapt,
+        input_fastq,
+        output_fastq,
+        tmp_path / "report.json",
+        MIFISH_U,
+        SANGER_QUALITY_CUTOFF,
+    )
     assert set(_read_fastq(output_fastq)) == {"good"}
 
 
@@ -221,9 +249,38 @@ def test_sanger_cutadapt_runs_in_a_single_process(
         tmp_path / "out.fastq",
         tmp_path / "report.json",
         MIFISH_U,
+        SANGER_QUALITY_CUTOFF,
     )
     (command,) = commands
     assert command[command.index("--cores") + 1] == "1"
+
+
+def test_sanger_primer_note_counts_reads_with_a_primer(tmp_path: Path, cutadapt: Path) -> None:
+    """選錯 Primer 組合 (例如 COI 的庫配 12S 的 Primer) 程式擋不了, 只能把找到 Primer 的條數寫出來
+
+    數字取自 cutadapt 報告的 read1_with_adapter; 一條都沒找到時才加一句請使用者確認, 不設比例門檻。
+    """
+    fwd, rev = MIFISH_U.forward, MIFISH_U.reverse
+    rng = random.Random(4)
+    insert = _random_dna(rng, 120)
+    reads = [
+        ("with_primer", fwd + insert + reverse_complement(rev), 40),
+        ("no_primer", _random_dna(rng, 150), 40),
+    ]
+    input_fastq = tmp_path / "in.fastq"
+    _write_fastq(input_fastq, reads)
+    report = tmp_path / "report.json"
+    trim_with_cutadapt(cutadapt, input_fastq, tmp_path / "o.fq", report, MIFISH_U, 30)
+    assert primer_found_note(report, MIFISH_U) == "2 條序列中 1 條找到 Primer（MiFish-U）"
+    # 拿 COI 的組合去修 12S 的序列: 一條都找不到
+    trim_with_cutadapt(cutadapt, input_fastq, tmp_path / "o2.fq", report, COI_F1R1, 30)
+    note = primer_found_note(report, COI_F1R1)
+    assert note.startswith("2 條序列都沒有找到 Primer（COI F1/R1）")
+    # 報告讀不到: 明講不知道, 不可寫成 0 條
+    for broken in ("{}", '{"read_counts": {"input": 2}}', "not json"):
+        report.write_text(broken, encoding="utf-8")
+        note = primer_found_note(report, MIFISH_U)
+        assert "不知道" in note and "0" not in note and "都沒有" not in note, broken
 
 
 def _load_helper():
@@ -552,19 +609,76 @@ def test_saved_custom_copy_of_mifish_gives_the_same_ngs_command(
     assert _ngs_trim_command(copy, tmp_path, monkeypatch) == BEFORE_NGS
 
 
+def _sanger_trim_command(
+    primer_set: PrimerSet, quality: int, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
+    commands: list[list[str]] = []
+    monkeypatch.setattr("src.sanger.run_command", lambda cmd, **_k: commands.append(list(cmd)))
+    trim_with_cutadapt(
+        Path("CUTADAPT"), Path("in.fq"), Path("out.fq"), Path("rep.json"), primer_set, quality
+    )
+    (command,) = commands
+    return command
+
+
+# 5.0 以前選單名稱 → 它決定的組合 (現在改成自己選組合; 選同一個組合, 指令必須逐字相同)
+BEFORE_SANGER_SETS = {"Teleostei-12S": MIFISH_U, "Teleostei-COI": COI_F1R1}
+
+
 @pytest.mark.parametrize("key", sorted(BEFORE_SANGER))
 def test_sanger_cutadapt_command_is_unchanged_by_the_primer_refactor(
     key: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    commands: list[list[str]] = []
-    monkeypatch.setattr("src.sanger.run_command", lambda cmd, **_k: commands.append(list(cmd)))
-    trim_with_cutadapt(
-        Path("CUTADAPT"),
-        Path("in.fq"),
-        Path("out.fq"),
-        Path("rep.json"),
-        SANGER_DATABASES[key].primer_set,
-    )
-    (command,) = commands
+    """預設門檻 (SangerConfig 的預設值) 加上同一個組合: 與 Primer 由資料庫決定時逐字相同"""
+    default = SangerConfig()
+    assert default.primer_set is MIFISH_U and default.quality_cutoff == 30
+    command = _sanger_trim_command(BEFORE_SANGER_SETS[key], default.quality_cutoff, monkeypatch)
     assert command == BEFORE_SANGER[key]
-    assert SANGER_DATABASES["Teleostei-COI"].primer_set is COI_F1R1
+
+
+def test_sanger_quality_cutoff_only_changes_the_q_option(monkeypatch: pytest.MonkeyPatch) -> None:
+    command = _sanger_trim_command(MIFISH_U, 20, monkeypatch)
+    expected = list(BEFORE_SANGER["Teleostei-12S"])
+    expected[expected.index("30,30")] = "20,20"
+    assert command == expected
+
+
+# 5.0 改成自己選 BLAST 資料庫之前 (commit 621e487) 的 blastn 指令, 執行檔與檔名換成固定字串;
+# -db 只給名稱、靠 cwd 找資料庫 (路徑有空白時給完整路徑會被拆成兩個資料庫)
+BEFORE_SANGER_BLAST = [
+    "BLASTN", "-query", "q.fasta", "-out", "o.txt", "-db", "12S_Osteichthyes_db",
+    "-outfmt", "6 qseqid pident qcovs sscinames sacc qlen",
+    "-max_target_seqs", "1", "-num_threads", str(WORKER_THREADS),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("selector", ["12S_Osteichthyes_db", "(Combined) 12S_Osteichthyes_db"])
+def test_sanger_blastn_command_is_unchanged_by_the_database_folder_change(
+    selector: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """選法改成「資料夾 + 下拉」後, 送給 blastn 的指令與 cwd 不變 (合併型資料庫的前綴不可帶進 -db)"""
+    assert BEFORE_SANGER_BLAST[BEFORE_SANGER_BLAST.index("-outfmt") + 1] == SANGER_BLAST_OUTFMT
+    calls: list[tuple[list[str], Path]] = []
+    monkeypatch.setattr("src.sanger.run_command", lambda cmd, cwd: calls.append((list(cmd), cwd)))
+    monkeypatch.setattr("src.sanger.merge_ab1_to_fastq", lambda _files, _fastq: None)
+    monkeypatch.setattr("src.sanger.trim_with_cutadapt", lambda *_a: None)
+    monkeypatch.setattr("src.sanger.primer_found_note", lambda *_a: "")
+    monkeypatch.setattr(
+        "src.sanger.convert_fastq_to_fasta", lambda _q, fasta: fasta.write_text(">A\nACGT\n")
+    )
+    db_dir = tmp_path / "db with space"
+    prefix = tmp_path / "out"
+    with pytest.raises(FileNotFoundError):  # blastn 是假的, 沒有輸出檔; 只看送出的指令
+        run_sanger_analysis(
+            [Path("A.ab1")],
+            SangerConfig(),
+            db_dir,
+            selector,
+            prefix,
+            {"cutadapt": Path("CUTADAPT"), "blastn": Path("BLASTN")},
+        )
+    ((command, cwd),) = calls
+    command[command.index("-query") + 1] = "q.fasta"
+    command[command.index("-out") + 1] = "o.txt"
+    assert command == BEFORE_SANGER_BLAST
+    assert cwd == db_dir

@@ -25,8 +25,9 @@ NGS_SECTION = "ngs"
 NGS_FOLDER_KEYS = ("database_path", "samples_path", "outputs_path")
 NGS_TEXT_KEYS = ("database_selector", "primer_set")  # primer_set: Primer 組合名稱 (src/primers.py)
 SANGER_SECTION = "sanger"
-SANGER_FOLDER_KEYS = ("samples_path", "outputs_path")
-SANGER_TEXT_KEYS = ("database",)
+# 與 NGS 同名同義的欄位, 但各記各的 (兩頁的資料庫與 Primer 常不同); 5.0 以前的 database (選單名稱) 已不讀
+SANGER_FOLDER_KEYS = NGS_FOLDER_KEYS
+SANGER_TEXT_KEYS = NGS_TEXT_KEYS
 # 語言是整個程式共用的設定, 直接放在最上層
 LANGUAGE_KEY = "language"
 # 視窗位置大小同樣放在最上層

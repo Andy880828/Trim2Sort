@@ -1,16 +1,17 @@
-"""NGS 設定對話框: Primer 組合與門檻、工具路徑
+"""分析設定對話框 (NGS 與 Sanger 共用): Primer 組合與門檻、工具路徑
 
-NGS settings dialog: primer sets, thresholds and tool paths.
+Analysis settings dialog (shared by NGS and Sanger): primer sets, thresholds and tool paths.
 
+兩種分析的差異 (標題、門檻欄、工具清單、說明卡片) 只在 SettingsProfile; Sanger 沒有長度門檻。
 門檻與工具只在這次執行有效; Primer 組合可以命名存檔 (ref/custom_primers.json, 讀寫在 src/primers.py),
-頁面記住上次選的組合名稱。對話框不直接改 NGSConfig, 確定後由頁面讀 values() 套用。
+頁面記住上次選的組合名稱。對話框不直接改 NGSConfig / SangerConfig, 確定後由頁面讀 values() 套用。
 組合的新增、修改、改名、刪除都只改對話框裡的工作副本; 按「確定」才一次寫檔, 按「取消」或關閉
 則檔案與目前設定都不變 (使用者決定: 取消要真的能反悔)。
-驗證沿用 ngs.validate_config_values, 輸入時即時檢查, 錯誤顯示在對應欄位下方, 有錯時「確定」停用。
+驗證沿用 primers.normalize_sequence 與 ngs.parse_threshold, 輸入時即時檢查, 錯誤顯示在對應欄位下方, 有錯時「確定」停用。
 外觀: 深色、無框、分組面板; 高度不超過舊螢幕可用高度 (SIZE["dialog_max_h"])。
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,9 +30,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.ngs import NGS_TOOLS, NGSConfig, validate_config_values
+from src.ngs import NGS_TOOLS, NGSConfig, parse_threshold
 from src.primers import (
     BUILTIN_SETS,
+    FORWARD_LABEL,
+    REVERSE_LABEL,
     CustomPrimers,
     PrimerSet,
     backup_path,
@@ -42,6 +45,7 @@ from src.primers import (
     normalize_sequence,
     save_custom_primers,
 )
+from src.sanger import SANGER_TOOLS, SangerConfig
 from src.ui import icons, paint, tokens
 from src.ui.tokens import RADIUS, SIZE, SPACE
 from src.ui.widgets import (
@@ -76,18 +80,69 @@ B = SIZE["border"]
 
 @dataclass(frozen=True)
 class SettingsValues:
-    """對話框的值 (門檻已轉成整數); primer_set 的 name 為空表示未儲存的自訂組合; tool_overrides 只含手動指定的工具"""
+    """對話框的值 (門檻已轉成整數); primer_set 的 name 為空表示未儲存的自訂組合; tool_overrides 只含手動指定的工具
+
+    length_threshold 為 None 表示這種分析沒有長度門檻 (Sanger)。
+    """
 
     primer_set: PrimerSet
     quality_threshold: int
-    length_threshold: int
+    length_threshold: int | None
     tool_overrides: Mapping[str, str] = field(default_factory=dict)
 
 
 def default_values() -> SettingsValues:
-    """預設設定 (NGSConfig 的預設值, 唯一決定點)"""
+    """NGS 的預設設定 (NGSConfig 的預設值, 唯一決定點)"""
     config = NGSConfig()
     return SettingsValues(config.primer_set, config.quality_threshold, config.length_threshold)
+
+
+def sanger_default_values() -> SettingsValues:
+    """Sanger 的預設設定 (SangerConfig 的預設值, 唯一決定點); 沒有長度門檻"""
+    config = SangerConfig()
+    return SettingsValues(config.primer_set, config.quality_cutoff, None)
+
+
+@dataclass(frozen=True)
+class SettingsProfile:
+    """一種分析的設定對話框: 標題、品質門檻欄的名稱與說明、工具、說明卡片 (文字都是 N_() 標記的原文)
+
+    quality_label 是欄位左側的短名稱; quality_name 是錯誤訊息裡的完整名稱 (與 versions.txt 相同)。
+    """
+
+    title: str
+    quality_label: str
+    quality_name: str
+    quality_hint: str
+    tools: tuple[str, ...]
+    primer_help: str  # help_cards.CARDS 的編號
+    tools_help: str
+    defaults: Callable[[], SettingsValues]
+    has_length: bool
+
+
+NGS_PROFILE = SettingsProfile(
+    title=N_("NGS 設定"),
+    quality_label=N_("品質門檻"),
+    quality_name=N_("品質門檻"),
+    quality_hint=N_("從第一個品質等於或低於此值的鹼基起截斷"),
+    tools=NGS_TOOLS,
+    primer_help="ngs-primer",
+    tools_help="ngs-tools",
+    defaults=default_values,
+    has_length=True,
+)
+SANGER_PROFILE = SettingsProfile(
+    title=N_("Sanger 設定"),
+    quality_label=N_("品質修剪"),
+    quality_name=N_("品質修剪門檻"),
+    quality_hint=N_("從兩端修剪品質低於此值的鹼基"),
+    tools=SANGER_TOOLS,
+    primer_help="sanger-primer",
+    tools_help="sanger-tools",
+    defaults=sanger_default_values,
+    has_length=False,
+)
 
 
 def values_from_config(config: NGSConfig, tool_overrides: Mapping[str, str]) -> SettingsValues:
@@ -97,6 +152,12 @@ def values_from_config(config: NGSConfig, tool_overrides: Mapping[str, str]) -> 
         config.length_threshold,
         dict(tool_overrides),
     )
+
+
+def values_from_sanger_config(
+    config: SangerConfig, tool_overrides: Mapping[str, str]
+) -> SettingsValues:
+    return SettingsValues(config.primer_set, config.quality_cutoff, None, dict(tool_overrides))
 
 
 def tool_state(text: str, auto_path: str) -> str:
@@ -247,7 +308,7 @@ class _FieldRow(QWidget):
 
 
 class SettingsDialog(QDialog):
-    """NGS 設定 (Primer 組合與門檻、工具); 輸入時驗證, 有錯「確定」停用且錯誤顯示在欄位下方
+    """分析設定 (Primer 組合與門檻、工具; 內容依 profile); 輸入時驗證, 有錯「確定」停用且錯誤顯示在欄位下方
 
     「Primer 組合」下拉: 內建組合、已儲存的自訂組合、最後一項「新增自訂…」。
     - 內建: 序列唯讀 (只是文字)。
@@ -263,17 +324,19 @@ class SettingsDialog(QDialog):
         auto_tools: Mapping[str, str],
         parent: QWidget | None = None,
         notice: str = "",
+        profile: SettingsProfile = NGS_PROFILE,
     ) -> None:
         super().__init__(parent)
+        self.profile = profile
         self.setObjectName("SettingsDialog")
-        self.setWindowTitle(tr("NGS 設定"))
+        self.setWindowTitle(tr(profile.title))
         self.setModal(True)
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         margin = SIZE["dialog_margin"]
         self.setFixedWidth(SIZE["dialog_w"] + 2 * margin)
         self._auto_tools = dict(auto_tools)
-        self._defaults = default_values()
+        self._defaults = profile.defaults()
         self._scrim: _Scrim | None = None
         store = load_custom_primers()
         self._loaded: tuple[PrimerSet, ...] = store.sets  # 檔案裡的樣子 (比對有沒有變、還原預設)
@@ -296,7 +359,7 @@ class SettingsDialog(QDialog):
         title_bar.setFixedHeight(SIZE["dialog_title_h"])
         title_row = QHBoxLayout(title_bar)
         title_row.setContentsMargins(SPACE["xl"], 0, SPACE["md"], 0)
-        self.title_label = QLabel(tr("NGS 設定"))
+        self.title_label = QLabel(tr(profile.title))
         set_role(self.title_label, "title")
         self.close_button = IconButton("x", tr("取消"))
         self.close_button.setToolTip(
@@ -340,18 +403,22 @@ class SettingsDialog(QDialog):
         self.forward_edit = self._primer_edit()
         self.reverse_edit = self._primer_edit()
         self.quality_edit = self._number_edit()
-        self.length_edit = self._number_edit()
+        # 長度門檻只有 NGS 有 (Sanger 為 None, 不建這一列)
+        self.length_edit = self._number_edit() if profile.has_length else None
         self.rows: dict[str, _FieldRow] = {
             "mode": _FieldRow(tr("Primer 組合"), mode_control),
             "name": _FieldRow(tr("名稱"), self.name_edit),
             "forward": _FieldRow(tr("正向 Primer"), self.forward_edit),
             "reverse": _FieldRow(tr("反向 Primer"), self.reverse_edit),
             "quality": _FieldRow(
-                tr("品質門檻"), self.quality_edit, tr("從第一個品質等於或低於此值的鹼基起截斷")
+                tr(profile.quality_label), self.quality_edit, tr(profile.quality_hint)
             ),
-            "length": _FieldRow(tr("長度門檻"), self.length_edit, tr("bp，較短的序列捨棄")),
         }
-        root.addWidget(SectionHeader(tr("Primer 與門檻"), "ngs-primer"))
+        if self.length_edit is not None:
+            self.rows["length"] = _FieldRow(
+                tr("長度門檻"), self.length_edit, tr("bp，較短的序列捨棄")
+            )
+        root.addWidget(SectionHeader(tr("Primer 與門檻"), profile.primer_help))
         root.addSpacing(SIZE["section_gap"])
         card = GroupCard()
         for row in self.rows.values():
@@ -359,14 +426,14 @@ class SettingsDialog(QDialog):
         self._primer_card = card
         root.addWidget(card)
         root.addSpacing(SIZE["dialog_group_gap"])
-        root.addWidget(SectionHeader(tr("工具"), "ngs-tools"))
+        root.addWidget(SectionHeader(tr("工具"), profile.tools_help))
         root.addSpacing(SIZE["section_gap"])
         tools = GroupCard()
         self.tool_fields: dict[str, PathField] = {}
         self.tool_icons: dict[str, QLabel] = {}
         self.tool_buttons: dict[str, Button] = {}
         self._tool_states: dict[str, str] = {}
-        for name in NGS_TOOLS:
+        for name in profile.tools:
             tools.add_row(self._tool_row(name, current))
         root.addWidget(tools)
         root.addSpacing(SIZE["section_gap"])
@@ -403,8 +470,7 @@ class SettingsDialog(QDialog):
             self.name_edit,
             self.forward_edit,
             self.reverse_edit,
-            self.quality_edit,
-            self.length_edit,
+            *self._number_edits().values(),
         ):
             edit.textChanged.connect(lambda _t: self._on_edited())
         self.set_values(current)
@@ -422,6 +488,13 @@ class SettingsDialog(QDialog):
         edit.setFixedWidth(SIZE["dialog_number_w"])
         edit.setFixedHeight(SIZE["field_h"])
         return edit
+
+    def _number_edits(self) -> dict[str, QLineEdit]:
+        """門檻欄 (欄位代號 → 輸入框); Sanger 沒有長度門檻"""
+        edits = {"quality": self.quality_edit}
+        if self.length_edit is not None:
+            edits["length"] = self.length_edit
+        return edits
 
     def _tool_row(self, name: str, current: SettingsValues) -> QWidget:
         row = QWidget()
@@ -462,8 +535,9 @@ class SettingsDialog(QDialog):
             self._draft = ("", primer.forward, primer.reverse)
         self._rebuild_combo(primer)
         self.quality_edit.setText(str(values.quality_threshold))
-        self.length_edit.setText(str(values.length_threshold))
-        for name in NGS_TOOLS:
+        if self.length_edit is not None:
+            self.length_edit.setText(str(values.length_threshold))
+        for name in self.profile.tools:
             self.tool_fields[name].set_path(
                 values.tool_overrides.get(name) or self._auto_tools.get(name, "")
             )
@@ -761,11 +835,14 @@ class SettingsDialog(QDialog):
 
     def values(self) -> SettingsValues:
         """目前欄位的值 (需先通過驗證, 否則丟 ValueError)"""
-        _forward, _reverse, quality, length = validate_config_values(
-            self.forward_edit.text(),
-            self.reverse_edit.text(),
-            self.quality_edit.text(),
-            self.length_edit.text(),
+        problems = self.validate()
+        if problems:
+            raise ValueError(next(iter(problems.values())))
+        quality = parse_threshold(self.profile.quality_name, self.quality_edit.text())
+        length = (
+            parse_threshold(N_("長度門檻"), self.length_edit.text())
+            if self.length_edit is not None
+            else None
         )
         primer = self.primer_set()
         assert primer is not None  # 序列與名稱已通過驗證
@@ -774,24 +851,22 @@ class SettingsDialog(QDialog):
     # --- 驗證 ---
 
     def validate(self) -> dict[str, str]:
-        """逐欄驗證, 回傳 {欄位: 錯誤訊息}; 其他欄位用預設值代入, 所以每個訊息只對應一個欄位
+        """逐欄驗證, 回傳 {欄位: 錯誤訊息} (每個訊息只對應一個欄位)
 
         名稱的錯誤另外由 _name_problem 檢查 (也擋「確定」)。
         """
-        d = self._defaults
-        dp = d.primer_set
-        fwd, rev = self.forward_edit.text(), self.reverse_edit.text()
-        quality, length = self.quality_edit.text(), self.length_edit.text()
-        probes = {
-            "forward": (fwd, dp.reverse, str(d.quality_threshold), str(d.length_threshold)),
-            "reverse": (dp.forward, rev, str(d.quality_threshold), str(d.length_threshold)),
-            "quality": (dp.forward, dp.reverse, quality, str(d.length_threshold)),
-            "length": (dp.forward, dp.reverse, str(d.quality_threshold), length),
+        checks: dict[str, Callable[[], object]] = {
+            "forward": lambda: normalize_sequence(FORWARD_LABEL, self.forward_edit.text()),
+            "reverse": lambda: normalize_sequence(REVERSE_LABEL, self.reverse_edit.text()),
+            "quality": lambda: parse_threshold(self.profile.quality_name, self.quality_edit.text()),
         }
+        length_edit = self.length_edit
+        if length_edit is not None:
+            checks["length"] = lambda: parse_threshold(N_("長度門檻"), length_edit.text())
         problems: dict[str, str] = {}
-        for key, args in probes.items():
+        for key, check in checks.items():
             try:
-                validate_config_values(*args)
+                check()
             except ValueError as error:
                 problems[key] = str(error)
         return problems
@@ -802,8 +877,7 @@ class SettingsDialog(QDialog):
         edits = {
             "forward": self.forward_edit,
             "reverse": self.reverse_edit,
-            "quality": self.quality_edit,
-            "length": self.length_edit,
+            **self._number_edits(),
         }
         for key, edit in edits.items():
             self.rows[key].set_error(problems.get(key, ""))

@@ -3,17 +3,19 @@
 Shared pieces of the analysis pages: step rows, setting rows, progress panel, action bar and the page skeleton.
 
 版面是一套列樣板 (Linear 式): 面板 + 1px 分隔線, 列內全部以面板外緣起算的數值定位 (tokens.SIZE["row_*"])。
-NGS 與 Sanger 的差異 (資料庫列、樣本掃描、輸出提示、開始前檢查、結果呈現) 由子類別實作
-AnalysisPage 的 hook; 欄位驗證、動作列狀態、開始 / 取消 / 結束的流程只有這一份。
+NGS 與 Sanger 的差異 (樣本掃描、輸出提示、設定內容、開始前檢查、結果呈現) 由子類別實作
+AnalysisPage 的 hook; 欄位驗證、BLAST 資料庫的選法 (資料夾 + 下拉)、Primer 組合的記憶與設定對話框、
+動作列狀態、開始 / 取消 / 結束的流程只有這一份。
 """
 
 from collections.abc import Callable, Sequence
+import dataclasses
 from dataclasses import dataclass
 from enum import StrEnum
 import math
 from pathlib import Path
 import time
-from typing import ClassVar
+from typing import ClassVar, Protocol
 
 from PySide6.QtCore import (
     QEvent,
@@ -57,6 +59,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.ngs import has_taxdb, scan_databases
+from src.primers import (
+    BUILTIN_SETS,
+    DEFAULT_SET,
+    PrimerSet,
+    display_name,
+    load_custom_primers,
+    name_key,
+)
 from src.ui import fish_lines, icons, paint, theme, tokens
 from src.ui.fish_lines import Say
 from src.ui.page_base import (
@@ -71,6 +82,7 @@ from src.ui.page_base import (
 )
 from src.ui.paint import BadgeState, MilestoneState, text_width
 from src.ui.results_view import ResultsView
+from src.ui.settings_dialog import SettingsDialog, SettingsProfile, SettingsValues
 from src.ui.tokens import RADIUS, SIZE, SPACE
 from src.ui.widgets import (
     PART_GAP,
@@ -93,9 +105,11 @@ from src.ui.widgets import (
 from src.ui.worker import TaskRunner
 from src.utils import ui_state
 from src.utils.background import PreflightError
-from src.utils.i18n import join_items, tr
+from src.utils.i18n import N_, join_items, tr
 from src.utils.logger_utils import get_logger
+from src.utils.path_utils import blast_path_problem
 from src.utils.subprocess_utils import describe_error
+from src.utils.tools import find_tool
 
 logger = get_logger(__name__)
 
@@ -1235,19 +1249,36 @@ class StepInfo:
     title: str
 
 
+class _PrimerConfig(Protocol):
+    """兩種分析設定 (NGSConfig、SangerConfig) 共有的部分: 目前的 Primer 組合"""
+
+    primer_set: PrimerSet
+
+
 class AnalysisPage(AnalysisPageBase):
     """NGS / Sanger 共用的分析頁骨架 (分析分頁的表單與進度、結果分頁、底部列、開始與結束流程)"""
 
     results_kind: ClassVar[str] = ""
-    clickable_params: ClassVar[bool] = False  # 參數列是否能開設定 (NGS 才有)
     per_sample: ClassVar[bool] = False  # 進度回報是否含每樣本進度 (NGS 才有)
-    # 說明卡片的編號 (help_cards.CARDS): 「樣本與資料庫」「分析設定」標題旁與進度面板的「?」
+    settings_profile: ClassVar[SettingsProfile]  # 設定對話框的內容 (工具清單也取自這裡)
+    # BLAST 資料庫列的文字 (N_ 原文, 顯示時 tr)
+    database_dir_label: ClassVar[str] = N_("BLAST 資料庫資料夾")
+    database_choice_label: ClassVar[str] = N_("使用的 BLAST 資料庫")
+    database_choice_placeholder: ClassVar[str] = N_("先選 BLAST 資料庫資料夾")
+    database_browse_title: ClassVar[str] = N_("選擇 BLAST 資料庫資料夾")
+    # 說明卡片的編號 (help_cards.CARDS): 「樣本與 BLAST 資料庫」「分析設定」標題旁與進度面板的「?」
     help_samples: ClassVar[str] = ""
     help_settings: ClassVar[str] = ""
     help_flow: ClassVar[str] = ""
 
     def __init__(self, shell: Shell, parent: QWidget | None = None) -> None:
         super().__init__(shell, parent)
+        self.tool_overrides: dict[str, str] = {}
+        # 記住的 Primer 組合名稱 (ui_state); 找不到時改用預設, 但名稱照樣保留, 直到使用者在設定按「確定」
+        self._remembered_primer = ""
+        self._missing_primer = ""
+        self._auto_tools: dict[str, str] | None = None
+        self._preferred_selector = ""
         self._now: Callable[[], float] = time.monotonic
         self._tab = TAB_ANALYSIS
         self._running = False
@@ -1292,7 +1323,7 @@ class AnalysisPage(AnalysisPageBase):
         form.addWidget(SectionHeader(tr("分析設定"), self.help_settings or None))
         form.addSpacing(SIZE["section_gap"])
         self.settings_card = GroupCard()
-        self.params_row = ParamRow(tr("參數"), "sliders", self.clickable_params)
+        self.params_row = ParamRow(tr("參數"), "sliders", True)
         self.params_row.round_top = True
         self.ref_row = RefRow()
         self.settings_card.add_row(self.params_row)
@@ -1363,6 +1394,9 @@ class AnalysisPage(AnalysisPageBase):
         open_results = QShortcut(QKeySequence("Ctrl+O"), self)
         open_results.activated.connect(self._open_results_if_shown)
         self._shortcuts.append(open_results)
+        settings = QShortcut(QKeySequence("Ctrl+,"), self)
+        settings.activated.connect(self._settings_shortcut)
+        self._settings_shortcut_obj = settings
 
     def _add_gap(self, layout: QVBoxLayout) -> None:
         item = QSpacerItem(
@@ -1376,17 +1410,6 @@ class AnalysisPage(AnalysisPageBase):
     def step_definitions(self) -> list[StepInfo]:
         raise NotImplementedError
 
-    def build_database_row(self) -> StepRow:
-        raise NotImplementedError
-
-    def input_rows(self) -> list[StepRow]:
-        """輸入面板的列 (依顯示順序)"""
-        return [self.database_row, self.samples_row, self.outputs_row]
-
-    def eval_database(self) -> None:
-        """依目前的資料庫欄位更新 self._database_ready / _database_reason 與回饋"""
-        raise NotImplementedError
-
     def scan_samples(self, folder: Path) -> SampleScan:
         raise NotImplementedError
 
@@ -1394,8 +1417,21 @@ class AnalysisPage(AnalysisPageBase):
         raise NotImplementedError
 
     def save_values(self) -> dict[str, str]:
-        """要記住的欄位 (只含有值的)"""
-        raise NotImplementedError
+        """要記住的欄位 (鍵見 ui_state 的 *_FOLDER_KEYS / *_TEXT_KEYS; 只含有值的)"""
+        values: dict[str, str] = {}
+        for key, row in (
+            ("database_path", self.database_row),
+            ("samples_path", self.samples_row),
+            ("outputs_path", self.outputs_row),
+        ):
+            path = row.path_field.path() if row.path_field else ""
+            if path and Path(path).is_dir():
+                values[key] = path
+        if self._database_ready:
+            values["database_selector"] = self.db_combo.currentText()
+        if self._remembered_primer:
+            values["primer_set"] = self._remembered_primer
+        return values
 
     def prepare_run(self) -> object:
         """呼叫 prepare_*_run; 檢查沒過丟 PreflightError"""
@@ -1412,12 +1448,27 @@ class AnalysisPage(AnalysisPageBase):
         raise NotImplementedError
 
     def summary_text(self) -> str:
-        """「參數」列的值與標頭右側的事實 (已翻譯)"""
+        """「參數」列的值與標頭右側的事實 (已翻譯); 共用的部分見 primer_summary / mark_modified"""
         raise NotImplementedError
 
-    def summary_warning(self) -> bool:
-        """「參數」列的值是否要用警告色 (例如上次的 Primer 組合找不到, 已改用預設)"""
-        return False
+    def primer_config(self) -> _PrimerConfig:
+        """子類別的設定物件 (NGSConfig、SangerConfig); 共用的 Primer 組合處理改它的 primer_set"""
+        raise NotImplementedError
+
+    def settings_values(self) -> SettingsValues:
+        """目前的設定 (給設定對話框與「已修改」的判斷)"""
+        raise NotImplementedError
+
+    def apply_config(self, values: SettingsValues) -> None:
+        """設定對話框按「確定」後: 把門檻等值寫進子類別的設定 (Primer 組合由 apply_settings 處理)"""
+        raise NotImplementedError
+
+    def on_database_evaluated(self) -> None:
+        """資料庫欄位重新判斷或改選資料庫之後 (NGS 用來預讀)"""
+
+    def database_source_note(self) -> str:
+        """資料庫資料夾是程式預先帶入的: 回饋行後面加註來源 (Sanger 用); 沒有則空字串"""
+        return ""
 
     def run_summary_items(self) -> tuple[list[tuple[str, str]], str]:
         """「這次的設定」的 (標籤, 值) 清單與緊湊模式的一行文字 (開始分析時取用)"""
@@ -1431,15 +1482,208 @@ class AnalysisPage(AnalysisPageBase):
         """子類別在開始 / 結束時停用或恢復自己的元件"""
 
     def missing_database(self) -> bool:
-        """資料庫還沒選好 (用來列在「還缺」)"""
+        """資料庫還沒選好 (用來列在「還缺」); 已經有錯的 (例如路徑含中文) 不算缺, 動作列直接寫原因"""
         return not self._database_ready and not self._database_reason
 
     @property
     def state_section(self) -> str:
         return self.mode_key
 
+    # --- BLAST 資料庫列: 資料夾 + 「使用的 BLAST 資料庫」下拉 (NGS 與 Sanger 同一套) ---
+
+    def build_database_row(self) -> StepRow:
+        row = StepRow(1, tr(self.database_dir_label))
+        assert row.path_field is not None
+        row.path_field.setPlaceholderText(tr("尚未選擇"))
+        self.choice_row = StepRow(
+            None,
+            tr(self.database_choice_label),
+            kind="drop",
+            placeholder=tr(self.database_choice_placeholder),
+        )
+        assert self.choice_row.dropdown is not None
+        self.db_combo = self.choice_row.dropdown
+        self.db_combo.currentIndexChanged.connect(self._on_database_selected)
+        row.committed.connect(lambda _text: self.on_database_changed())
+        row.browse_clicked.connect(self._browse_database)
+        return row
+
+    def input_rows(self) -> list[StepRow]:
+        """輸入面板的列 (依顯示順序)"""
+        return [self.database_row, self.choice_row, self.samples_row, self.outputs_row]
+
+    def _browse_database(self) -> None:
+        chosen = self.database_row.browse_folder(tr(self.database_browse_title))
+        if chosen and self.database_row.path_field:
+            self.database_row.path_field.set_path(chosen)
+            self.on_database_changed()
+
+    def _on_database_selected(self) -> None:
+        self._clear_notices()
+        self._database_ready = self.db_combo.isEnabled() and self.db_combo.currentIndex() >= 0
+        self.on_database_evaluated()
+        self._after_edit()
+
+    def fill_database(self, database_dir: str, database: str) -> None:
+        if self.database_row.path_field is not None and database_dir:
+            self.database_row.path_field.set_path(database_dir)
+        self._preferred_selector = database
+
+    def eval_database(self) -> None:
+        """依資料庫資料夾更新下拉、self._database_ready / _database_reason 與回饋"""
+        field_ = self.database_row.path_field
+        assert field_ is not None
+        text = field_.path()
+        combo = self.db_combo
+        wanted = self._preferred_selector or (combo.currentText() if combo.isEnabled() else "")
+        self._preferred_selector = ""
+        self._database_ready, self._database_reason = False, ""
+        feedback = (
+            Feedback(FeedbackKind.MUTED, tr("含 BLAST 資料庫（.nal 或 .ndb）"))
+            if not text
+            else NO_FEEDBACK
+        )
+        mark_field = True
+        names: list[str] = []
+        if text and not Path(text).is_dir():
+            self._database_reason = tr("資料夾不存在，請重新選擇")
+            feedback = Feedback(FeedbackKind.ERROR, self._database_reason)
+        elif found := blast_path_problem(Path(text), tr(self.database_dir_label)) if text else None:
+            # 與開始前檢查 (ngs.blast_database_problem) 同一個函式; 在欄位上先擋, 不必等按下開始
+            feedback = path_problem_feedback(found)
+            self._database_reason = feedback.text
+        elif text:
+            try:
+                names = sorted(scan_databases(Path(text)))
+            except OSError as error:
+                self._database_reason = tr("無法讀取資料夾：{error}", error=error)
+                feedback = Feedback(FeedbackKind.ERROR, self._database_reason)
+            else:
+                if not names:
+                    feedback = Feedback(FeedbackKind.ERROR, tr("這個資料夾裡沒有 .nal / .ndb"))
+                    mark_field = False
+                elif not has_taxdb(Path(text)):
+                    feedback = Feedback(
+                        FeedbackKind.WARNING,
+                        tr("找不到 taxdb.btd / taxdb.bti，結果的學名會是 N/A"),
+                    )
+                else:
+                    feedback = Feedback(
+                        FeedbackKind.OK, tr("找到 {count} 個 BLAST 資料庫", count=len(names))
+                    )
+        source = self.database_source_note()
+        if text and source:
+            status = tr("{status} · {extra}", status=feedback.text, extra=source)
+            feedback = dataclasses.replace(feedback, text=status)
+        combo.blockSignals(True)
+        combo.set_items(names, names.index(wanted) if wanted in names else (0 if names else -1))
+        combo.blockSignals(False)
+        combo.set_error(bool(text) and not names and not self._database_reason)
+        self._database_ready = bool(names)
+        self.database_row.set_feedback(feedback, mark_field=mark_field)
+        self.on_database_evaluated()
+
+    # --- 設定: Primer 組合 (記住名稱)、門檻與工具 (只在這次執行有效) ---
+
+    def _restore_primer(self, name: str) -> None:
+        """套用上次選的 Primer 組合; 名稱已不存在 (檔案被改或刪) 時用預設並明講, 不無聲換掉"""
+        self._remembered_primer = name
+        if not name:
+            return
+        key = name_key(name)
+        found = next(
+            (s for s in (*BUILTIN_SETS, *load_custom_primers().sets) if name_key(s.name) == key),
+            None,
+        )
+        if found is None:
+            logger.warning(
+                tr(
+                    "上次用的「{name}」找不到，已改用 {fallback}",
+                    name=name,
+                    fallback=DEFAULT_SET.name,
+                )
+            )
+            self._missing_primer = name
+            self.primer_config().primer_set = DEFAULT_SET
+        else:
+            self.primer_config().primer_set = found
+        self._after_eval()  # 參數列與標頭的摘要跟著換
+
+    def primer_notice(self) -> str:
+        """上次的組合找不到時的完整說明 (設定對話框顯示); 沒有則空字串"""
+        if not self._missing_primer:
+            return ""
+        return tr(
+            "上次用的「{name}」找不到，已改用 {fallback}",
+            name=self._missing_primer,
+            fallback=DEFAULT_SET.name,
+        )
+
+    def primer_summary(self) -> str:
+        """參數摘要裡的 Primer 組合名稱 (上次的組合找不到時寫明改用哪一個)"""
+        primer = display_name(self.primer_config().primer_set)
+        if self._missing_primer:
+            primer = tr("找不到上次的組合，改用 {name}", name=primer)
+        return primer
+
+    def mark_modified(self, summary: str) -> str:
+        """設定與預設不同時, 摘要後面加「已修改」"""
+        return tr("{summary} · 已修改", summary=summary) if self.settings_modified() else summary
+
+    def settings_modified(self) -> bool:
+        """設定是否和預設不同 (Primer、門檻或手動指定的工具)"""
+        return self.settings_values() != self.settings_profile.defaults() or bool(
+            self.tool_overrides
+        )
+
+    def summary_warning(self) -> bool:
+        """「參數」列的值是否要用警告色 (上次的 Primer 組合找不到, 已改用預設)"""
+        return bool(self._missing_primer)
+
+    def auto_tools(self) -> dict[str, str]:
+        """自動偵測的工具路徑 (第一次開設定時才偵測); 找不到的為空字串"""
+        if self._auto_tools is None:
+            self._auto_tools = {
+                name: str(path) if (path := find_tool(name)) else ""
+                for name in self.settings_profile.tools
+            }
+        return self._auto_tools
+
+    def _settings_shortcut(self) -> None:
+        if self.isVisible() and not self._running:
+            self.open_settings()
+
     def _on_params_clicked(self) -> None:
-        """參數列被點: 只有 NGS 開設定 (子類別覆寫)"""
+        self.open_settings()
+
+    def make_settings_dialog(self) -> SettingsDialog:
+        return SettingsDialog(
+            self.settings_values(),
+            self.auto_tools(),
+            self,
+            notice=self.primer_notice(),
+            profile=self.settings_profile,
+        )
+
+    def open_settings(self) -> None:
+        """開設定對話框; 確定後套用到這次執行 (只記住 Primer 組合的名稱, 門檻與工具不記)"""
+        if self._running:
+            return
+        dialog = self.make_settings_dialog()
+        if dialog.exec() != SettingsDialog.DialogCode.Accepted:
+            return
+        self.apply_settings(dialog.values())
+
+    def apply_settings(self, values: SettingsValues) -> None:
+        self.primer_config().primer_set = values.primer_set
+        # 未儲存的自訂組合沒有名稱可記: 下次啟動回到預設 (摘要寫著「自訂（未儲存）」)
+        self._remembered_primer = values.primer_set.name
+        self._missing_primer = ""
+        self.apply_config(values)
+        self.tool_overrides = dict(values.tool_overrides)
+        self._clear_notices()
+        self._save_state()
+        self._after_eval()
 
     # --- 欄位 ---
 
@@ -1471,9 +1715,6 @@ class AnalysisPage(AnalysisPageBase):
         self._eval_samples()
         self._eval_outputs()
         self._after_eval()
-
-    def fill_database(self, database_dir: str, database: str) -> None:
-        raise NotImplementedError
 
     def samples_hint(self) -> str:
         """樣本資料夾還沒填時, 回饋行提示這格要放什麼"""
@@ -1592,6 +1833,7 @@ class AnalysisPage(AnalysisPageBase):
                 now_assigned = True
             else:
                 row.set_state(BadgeState.TODO)
+        self.choice_row.set_state(BadgeState.DONE if self.db_combo.isEnabled() else BadgeState.TODO)
 
     def missing_items(self) -> list[str]:
         items: list[str] = []
