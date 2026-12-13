@@ -10,7 +10,7 @@
 ### 安裝與啟動
 
 1. 取得程式，兩種方式擇一。拿到的資料夾相同，之後每次啟動都會自動更新到最新版：
-   - **下載 ZIP（Windows）**：從實驗室提供的雲端資料夾下載 `Trim2Sort-版本.zip`，解壓縮到想放的位置。資料夾裡的 `.git` 是更新用的，不要刪。
+   - **下載 ZIP（Windows）**：從實驗室雲端的 `data\04-Softwares` 下載 `Trim2Sort-版本.zip`（示範影片也在那裡），解壓縮到想放的位置。資料夾裡的 `.git` 是更新用的，不要刪。
    - **git clone**：`git clone https://github.com/Andy880828/Trim2Sort.git`。macOS 與 Linux 請用這個方式（ZIP 不保存執行權限，解壓縮後啟動檔不能直接執行）。
 2. 執行資料夾裡的啟動檔。之後每次都從這裡開啟。
 

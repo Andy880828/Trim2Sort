@@ -643,6 +643,8 @@ CORE: dict[str, str] = {
     "用字更正清單沒有命中的條目：{entries}": "Correction entries that matched nothing: {entries}",
     "逐列查證清單沒有作用的條目：{entries}": "Row-fix entries with no effect: {entries}",
     "逐列查證後指定": "Set after checking this row against the sources",
+    "Tetrodon 是 Tetraodon 的誤拼；FishBase、WoRMS、TaiCOL、NCBI 歸 Takifugu ocellatus，ECoF 則把這個拼法記成 Bennett 與 Peters 的同名異物（使用者 2026-12-13 決定依前者）": "Tetrodon is a misspelling of Tetraodon; FishBase, WoRMS, TaiCOL and NCBI place it in Takifugu ocellatus, while ECoF lists this spelling as homonyms of Bennett and Peters (the user chose the former on 2026-12-13)",
+    "ECoF 的現況是 Valid as Malthopsis jordani Gilbert 1905（夏威夷）；舊表的中文名是魚類名錄給 M. gigas 的名字": "ECoF: Valid as Malthopsis jordani Gilbert 1905 (Hawaii); the old Chinese name is the Taiwan fish checklist's name for M. gigas",
     "ECoF 的現況是 Valid as Anguilla pacifica Schmidt 1928；FishBase 與 WoRMS 併入 A. bicolor": "ECoF: Current status: Valid as Anguilla pacifica Schmidt 1928; FishBase and WoRMS place it in A. bicolor",
     "ECoF 的現況是 Valid as Jaydia carinata（Cuvier 1828）；TaiCOL 與魚類名錄相同，種小名配合屬名的性別": "ECoF: Valid as Jaydia carinata (Cuvier 1828); TaiCOL and the Taiwan fish checklist agree (the epithet follows the gender of the genus)",
     "舊表的中文名是 A. labiatus 的名字（舊表把本種當成它的異名）；本種查不到有出處的中文名": "The old table's Chinese name belongs to A. labiatus (the old table treated this species as its synonym); no sourced Chinese name was found for this species",

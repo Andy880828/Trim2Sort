@@ -1372,7 +1372,8 @@ class RowFix:
 
 # 什麼時候用: R1-R7 的規則得不出正確結果、而且逐筆查過來源的列 (不是用來繞過來源順序)。
 # 2026-12-13 使用者請我們上網逐一確認 23 個學名 (ECoF 網頁、FishBase v26.06、WoRMS、TaiCOL API、魚類名錄快取);
-# 下列是其中依使用者的來源順序 (有效名 ECoF 優先) 該改、而規則沒有得出的 6 筆。規則得不出的原因:
+# 下列是其中依使用者的來源順序 (有效名 ECoF 優先) 該改、而規則沒有得出的 6 筆, 加上使用者看過查證結果後決定的 2 筆
+# (Tetrodon ocellatus、Malthopsis jordani)。規則得不出的原因:
 # 三名法的亞種按種小名查不到自己的 ECoF 紀錄; ECoF 同名多筆時規則保守地判為沒有判定;
 # 中文名沿用舊表, 而舊表是照當時填的 (已不成立的) 有效名取的。
 ROW_FIXES: dict[str, RowFix] = {
@@ -1411,6 +1412,18 @@ ROW_FIXES: dict[str, RowFix] = {
         valid_name="Takifugu ocellatus",
         source=N_(
             "ECoF（Linnaeus 1758 那一筆）、FishBase、WoRMS、TaiCOL、NCBI 一致；ECoF 另一筆是 Bleeker 的裸名"
+        ),
+    ),
+    "Tetrodon ocellatus": RowFix(
+        valid_name="Takifugu ocellatus",
+        source=N_(
+            "Tetrodon 是 Tetraodon 的誤拼；FishBase、WoRMS、TaiCOL、NCBI 歸 Takifugu ocellatus，ECoF 則把這個拼法記成 Bennett 與 Peters 的同名異物（使用者 2026-12-13 決定依前者）"
+        ),
+    ),
+    "Malthopsis jordani": RowFix(
+        cn="",
+        source=N_(
+            "ECoF 的現況是 Valid as Malthopsis jordani Gilbert 1905（夏威夷）；舊表的中文名是魚類名錄給 M. gigas 的名字"
         ),
     ),
 }
