@@ -10,7 +10,8 @@
   實驗室電腦下次執行 `.bat` 會自動更新、轉換資料夾結構並在 `app/.venv` 重裝套件；這個轉換只在開發機上測過，還沒有在實驗室的電腦上確認。
 - 驗證基準（在 `app/` 底下執行）：`timeout 900 uv run pytest -q` 1182 passed、1 skipped（整套約 8 分鐘；2026-12-13）；`uv run ruff check .`、`uv run ruff format --check .`、`uv run ty check` 皆通過。
   Linux（ubuntu:24.04 容器，commit `30072a2`）：啟動檔走完、五個工具就緒，3CH 樣本 ZOTU 69／物種 39／讀數 14,591、各步讀數與 Windows 逐欄相同，彙整表、報告、`run.json` 都有產生，資料庫路徑含中文可用。
-  含工具的整套測試（commit `192374f`）：1162 passed、17 skipped、1 failed——FASTA 路徑含空白時建庫失敗（`-in` 的引號原本只在 Windows 加）。已修（`8c142a0`），容器裡用套件庫的 BLAST+ 2.12 重跑 `test_blastdb.py` 34 passed；官方的 2.17 還沒重跑（下載很慢）。
+  含工具的整套測試（commit `192374f`）：1162 passed、17 skipped、1 failed——FASTA 路徑含空白時建庫失敗（`-in` 的引號原本只在 Windows 加）。已修（`8c142a0`），容器裡用套件庫的 BLAST+ 2.12 重跑 `test_blastdb.py` 34 passed。
+  發布後用官方 2.17 補跑，同一個測試仍失敗：2.17 在 Linux 上和 Windows 一樣，工作資料夾路徑含空白就建庫失敗（2.12 不會，先前據 2.12 推定 2.17 也可以）。`blast_work_dir` 改成所有系統都避開空白後，容器裡 2.17 與 2.12 各跑 `test_blastdb.py` 加一個探針（來源、FASTA、輸出資料夾都含空白的建庫＋合併＋比對）皆 35 passed。macOS 沒有實測。
 - 十輪工作都已完成（含影片重拍）；剩發布。第九、十輪的明細在「進度」；前八輪只留摘要，細節在 git 紀錄。
 - 使用者 2026-12-13 做完二次審查（清單 `logs/round10/二次審查清單.md`、學名查證 `logs/round10/學名查證結果.md`，都不進 git）：
   蝦虎對白全部審過、用詞定案（read、欄位）、沒有科中文名的 15 個科維持空白、23 個學名的查證結果已寫進 `update_ref.py` 的 `ROW_FIXES`（8 筆）。

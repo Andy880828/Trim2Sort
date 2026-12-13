@@ -23,6 +23,8 @@ _LAUNCHERS = {
     "macos": "execute.command",
     "linux": "execute.sh",
 }
+# macOS / Linux 上建庫的備用工作資料夾 (系統暫存資料夾含空白時才用到), 見 blast_work_dir
+_POSIX_WORK_DIRS = ("/tmp", "/var/tmp")
 _ARCH_ALIASES = {
     "amd64": "x64",
     "x86_64": "x64",
@@ -94,31 +96,35 @@ def blast_path_problem(path: Path, what: str) -> tuple[str, str] | None:
 def blast_work_dir(preferred: Path) -> Path:
     """makeblastdb 的工作資料夾 (cwd): 路徑含空白時改用不含空白的位置; 其餘維持 preferred
 
-    實測 (BLAST+ 2.17.0, Windows 11): makeblastdb 的 -out 只給名稱時, 它建完庫會用「cwd + 名稱」
-    驗證資料庫, 這個路徑在空白處被切開, 以結束碼 2 失敗 (檔案其實已產生, 但不能當成功); -out 給含空白
-    的完整路徑 (有無引號) 則直接被拒。所以建庫一律在不含空白的資料夾進行, 完成後再搬到輸出資料夾。
+    實測 (BLAST+ 2.17.0; Windows 11 與 Linux 的 ubuntu:24.04 容器結果相同): makeblastdb 的 -out
+    只給名稱時, 它建完庫會用「cwd + 名稱」驗證資料庫, 這個路徑在空白處被切開, 以結束碼 2 失敗
+    (檔案其實已產生, 但不能當成功); -out 給含空白的完整路徑 (有無引號) 則直接被拒 (Windows 實測)。
+    所以建庫一律在不含空白的資料夾進行, 完成後再搬到輸出資料夾。
     blastdb_aliastool 與 blastn 以 cwd + 名稱呼叫則不受影響 (實測), 不必經過這裡。
-    候選順序: preferred 本身、系統暫存資料夾、%PUBLIC%、%ProgramData%、系統磁碟根目錄; 選第一個
-    不含空白的。回傳的是已存在的資料夾。
-    非 Windows 不處理, 直接用 preferred: Linux 上 cwd 含空白、-out 只給名稱可以正常建庫
-    (實測 ubuntu:24.04 容器的 BLAST+ 2.12.0; 2.17.0 與 macOS 沒有實測, 比照處理)。
+    候選順序: preferred 本身、系統暫存資料夾, 接著 Windows 是 %PUBLIC%、%ProgramData%、系統磁碟
+    根目錄, 其他系統是 _POSIX_WORK_DIRS; 選第一個不含空白、BLAST 讀得到 (blast_can_read) 的。
+    回傳的是已存在的資料夾。
+    曾經只在 Windows 處理: Linux 的 BLAST+ 2.12.0 在含空白的 cwd 可以建庫, 當時據此推定 2.17.0
+    也可以; 2026-12-13 用官方 2.17.0 在容器複驗, 結果和 Windows 一樣失敗。macOS 沒有實測, 比照處理。
 
     Raises:
         OSError: 所有候選都含空白或不能寫入 (呼叫端的錯誤訊息要列出 preferred)。
     """
-    if not is_windows() or " " not in os.path.abspath(preferred):
+    if " " not in os.path.abspath(preferred):
         return preferred
-    candidates = [
-        tempfile.gettempdir(),
-        os.environ.get("PUBLIC", ""),
-        os.environ.get("PROGRAMDATA", ""),
-        os.environ.get("SYSTEMDRIVE", "C:") + "\\",
-    ]
-    for candidate in candidates:
+    if is_windows():
+        fallbacks = [
+            os.environ.get("PUBLIC", ""),
+            os.environ.get("PROGRAMDATA", ""),
+            os.environ.get("SYSTEMDRIVE", "C:") + "\\",
+        ]
+    else:
+        fallbacks = list(_POSIX_WORK_DIRS)
+    for candidate in [tempfile.gettempdir(), *fallbacks]:
         if (
             candidate
             and " " not in candidate
-            and candidate.isascii()
+            and blast_can_read(Path(candidate))
             and os.access(candidate, os.W_OK)
         ):
             return Path(candidate)

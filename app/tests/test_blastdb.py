@@ -509,8 +509,18 @@ def test_blast_work_dir_avoids_spaces(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setenv("SYSTEMDRIVE", str(spaced))
     with pytest.raises(OSError, match="空白"):
         path_utils.blast_work_dir(spaced)
+    # 其他系統也一樣要避開空白 (官方 BLAST+ 2.17.0 在 Linux 的含空白 cwd 建庫會失敗, 容器實測):
+    # 系統暫存資料夾優先, 它也有空白就用備用位置, 都不行要明講
     monkeypatch.setattr(path_utils, "is_windows", lambda: False)
-    assert path_utils.blast_work_dir(spaced) == spaced
+    monkeypatch.setattr(path_utils, "_POSIX_WORK_DIRS", (str(spaced), str(clean)))
+    assert path_utils.blast_work_dir(clean) == clean
+    assert path_utils.blast_work_dir(spaced) == clean
+    monkeypatch.setattr(path_utils.tempfile, "gettempdir", lambda: str(tmp_path))
+    assert path_utils.blast_work_dir(spaced) == tmp_path
+    monkeypatch.setattr(path_utils.tempfile, "gettempdir", lambda: str(spaced))
+    monkeypatch.setattr(path_utils, "_POSIX_WORK_DIRS", (str(spaced),))
+    with pytest.raises(OSError, match="空白"):
+        path_utils.blast_work_dir(spaced)
 
 
 @needs_blast
