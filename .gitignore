@@ -53,3 +53,6 @@ app/videos/out/
 app/videos/**/shots/
 app/videos/lib/gsap.min.js
 app/videos/**/.hyperframes/
+
+# Claude Code 的本機工作區 (子 agent 的 worktree 等)
+.claude/

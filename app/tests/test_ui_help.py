@@ -568,6 +568,8 @@ for language, size in json.loads(sys.argv[2]):
 print("RESULT=" + json.dumps(out))
 """
 
+# 沒有桌面時 Qt 印在 stderr 的訊息 (Linux 容器實測); 只有這種情況才略過版面掃描
+NO_DISPLAY = ("no Qt platform plugin could be initialized", "could not connect to display")
 MIN_EDGE = 12  # 卡片距視窗邊緣的下限 (寫死: 不跟 tokens 連動, 才抓得到有人把 help_edge 改小)
 SCAN_COMBOS = [["zh", "1040x660"], ["zh", "900x540"], ["en", "900x540"]]
 
@@ -575,19 +577,26 @@ SCAN_COMBOS = [["zh", "1040x660"], ["zh", "900x540"], ["en", "900x540"]]
 @pytest.fixture(scope="module")
 def layout_result() -> dict[str, dict]:
     env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
-    run = subprocess.run(
-        [sys.executable, "-X", "utf8", "-c", LAYOUT_SCAN, str(ROOT), json.dumps(SCAN_COMBOS)],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=600,
-        check=False,
-    )
+    # 卡片是彈出視窗: 掃描途中別的視窗搶走焦點 (同時在跑別的截圖、使用者點了別的視窗) 就會被關掉,
+    # 所以失敗時重跑一次。仍然失敗就是真的壞了, 不可以當成「平台不可用」略過 (曾因此漏看)。
+    for _attempt in range(2):
+        run = subprocess.run(
+            [sys.executable, "-X", "utf8", "-c", LAYOUT_SCAN, str(ROOT), json.dumps(SCAN_COMBOS)],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+            check=False,
+        )
+        if run.returncode == 0:
+            break
     if run.returncode != 0:
-        pytest.skip(f"真實視窗平台不可用: {run.stderr[-300:]}")
+        if any(text in run.stderr for text in NO_DISPLAY):
+            pytest.skip(f"真實視窗平台不可用: {run.stderr[-300:]}")
+        pytest.fail(f"版面掃描連續兩次失敗 (不是平台不可用):\n{run.stderr[-1500:]}")
     line = next(ln for ln in run.stdout.splitlines() if ln.startswith("RESULT="))
     return json.loads(line.removeprefix("RESULT="))
 

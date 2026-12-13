@@ -1086,6 +1086,12 @@ def _help_pixmap(
     button.click()  # 開卡時 HelpButton 自己會把被捲出視野的「?」捲進來
     settle(300)
     popup = button.popup
+    if popup is None or not popup.isVisible():
+        # 彈出視窗在別的視窗搶走焦點時會被關掉 (同時有其他截圖在跑): 等過「剛關閉不重開」的時間再點一次
+        settle(500)
+        button.click()
+        settle(300)
+        popup = button.popup
     assert popup is not None and popup.isVisible()
     shot = base if base is not None else window.grab()
     offset = popup.mapToGlobal(QPoint(0, 0)) - window.mapToGlobal(QPoint(0, 0))
