@@ -74,6 +74,7 @@
 - **流程**：欄位變動 → 背景執行緒呼叫 `prepare_build()`／`prepare_merge()`（舊的檢查先取消，過期結果丟掉並 `discard()`）→ 通過就顯示 `summary`（「將要做什麼」）→ 按開始才呼叫 `run()`（`TaskRunner`）。
   欄位問題由 `FieldProblem.field` 對到 `StepRow`；輸出資料夾已有同名資料庫（`code="exists"`）是唯一會跳確認框的情形，同意才以 `allow_overwrite=True` 重新檢查。
   介面不傳 `allow_unmapped`（只給命令列）；`run()` 丟出 `unmapped` 時回到設定頁，完整清單寫在 FASTA 欄位下方。
+- **自己定序的序列**：「序列與物種對照」預設只放 FASTA 與 accession2taxid 兩列；序列對照表那一列與說明收在 `own_toggle` 入口後面（`own_box`）。展開狀態由 `_sync_own_sequences()` 統一決定：使用者點開，或被迫展開（對照表欄有值、欄位有錯誤、後端回報 `unmapped`），被迫展開時入口隱藏。入口文字 `OWN_OPEN_TEXT` 同時被後端的 `unmapped` 訊息與蝦虎句引用（`test_blastdb.py`、`test_ui_database.py` 釘住）。右側的「範例檔」開啟 `static/examples/database/`（`path_utils.get_database_examples_dir()`），範例檔的自洽性由 `test_blastdb.py` 檢查。
 - **每格一行說明**：`HINTS` 是唯一來源，欄位沒有檢查結果時顯示在回饋行；有結果就由結果取代。
 - **就緒時**把「將要做什麼」捲進視野一次（輸入框還在編輯時延到 `editingFinished`）；取消後底欄持續顯示「已取消」直到使用者改欄位。
 - **導覽**：側邊欄的「主要入口」（`page_base.PRIMARY_MODES`：NGS、資料庫）在分頁項目之後，Sanger 仍是「切換到 …」的次要入口。

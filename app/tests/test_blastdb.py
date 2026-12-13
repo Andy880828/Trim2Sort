@@ -32,6 +32,7 @@ from src.blastdb import (
     read_sequence_table,
 )
 from src.utils.background import TaskCancelled
+from src.utils.path_utils import get_database_examples_dir
 from src.utils.subprocess_utils import run_command
 from src.utils.tools import ToolOrigin, ToolStatus, find_tool
 
@@ -301,6 +302,8 @@ def test_unmapped_sequences_are_all_listed_and_nothing_is_built(
     assert error.value.code == CODE_UNMAPPED
     assert problem.field == "fasta"
     assert problem.items == ("GHOST1", "GHOST2", "GHOST3")  # 全部列出, 不多不少
+    # 介面把序列對照表收在這個入口後面; 訊息要指向它 (入口文字改了, 這裡與 test_ui_database 一起紅)
+    assert "有自己定序的序列（沒有 accession）" in problem.message
     out = inputs["out"]
     # 沒建任何資料庫檔案、沒留暫存資料夾; 只留清單檔讓使用者查看
     assert sorted(f.name for f in out.iterdir()) == ["test_db_no_taxid.txt"]
@@ -586,3 +589,51 @@ def test_merge_cancel_removes_copied_files(tmp_path: Path, fake_tools: None) -> 
     with pytest.raises(TaskCancelled):
         run.run(report, cancel)
     assert list(request.output_dir.iterdir()) == []
+
+
+# ---------- 範例檔 (static/examples/database/) ----------
+
+
+def _example_files(tmp_path: Path, newline: str) -> dict[str, Path]:
+    """範例檔複製到暫存資料夾, 換行改成 newline ('\\n' 或 '\\r\\n'), 模擬使用者在不同系統存檔"""
+    out: dict[str, Path] = {}
+    for source in get_database_examples_dir().iterdir():
+        text = source.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        target = tmp_path / source.name
+        target.write_bytes(text.replace("\n", newline).encode("utf-8"))
+        out[source.name] = target
+    return out
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["LF", "CRLF"])
+def test_example_files_are_consistent_and_readable_by_the_backend(
+    tmp_path: Path, newline: str
+) -> None:
+    """範例檔自洽 (不依賴 D:\\ 的資料): FASTA 的每個 accession 都在節錄檔、對照表的編號都在 FASTA、LF 與 CRLF 都讀得了"""
+    files = _example_files(tmp_path, newline)
+    assert set(files) == {"example.fasta", "example.accession2taxid", "example_seq_table.tsv"}
+    scan = blastdb.scan_fasta_ids(files["example.fasta"])
+    table = read_sequence_table(files["example_seq_table.tsv"])
+    assert scan.total == 8 and len(scan.single_ids) == 8, "FASTA 應有 8 條、編號不重複"
+    assert not scan.multi_headers and not scan.empty_headers and not scan.duplicate_ids
+    assert set(table.entries) == {"MyLab1", "MyLab2"} and not table.invalid
+    assert set(table.entries) <= scan.single_ids, "對照表的編號都要在 FASTA 裡"
+    assert all(v.isdigit() and int(v) > 0 for v in table.entries.values())
+
+    accessions = frozenset(blastdb._strip_version(i) for i in scan.single_ids - set(table.entries))
+    assert len(accessions) == 6
+    found = blastdb.parse_accession2taxid(
+        files["example.accession2taxid"], tmp_path / "map.txt", accessions
+    )
+    assert set(found) == accessions, "FASTA 的每個 accession 都要在節錄檔裡"
+
+    # 節錄檔格式與 NCBI 的 nucl_gb.accession2taxid 相同: 標題列加四欄
+    rows = files["example.accession2taxid"].read_text(encoding="utf-8").splitlines()
+    assert rows[0].split("\t") == ["accession", "accession.version", "taxid", "gi"]
+    assert all(len(r.split("\t")) == 4 for r in rows[1:]) and len(rows) == 7
+
+
+def test_example_files_contain_no_unpublished_sequences() -> None:
+    """範例只放公開序列 (標頭是 NCBI 的 accession) 與示意用的 MyLab; 實驗室未發表的 LiaoLab 不可進 repo"""
+    for path in get_database_examples_dir().iterdir():
+        assert "liaolab" not in path.read_text(encoding="utf-8").lower(), path.name

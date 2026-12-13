@@ -505,7 +505,8 @@ class StepRow(QWidget):
         holder = QVBoxLayout(self._list_holder)
         holder.setContentsMargins(SIZE["row_title_x"] - B, 0, SIZE["row_pad"] - B, SIZE["list_gap"])
         holder.setSpacing(SPACE["xs"])
-        self._detail_note = label("", "meta")
+        # 折行: 長說明 (資料庫頁「怎麼處理」那句) 不可被省略號吃掉; 短說明 (NGS 的共同後綴) 外觀不變
+        self._detail_note = label("", "meta", wrap=True)
         self._detail_note.hide()
         holder.addWidget(self._detail_note)
         self._table = _DetailTable()
@@ -520,6 +521,19 @@ class StepRow(QWidget):
         ):
             QTimer.singleShot(0, self.face.place)
         return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit_note()
+
+    def _fit_note(self) -> None:
+        """折行的說明固定成寬度算出的高度: 頁面的外層版面不做 height-for-width, 不固定的話第二行起會被下方元件蓋住"""
+        width = self.width() - (SIZE["row_title_x"] - B) - (SIZE["row_pad"] - B)
+        note = self._detail_note
+        if width > 0 and note.wordWrap():
+            height = note.heightForWidth(width)
+            if note.minimumHeight() != height:
+                note.setFixedHeight(height)
 
     # --- 狀態 ---
 
@@ -553,6 +567,7 @@ class StepRow(QWidget):
         self._list_holder.hide()
         self._detail_note.setText(feedback.detail_note)
         self._detail_note.setVisible(bool(feedback.detail_note))
+        self._fit_note()
         if has_detail:
             self._table.fill(feedback.detail_rows, feedback.detail_headers)
         self.face.place()

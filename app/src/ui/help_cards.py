@@ -55,6 +55,9 @@ ACCESSION2TAXID_README = HelpLink(
     N_("accession2taxid 說明（NCBI FTP）"),
     "https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/accession2taxid/README",
 )
+NCBI_TAXONOMY = HelpLink(
+    N_("NCBI Taxonomy（用學名查 taxid）"), "https://www.ncbi.nlm.nih.gov/taxonomy"
+)
 FASTA_FORMAT = HelpLink(
     N_("NCBI FASTA 格式說明"), "https://www.ncbi.nlm.nih.gov/genbank/fastaformat/"
 )
@@ -179,9 +182,17 @@ CARDS: dict[str, HelpEntry] = {
         N_("序列與物種對照"),
         N_(
             "FASTA 的標頭要以 accession 開頭；程式用 accession2taxid 查出每條序列的 taxid，查不到的會全部列出並拒絕建庫。"
-            "自己加的序列沒有 accession，改用序列對照表指定 taxid（兩欄：序列編號、taxid），學名列在「確認學名」供核對。"
+            "「範例檔」開啟範例資料夾，可對照檔案的格式。自己定序的序列見「有自己定序的序列（沒有 accession）」。"
         ),
         (FASTA_FORMAT, ACCESSION2TAXID_README),
+    ),
+    "db-own-sequences": HelpEntry(
+        N_("自己定序的序列"),
+        N_(
+            "這類序列沒有 accession，查不到 taxid，要用序列對照表指定：兩欄，序列編號（FASTA 標頭 > 後的第一段）與 taxid。"
+            "taxid 到 NCBI Taxonomy 用學名查；填好後，學名會列在「確認學名」，請逐筆核對。"
+        ),
+        (NCBI_TAXONOMY,),
     ),
     "db-taxdb": HelpEntry(
         N_("物種資訊"),

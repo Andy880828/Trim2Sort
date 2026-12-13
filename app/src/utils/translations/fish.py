@@ -90,7 +90,7 @@ FISH: dict[str, str] = {
     "還缺幾格，填完我才能檢查。": "A few fields are still empty. I can check once they're filled.",
     "檢查都過了。看過「將要做什麼」再開始。": 'All checks passed. Read "What will happen" before you start.',
     "我不會默默略過對不上的序列，有就全部列出來。": "I never skip unmatched sequences quietly. If there are any, I list them all.",
-    "有 {n} 條序列對不到 taxid，補進序列對照表再建。": "{n} sequences have no taxid. Add them to the sequence table and build again.",
+    "有 {n} 條序列對不到 taxid，請展開「有自己定序的序列」補上對照表。": '{n} sequences have no taxid. Open "I have my own sequences" and add them to the table.',
     "合併要兩個以上的資料庫，名稱不能和來源重複。": "Merging needs two or more databases, and the new name can't match a source.",
     "會先複製再產生別名檔，要複製多少寫在下面。": "I copy first, then write the alias file. The amount to copy is listed below.",
     "在 accession2taxid 裡找每條序列的 taxid，檔案很大，要一陣子。": "Looking up each sequence's taxid in accession2taxid. The file is huge, so this takes a while.",

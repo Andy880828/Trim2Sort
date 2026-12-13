@@ -213,3 +213,11 @@ def get_primer_path(primer_name: str) -> Path:
         Path: Primer 檔案路徑 / Primer file path.
     """
     return get_app_root() / "static" / "primers" / primer_name
+
+
+def get_database_examples_dir() -> Path:
+    """資料庫頁的範例檔資料夾 (static/examples/database/): 範例 FASTA、對照表與 accession2taxid 節錄
+
+    Folder with the example files for the database page.
+    """
+    return get_app_root() / "static" / "examples" / "database"

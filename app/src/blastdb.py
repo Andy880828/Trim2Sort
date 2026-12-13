@@ -1040,8 +1040,9 @@ class _BuildJob:
                     tr("有序列對不到 taxid"),
                     _list_message(
                         tr(
-                            "有 {count} 條序列對不到 taxid，未建庫。請在序列對照表補上這些編號，"
-                            "或確認它們是正確的 accession：",
+                            "有 {count} 條序列對不到 taxid，未建庫。若是自己定序的序列，"
+                            "請展開「有自己定序的序列（沒有 accession）」，在序列對照表補上這些編號；"
+                            "否則請確認它們是正確的 accession：",
                             count=len(missing),
                         ),
                         missing,
@@ -1461,7 +1462,7 @@ def prepare_build(
                 "accession2taxid",
                 tr("需要這個檔案"),
                 tr(
-                    "有 {count} 條序列不在序列對照表裡，需要 accession2taxid 才查得到它們的 taxid",
+                    "有 {count} 條序列要用 accession 查 taxid，請選 accession2taxid",
                     count=from_accession,
                 ),
             )

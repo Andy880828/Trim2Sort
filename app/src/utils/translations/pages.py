@@ -101,6 +101,14 @@ PAGES: dict[str, str] = {
     "建立資料庫": "Build database",
     "合併資料庫": "Merge databases",
     "序列與物種對照": "Sequences and species",
+    "有自己定序的序列（沒有 accession）": "I have my own sequences (no accession)",
+    "自己定序的序列": "Your own sequences",
+    "範例檔": "Examples",
+    "自己定序的序列沒有 accession，程式查不到物種，要在對照表指定。\n對照表有兩欄：序列編號（FASTA 標頭「>」後的第一段）與 taxid；taxid 到 NCBI Taxonomy 用學名查。\n填好後會列出 taxdb 反查的學名，請核對。序列全是自己定序的，上面的 accession2taxid 可不選。": (
+        "Your own sequences have no accession, so the app cannot find their species. Give them in the sequence table.\n"
+        "The table has two columns: the sequence ID (the first word after > in the FASTA header) and the taxid. Find a taxid on NCBI Taxonomy by scientific name.\n"
+        "Once filled in, the species names from taxdb are listed for you to check. If every sequence is your own, accession2taxid above can stay empty."
+    ),
     "物種資訊": "Species names",
     "名稱與輸出位置": "Name and output",
     "要合併的資料庫": "Databases to merge",
@@ -122,7 +130,6 @@ PAGES: dict[str, str] = {
     "別名檔": "Alias file",
     "產生別名檔": "Write alias file",
     "將要做什麼": "What will happen",
-    "序列對照表（選填）": "Sequence table (optional)",
     "合併後名稱": "Merged name",
     "來源資料庫 {number}": "Source database {number}",
     "來源資料庫": "Source databases",
@@ -130,8 +137,8 @@ PAGES: dict[str, str] = {
     "例：12S_fish": "e.g. 12S_fish",
     "例：Mix_12S": "e.g. Mix_12S",
     "目標序列；NCBI Nucleotide 下載": "Target sequences; download from NCBI Nucleotide",
-    "序列都在對照表時可不選；NCBI FTP 下載": "Optional if the table lists every sequence",
-    "選填；自己加的序列在這裡指定 taxid": "Optional; set taxids for your own sequences here",
+    "依 accession 查出 taxid；NCBI FTP 下載": "Finds each taxid from the accession; download from NCBI FTP",
+    "兩欄：序列編號、taxid（CSV、TSV 或 xlsx）": "Two columns: sequence ID, taxid (CSV, TSV or xlsx)",
     "taxid 轉學名；NCBI BLAST FTP 下載": "Taxid to species name; download from NCBI BLAST FTP",
     "英數與 _ -；NGS 頁選單的顯示名稱": "Letters, digits, _ and -; shown in the NGS page menu",
     "放建好的資料庫；路徑不可有中文": "Where the database goes; the path cannot contain Chinese",
@@ -162,6 +169,7 @@ PAGES: dict[str, str] = {
     "{count} 條": "{count}",
     "taxid 來源": "Taxid source",
     "對照表 {table} 條 · accession2taxid {accession} 條": "Table {table} · accession2taxid {accession}",
+    "accession2taxid {accession} 條": "accession2taxid {accession}",
     "多重 accession 標頭": "Multi-accession headers",
     "{count} 條（只留一個，另寫報告）": "{count} (one kept; reported separately)",
     "磁碟空間": "Disk space",

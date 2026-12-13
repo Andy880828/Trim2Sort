@@ -17,7 +17,7 @@ import time
 from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QCloseEvent, QKeySequence, QResizeEvent, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -81,7 +81,7 @@ from src.ui.worker import TaskRunner
 from src.utils.background import TaskCancelled
 from src.utils.i18n import N_, join_items, tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import open_with_default_app
+from src.utils.path_utils import get_database_examples_dir, open_with_default_app
 from src.utils.subprocess_utils import describe_error
 
 if TYPE_CHECKING:
@@ -110,7 +110,7 @@ MERGE_STEP_STARTS = (0.0, 0.95)
 # 含 NN 分卷的副檔名 (資料庫檔案 .nal、.ndb 等); 選到任何一個都視為選了這個資料庫
 DATABASE_SUFFIXES = (".nal", ".ndb", ".nin", ".nsq", ".nhr")
 VOLUME_RE = re.compile(r"\.\d{2}$")
-SENTENCE_END = chr(0x3002)  # 句號
+SENTENCE_END = re.compile(chr(0x3002) + r"|\.\s")  # 句號 (中文) 或「句點加空白」(英文)
 
 # 檔案列的選擇對話框: 列代號 → (對話框標題, 檔案種類名稱, 副檔名樣式)
 BROWSE: dict[str, tuple[str, str, str]] = {
@@ -135,8 +135,8 @@ STEP_LABELS_MERGE = (
 # 欄位下方的一行說明 (這是什麼、為什麼需要、去哪裡拿); 欄位有檢查結果時由結果取代
 HINTS: dict[str, str] = {
     "fasta": N_("目標序列；NCBI Nucleotide 下載"),
-    "accession2taxid": N_("序列都在對照表時可不選；NCBI FTP 下載"),
-    "seq_table": N_("選填；自己加的序列在這裡指定 taxid"),
+    "accession2taxid": N_("依 accession 查出 taxid；NCBI FTP 下載"),
+    "seq_table": N_("兩欄：序列編號、taxid（CSV、TSV 或 xlsx）"),
     "taxdb": N_("taxid 轉學名；NCBI BLAST FTP 下載"),
     "title": N_("英數與 _ -；NGS 頁選單的顯示名稱"),
     "output": N_("放建好的資料庫；路徑不可有中文"),
@@ -144,6 +144,16 @@ HINTS: dict[str, str] = {
     "name": N_("不可和來源同名；NGS 頁顯示「(Combined) 名稱」"),
     "merge_output": N_("放別名檔；來源會複製進來，需有 taxdb"),
 }
+
+
+# 自己定序的序列 (序列對照表) 的入口文字與展開後的說明; 蝦虎與錯誤訊息引用同一個入口名稱
+OWN_OPEN_TEXT = N_("有自己定序的序列（沒有 accession）")
+OWN_CLOSE_TEXT = N_("收合")
+OWN_NOTE_TEXT = N_(
+    "自己定序的序列沒有 accession，程式查不到物種，要在對照表指定。\n"
+    "對照表有兩欄：序列編號（FASTA 標頭「>」後的第一段）與 taxid；taxid 到 NCBI Taxonomy 用學名查。\n"
+    "填好後會列出 taxdb 反查的學名，請核對。序列全是自己定序的，上面的 accession2taxid 可不選。"
+)
 
 
 def count_text(value: int) -> str:
@@ -216,10 +226,12 @@ def problem_feedback(problem: FieldProblem) -> Feedback:
             toggle_text=tr("詳細"),
         )
     kind = FeedbackKind.ERROR
-    head, _end, tail = _first_line(problem.message).partition(SENTENCE_END)
+    first = _first_line(problem.message)
+    end = SENTENCE_END.search(first)
+    head, tail = (first[: end.start()], first[end.end() :]) if end else (first, "")
     note = tail.strip() if rest else ""
     if tail and not rest:
-        head, rest = _first_line(problem.message), ()
+        head, rest = first, ()
     return Feedback(kind, head or problem.title, rest, toggle_text=tr("詳細"), detail_note=note)
 
 
@@ -366,18 +378,13 @@ class DatabasePage(AnalysisPageBase):
         self.build_rows: dict[str, StepRow] = {
             "fasta": StepRow(1, tr("序列 FASTA"), kind="file"),
             "accession2taxid": StepRow(None, "accession2taxid", kind="file"),
-            "seq_table": StepRow(None, tr("序列對照表（選填）"), kind="file"),
+            "seq_table": StepRow(None, tr("序列對照表"), kind="file"),
             "taxdb": StepRow(2, "taxdb", kind="file"),
             "title": StepRow(3, tr("資料庫名稱"), kind="text", placeholder=tr("例：12S_fish")),
             "output": StepRow(None, tr("輸出資料夾"), kind="path"),
         }
         self.build_headers = [
-            self._card(
-                build,
-                tr("序列與物種對照"),
-                ("fasta", "accession2taxid", "seq_table"),
-                help_id="db-sequences",
-            ),
+            self._sequences_card(build),
             self._card(build, tr("物種資訊"), ("taxdb",), help_id="db-taxdb"),
             self._card(build, tr("名稱與輸出位置"), ("title", "output"), help_id="db-output"),
         ]
@@ -424,6 +431,47 @@ class DatabasePage(AnalysisPageBase):
         self.plan.hide()
         self._wire_rows(self.build_rows)
         self._wire_rows({k: r for k, r in self.merge_rows.items() if not k.startswith("source")})
+
+    def _sequences_card(self, layout: QVBoxLayout) -> SectionHeader:
+        """「序列與物種對照」: 預設只有 FASTA 與 accession2taxid; 自己定序的序列 (序列對照表) 收在入口後面
+
+        入口 (文字連結) 在面板下方; 展開後依序是三行說明與對照表那一列。欄位有值、有錯誤或建庫時
+        發現對不到 taxid 的序列時自動展開 (見 _sync_own_sequences); 右側的「範例檔」開啟範例資料夾。
+        """
+        header = self._section(layout, tr("序列與物種對照"), "db-sequences")
+        card = GroupCard()
+        for key in ("fasta", "accession2taxid"):
+            card.add_row(self.build_rows[key])
+        layout.addWidget(card)
+
+        self.own_toggle = Button(tr(OWN_OPEN_TEXT), ButtonKind.LINK)
+        self.own_toggle.clicked.connect(self._toggle_own_sequences)
+        self.examples_button = Button(tr("範例檔"), ButtonKind.LINK)
+        self.examples_button.clicked.connect(self._open_examples)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(SIZE["row_pad"], SIZE["section_gap"], SIZE["row_pad"], 0)
+        bar.addWidget(self.own_toggle)
+        bar.addStretch(1)
+        bar.addWidget(self.examples_button)
+        layout.addLayout(bar)
+
+        self.own_box = QWidget()
+        own = QVBoxLayout(self.own_box)
+        own.setContentsMargins(0, 0, 0, 0)
+        own.setSpacing(0)
+        self._gap(own)
+        self.own_header = self._section(own, tr("自己定序的序列"), "db-own-sequences")
+        self.own_note = label(tr(OWN_NOTE_TEXT), "meta", wrap=True)
+        self.own_note.setContentsMargins(SIZE["row_pad"], 0, SIZE["row_pad"], 0)
+        own.addWidget(self.own_note)
+        own.addSpacing(SIZE["section_gap"])
+        table_card = GroupCard()
+        table_card.add_row(self.build_rows["seq_table"])
+        own.addWidget(table_card)
+        self.own_box.hide()
+        layout.addWidget(self.own_box)
+        self._own_open = False
+        return header
 
     def _card(
         self,
@@ -900,14 +948,7 @@ class DatabasePage(AnalysisPageBase):
         )
         items = [
             (tr("序列"), tr("{count} 條", count=count_text(s.fasta_sequences))),
-            (
-                tr("taxid 來源"),
-                tr(
-                    "對照表 {table} 條 · accession2taxid {accession} 條",
-                    table=count_text(s.from_table),
-                    accession=count_text(s.from_accession),
-                ),
-            ),
+            (tr("taxid 來源"), self._taxid_source_text(s.from_table, s.from_accession)),
         ]
         if s.multi_header_sequences:
             items.append(
@@ -964,6 +1005,17 @@ class DatabasePage(AnalysisPageBase):
         self._show_plan(items)
 
     @staticmethod
+    def _taxid_source_text(from_table: int, from_accession: int) -> str:
+        """taxid 的來源條數; 沒用對照表 (0 條) 時不提對照表, 免得沒碰過它的人看不懂"""
+        if from_table == 0:
+            return tr("accession2taxid {accession} 條", accession=count_text(from_accession))
+        return tr(
+            "對照表 {table} 條 · accession2taxid {accession} 條",
+            table=count_text(from_table),
+            accession=count_text(from_accession),
+        )
+
+    @staticmethod
     def _space_text(need: int, free: int | None) -> str:
         if free is None:
             return tr("預估需要 {need}，可用空間查不到", need=format_size(need))
@@ -995,10 +1047,63 @@ class DatabasePage(AnalysisPageBase):
         for key, row in rows.items():
             # 只有訊息與編號圓用錯誤色; 路徑欄不標紅 (路徑本身沒有錯, 紅色會把視線帶離訊息)
             row.set_feedback(self._feedback_for(key))
+        self._sync_own_sequences()
         self._refresh_badges()
         self._refresh_action()
         self._reveal_plan_when_ready()
         self._publish()
+
+    # --- 自己定序的序列 (序列對照表) 的展開區塊 ---
+
+    def own_sequences_forced(self) -> bool:
+        """區塊必須展開: 對照表欄有值、欄位有錯誤, 或建庫時發現對不到 taxid 的序列"""
+        row = self.build_rows["seq_table"]
+        field = row.path_field
+        return (
+            bool(field is not None and field.path())
+            or row.feedback.kind is FeedbackKind.ERROR
+            or any(p.code == "unmapped" for p in self._problems)
+        )
+
+    def own_sequences_open(self) -> bool:
+        """區塊目前是否展開 (使用者點開, 或被迫展開)"""
+        return self._own_open
+
+    def set_own_sequences_open(self, show: bool) -> None:
+        """程式與預覽用: 展開或收合 (被迫展開時收合無效, 與按鈕的行為一致)"""
+        self._own_open = show or self.own_sequences_forced()
+        self._sync_own_sequences()
+
+    def _toggle_own_sequences(self) -> None:
+        self.set_own_sequences_open(not self._own_open)
+
+    def _sync_own_sequences(self) -> None:
+        """依目前狀態顯示或收起區塊; 被迫展開時入口連結隱藏 (欄位正在用, 不提供收合), 用完清空後恢復"""
+        forced = self.own_sequences_forced()
+        if forced:
+            self._own_open = True
+        self.own_box.setVisible(self._own_open)
+        self._fit_own_note()
+        self.own_toggle.setVisible(not forced)
+        self.own_toggle.setText(tr(OWN_CLOSE_TEXT if self._own_open else OWN_OPEN_TEXT))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit_own_note()
+
+    def _fit_own_note(self) -> None:
+        """展開區塊的三行說明固定成寬度算出的高度 (外層版面不做 height-for-width, 同 StepRow._fit_note)"""
+        width = self.width()  # 標籤佔滿頁面寬, 左右內距在標籤自己的 contentsMargins 裡
+        if width > 0:
+            height = self.own_note.heightForWidth(width)
+            if self.own_note.minimumHeight() != height:
+                self.own_note.setFixedHeight(height)
+
+    def _open_examples(self) -> None:
+        try:
+            open_with_default_app(get_database_examples_dir())
+        except OSError as error:
+            self.show_toast(tr("無法開啟：{error}", error=error))
 
     def _has_error(self, keys: tuple[str, ...]) -> bool:
         rows = self._rows()
@@ -1151,9 +1256,12 @@ class DatabasePage(AnalysisPageBase):
 
     def _tab_chain(self) -> list[QWidget]:
         chain: list[QWidget] = list(self.segments.values())
-        for rows in (self.build_rows, self.merge_rows):
-            for row in rows.values():
-                chain += row.focus_chain()
+        for key, row in self.build_rows.items():
+            chain += row.focus_chain()
+            if key == "accession2taxid":  # 入口與範例檔連結在這兩列之後、對照表那一列之前
+                chain += [self.own_toggle, self.examples_button]
+        for row in self.merge_rows.values():
+            chain += row.focus_chain()
         chain.append(self.add_source_button)
         chain += self.action.focus_chain()
         return chain
@@ -1453,14 +1561,7 @@ class DatabasePage(AnalysisPageBase):
         if isinstance(result, BuildResult):
             items = [
                 (tr("序列數"), count_text(result.sequences)),
-                (
-                    tr("來源"),
-                    tr(
-                        "對照表 {table} 條 · accession2taxid {accession} 條",
-                        table=count_text(result.from_table),
-                        accession=count_text(result.from_accession),
-                    ),
-                ),
+                (tr("來源"), self._taxid_source_text(result.from_table, result.from_accession)),
                 (tr("不同的 taxid 數"), self._taxid_text(result)),
                 (tr("多重 taxid 的序列"), self._multi_text(result)),
                 (tr("紀錄檔"), result.record_file.name),

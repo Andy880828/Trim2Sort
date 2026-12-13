@@ -135,7 +135,7 @@ NGS 與 Sanger 都要用 BLAST 資料庫。每個人需要的序列不同，所�
 
 | 項目 | 是什麼 | 去哪裡拿 |
 | --- | --- | --- |
-| 序列 FASTA | 要建庫的序列；標頭以 accession 開頭 | NCBI Nucleotide 搜尋後下載 FASTA；也可以自己加序列（見下一節） |
+| 序列 FASTA | 要建庫的序列；標頭以 accession 開頭 | NCBI Nucleotide 搜尋後下載 FASTA（見「序列 FASTA 怎麼取得」）；有自己定序的序列也可以放進去（見「自己加序列」） |
 | `accession2taxid` | accession 對應 taxid 的表，用來查每條序列的物種 | NCBI FTP `pub/taxonomy/accession2taxid/` 的 `nucl_gb.accession2taxid.gz`（2 GB 以上，不用解壓縮） |
 | `taxdb` | taxid 轉成學名 | NCBI FTP `blast/db/` 的 `taxdb.tar.gz`（不用解壓縮） |
 
@@ -149,15 +149,49 @@ NGS 與 Sanger 都要用 BLAST 資料庫。每個人需要的序列不同，所�
 
 每條序列都必須對得到 taxid。對不到的會全部列出並拒絕建庫，不會默默略過。
 
+### 序列 FASTA 怎麼取得
+
+程式不替你挑序列。常見的做法是到 NCBI Nucleotide 用進階查詢，依目標基因與類群找出要的序列再下載。例如要建「硬骨魚的 12S」，可以在搜尋框輸入：
+
+```text
+12S[Title] AND Actinopterygii[Organism]
+```
+
+這只是範例：基因與類群請依自己的研究調整。2026-12-13 用 NCBI E-utilities 實際查過，這個式子語法正確，回傳 32,674 筆。
+`Actinopterygii` 是 NCBI Taxonomy 的「ray-finned fishes」（taxid 7898）。NCBI 沒有以 Osteichthyes 為學名的類群，但 `Osteichthyes[Organism]` 也能查，會一併包含肺魚與腔棘魚（同一天回傳 32,693 筆）。
+
+下載：搜尋結果頁按右上角的 Send to，選 Complete Record、File，格式選 FASTA，再按 Create File。存下來的檔案就是「序列 FASTA」；標頭以 accession 開頭，不用改。
+
 ### 自己加序列
 
-FASTA 裡可以放自己的序列，標頭用自己取的編號，例如 `>LiaoLab1 Rhinogobius nantaiensis partial sequence; mitochondrial`。
-這些序列查不到 accession，要另給「序列對照表」指定 taxid：
+FASTA 裡可以放自己定序的序列，標頭用自己取的編號，例如 `>MyLab1`。這類序列沒有 accession，程式查不到物種，要另給「序列對照表」指定 taxid。
+這一格預設收起來，在「序列與物種對照」按「有自己定序的序列（沒有 accession）」展開；對照表欄位有值、有錯誤、或建庫時發現有序列對不到 taxid，會自動展開。
 
-- 兩欄，依序是序列編號與 taxid，格式 CSV、TSV 或 xlsx。第一列如果是標題會被略過，畫面上會說明。
-- 對照表只收 taxid，不收學名。到 NCBI Taxonomy 查物種的 taxid；程式會用 `taxdb` 反查學名，列在欄位下方的「確認學名」讓你核對有沒有填錯。
+- 兩欄，依序是序列編號（FASTA 標頭 `>` 後的第一段）與 taxid，格式 CSV、TSV 或 xlsx。第一列如果是標題會被略過，畫面上會說明。
+- 對照表只收 taxid，不收學名。到 [NCBI Taxonomy](https://www.ncbi.nlm.nih.gov/taxonomy) 用學名查物種的 taxid；程式會用 `taxdb` 反查學名，列在欄位下方的「確認學名」讓你核對有沒有填錯。
 - 對照表裡 taxdb 查不到的 taxid、重複的編號、FASTA 裡沒有的編號，都會被擋下並列出。
-- 序列都由對照表指定時，`accession2taxid` 可以不填。
+- 序列全是自己定序的，`accession2taxid` 可以不填；其餘情況（FASTA 裡有 accession 開頭的序列）一定要選。
+
+### 範例檔
+
+「序列與物種對照」下方的「範例檔」連結會開啟範例資料夾（`app/static/examples/database/`），裡面三個檔案對應畫面上的三格：
+
+| 檔案 | 對應的欄位 | 內容 |
+| --- | --- | --- |
+| `example.fasta` | 序列 FASTA | 8 條魚類 12S 序列：6 條標頭是 NCBI 的原樣（`AY081069.1` 等），2 條標頭是 `MyLab1`、`MyLab2`，模擬自己定序的序列 |
+| `example.accession2taxid` | accession2taxid | 從 NCBI 的 `nucl_gb.accession2taxid` 節錄出那 6 個 accession，格式相同（四欄、含標題列） |
+| `example_seq_table.tsv` | 序列對照表 | `MyLab1`、`MyLab2` 的 taxid |
+
+序列全部取自 NCBI 的公開紀錄（GenBank `AY081063.1`、`AY081069.1`、`AY081070.1`、`AY081071.1`、`AY081074.1`、`AY081075.1`、`AY081076.1`、`AY081079.1`）。`MyLab1` 是 `AY081063.1`（Sparisoma viride，taxid 59666）、`MyLab2` 是 `AY081076.1`（Leptoscarus vaigiensis，taxid 2913886），只是借來示範，不是真的自有序列。
+
+用範例檔試建一次：
+
+1. 到 NCBI FTP `blast/db/` 下載 `taxdb.tar.gz`（範例沒有附，不用解壓縮）。
+2. 序列 FASTA 選 `example.fasta`；`accession2taxid` 選 `example.accession2taxid`；`taxdb` 選剛下載的檔案。
+3. 按「有自己定序的序列（沒有 accession）」，序列對照表選 `example_seq_table.tsv`。欄位下方會列出 `MyLab1`、`MyLab2` 與反查的學名。
+4. 填資料庫名稱與輸出資料夾（路徑不可有中文），確認「將要做什麼」是 8 條序列，再按「開始建庫」。
+
+不選序列對照表直接建，程式會列出 `MyLab1`、`MyLab2` 對不到 taxid 並拒絕建庫。
 
 ### 合併資料庫
 

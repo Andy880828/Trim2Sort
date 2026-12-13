@@ -624,7 +624,6 @@ EXPECTED_FALLBACKS = {
     "zh:900x540:help-ngs-primer",
     "en:900x540:help-ngs-flow",
     "en:900x540:help-ngs-primer",
-    "en:900x540:help-db-sequences",
     "en:900x540:help-ngs-samples",
     "en:900x540:help-ngs-settings",
     "en:900x540:help-sanger-settings",

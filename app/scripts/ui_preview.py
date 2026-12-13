@@ -654,14 +654,15 @@ def _db_set(page: DatabasePage, op: str, keys: tuple[str, ...]) -> None:
     page._refresh()
 
 
-def _build_summary(**overrides: object) -> BuildSummary:
+def _build_summary(with_table: bool = False, **overrides: object) -> BuildSummary:
+    """示意的檢查結果: 預設只用 accession2taxid (32 條都靠它); with_table 時 7 條由序列對照表指定"""
     values: dict[str, object] = {
         "fasta_sequences": 32,
-        "from_table": 7,
-        "from_accession": 25,
+        "from_table": 7 if with_table else 0,
+        "from_accession": 25 if with_table else 32,
         "multi_header_sequences": 0,
-        "table_entries": tuple(TableEntry(*row) for row in DB_TABLE),
-        "table_header": ("seq_id", "taxid"),
+        "table_entries": tuple(TableEntry(*row) for row in DB_TABLE) if with_table else (),
+        "table_header": ("seq_id", "taxid") if with_table else (),
         "accession2taxid_path": Path(DB_SHOWN["accession2taxid"]),
         "accession2taxid_bytes": 2_300_000_000,
         "planned_files": (
@@ -710,11 +711,13 @@ def _merge_summary(**overrides: object) -> MergeSummary:
     return MergeSummary(**values)  # type: ignore[arg-type]
 
 
-def _db_build_ready(window: MainWindow) -> DatabasePage:
+def _db_build_ready(window: MainWindow, with_table: bool = False) -> DatabasePage:
+    """建庫檢查通過的畫面; 預設不用序列對照表 (收起), with_table 時填對照表 (展開)"""
     page = _db_page(window)
-    _db_set(page, "build", tuple(DB_SHOWN))
-    page._prepared = cast("BuildRun", _FakeBuildRun(_build_summary()))
-    page.apply_build_summary(_build_summary())
+    _db_set(page, "build", tuple(k for k in DB_SHOWN if with_table or k != "seq_table"))
+    summary = _build_summary(with_table)
+    page._prepared = cast("BuildRun", _FakeBuildRun(summary))
+    page.apply_build_summary(summary)
     return page
 
 
@@ -783,8 +786,9 @@ def _db_unmapped(window: MainWindow) -> None:
                 "\n".join(  # 與後端 (src/blastdb.py) 的訊息同一個字串與格式
                     [
                         tr(
-                            "有 {count} 條序列對不到 taxid，未建庫。請在序列對照表補上這些編號，"
-                            "或確認它們是正確的 accession：",
+                            "有 {count} 條序列對不到 taxid，未建庫。若是自己定序的序列，"
+                            "請展開「有自己定序的序列（沒有 accession）」，在序列對照表補上這些編號；"
+                            "否則請確認它們是正確的 accession：",
                             count=7,
                         ),
                         *(f"  {item}" for item in items),
@@ -802,7 +806,7 @@ def _db_unmapped(window: MainWindow) -> None:
 
 def _db_exists(window: MainWindow) -> None:
     page = _db_page(window)
-    _db_set(page, "build", tuple(DB_SHOWN))
+    _db_set(page, "build", tuple(k for k in DB_SHOWN if k != "seq_table"))
     error = DatabasePreflightError(
         (
             _problem(
@@ -820,7 +824,7 @@ def _db_exists(window: MainWindow) -> None:
 
 def _db_checking(window: MainWindow) -> None:
     page = _db_page(window)
-    _db_set(page, "build", tuple(DB_SHOWN))
+    _db_set(page, "build", tuple(k for k in DB_SHOWN if k != "seq_table"))
     page._preparing = True
     page._refresh()
 
@@ -829,8 +833,15 @@ def _db_ready(window: MainWindow) -> None:
     _db_build_ready(window)
 
 
+def _db_own_open(window: MainWindow) -> None:
+    """點開「有自己定序的序列」但還沒填 (展開區塊的空白樣子)"""
+    page = _db_page(window)
+    _db_set(page, "build", ("fasta", "accession2taxid"))
+    page.set_own_sequences_open(True)
+
+
 def _db_ready_table(window: MainWindow) -> None:
-    page = _db_build_ready(window)
+    page = _db_build_ready(window, with_table=True)
     row = page._rows()["seq_table"]
     row.toggle_list()
     settle(100)  # 就緒時頁面已把「將要做什麼」捲進視野; 這張要看展開的對照表, 捲回那一列
@@ -839,6 +850,7 @@ def _db_ready_table(window: MainWindow) -> None:
         parent = parent.parentWidget()
     if isinstance(parent, QScrollArea):
         parent.ensureWidgetVisible(row)
+        parent.ensureWidgetVisible(page.own_header)  # 放不下時以標題為準, 說明與標題都在視野內
 
 
 def _db_merge_empty(window: MainWindow) -> None:
@@ -943,7 +955,7 @@ def _db_done(window: MainWindow) -> None:
     page = _db_build_ready(window)
     out = Path(DB_SHOWN["output"])
     result = BuildResult(
-        database_name="12S_fish_v4", output_dir=out, sequences=32, from_table=7, from_accession=25,
+        database_name="12S_fish_v4", output_dir=out, sequences=32, from_table=0, from_accession=32,
         unmapped=0, taxid_count=29, taxid_without_name=0, multi_taxid_count=2,
         multi_taxid_report=out / "12S_fish_v4_multi_taxid.tsv",
         no_taxid_report=None, record_file=out / "12S_fish_v4_build_record.txt", files=(),
@@ -1045,6 +1057,7 @@ HELP_SCREENS: dict[str, Callable[[MainWindow], None] | None] = {
     "results-sanger-table": _results_sanger("partial"),
     "results-sanger-file": _results_sanger("partial"),
     "db-sequences": _db_ready,
+    "db-own-sequences": _db_ready_table,
     "db-taxdb": _db_ready,
     "db-output": _db_ready,
     "db-plan": _db_ready,
@@ -1095,6 +1108,7 @@ STATES: dict[str, State] = {
     "db-ready": State(apply=_db_ready),
     "db-ready-compact": State(size=COMPACT_SIZE, apply=_db_ready),
     "db-ready-table": State(apply=_db_ready_table),
+    "db-own-open": State(apply=_db_own_open),
     "db-running": State(apply=_db_running),
     "db-cancelling": State(apply=_db_cancelling),
     "db-cancelled": State(apply=_db_cancelled),

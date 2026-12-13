@@ -51,6 +51,7 @@ from src.ui.worker import TaskRunner
 from src.utils import i18n
 from src.utils.background import ProgressReporter, TaskCancelled
 from src.utils.i18n import tr
+from src.utils.path_utils import get_database_examples_dir
 
 if TYPE_CHECKING:
     from src.ui.page_base import Shell
@@ -814,3 +815,132 @@ def test_changing_the_op_clears_old_results(page: DatabasePage, backend: Backend
 def test_request_without_title_still_blocks(page: DatabasePage) -> None:
     fill_build(page, title="")
     assert page._build_request() is None
+
+
+# --- 自己定序的序列 (序列對照表) 收在入口後面 ---
+
+
+def test_own_sequences_block_is_collapsed_by_default(page: DatabasePage) -> None:
+    """預設只看到 FASTA 與 accession2taxid; 對照表那一列與說明收在入口後面, 入口與「範例檔」都在"""
+    assert not page.own_box.isVisibleTo(page.build_view)
+    assert not page.build_rows["seq_table"].isVisibleTo(page.build_view)
+    assert page.own_toggle.isVisibleTo(page.build_view)
+    assert page.own_toggle.text() == "有自己定序的序列（沒有 accession）"
+    assert page.examples_button.isVisibleTo(page.build_view)
+    assert page.build_rows["fasta"].isVisibleTo(page.build_view)
+    assert page.build_rows["accession2taxid"].isVisibleTo(page.build_view)
+
+
+def test_own_sequences_toggle_opens_and_closes(page: DatabasePage) -> None:
+    page.own_toggle.click()
+    assert page.own_box.isVisibleTo(page.build_view)
+    assert page.build_rows["seq_table"].isVisibleTo(page.build_view)
+    assert page.own_toggle.text() == "收合"
+    assert page.own_note.text().count("\n") == 2, "畫面上只放三行說明, 其餘在說明卡片與 README"
+    page.own_toggle.click()
+    assert not page.own_box.isVisibleTo(page.build_view)
+    assert page.own_toggle.text() == "有自己定序的序列（沒有 accession）"
+
+
+def test_own_sequences_opens_itself_when_the_table_field_is_filled(page: DatabasePage) -> None:
+    """欄位已有值 (上次的紀錄、拖放) 不可藏起來; 此時不提供收合 (欄位正在用), 清空後入口回來"""
+    page.fill(DB_BUILD, seq_table="table.tsv")
+    assert page.own_box.isVisibleTo(page.build_view)
+    assert not page.own_toggle.isVisibleTo(page.build_view)
+    page.fill(DB_BUILD, seq_table="")
+    assert page.own_box.isVisibleTo(page.build_view), "使用者剛清空欄位, 不要在他眼前收起來"
+    assert page.own_toggle.isVisibleTo(page.build_view) and page.own_toggle.text() == "收合"
+    page.own_toggle.click()
+    assert not page.own_box.isVisibleTo(page.build_view)
+
+
+def test_own_sequences_opens_itself_on_a_table_error(page: DatabasePage, backend: Backend) -> None:
+    error = DatabasePreflightError(
+        (FieldProblem("seq_table", "invalid", "對照表有問題", "有 1 列無法使用", ("第 2 列",)),)
+    )
+    backend.build_factory = lambda _r: (_ for _ in ()).throw(error)
+    fill_build(page, seq_table="table.tsv")
+    wait_until(lambda: page.build_rows["seq_table"].feedback.kind is FeedbackKind.ERROR)
+    assert page.own_box.isVisibleTo(page.build_view)
+
+
+def test_own_sequences_opens_itself_when_sequences_have_no_taxid(
+    page: DatabasePage, backend: Backend
+) -> None:
+    """建庫時才發現對不到 taxid: 錯誤訊息指向入口, 入口後面的區塊跟著展開"""
+    error = DatabasePreflightError(
+        (FieldProblem("fasta", "unmapped", "有序列對不到 taxid", "7 條對不到", ("MyLab1",)),)
+    )
+    backend.build_factory = lambda _r: FakeBuildRun(build_summary(), raises=error)
+    fill_build(page)
+    ready(page)
+    assert not page.own_box.isVisibleTo(page.build_view)
+    page.action.start_button.click()
+    wait_until(lambda: not page.is_running())
+    assert page.own_box.isVisibleTo(page.build_view)
+    assert page.build_rows["seq_table"].isVisibleTo(page.build_view)
+
+
+def test_unmapped_messages_point_to_the_entry_text(app: QApplication) -> None:
+    """錯誤訊息、蝦虎的句子與畫面上的入口用同一個名稱 (改入口文字時這裡先紅)"""
+    entry = "有自己定序的序列"
+    assert database_page.OWN_OPEN_TEXT.startswith(entry)
+    assert entry in fish_lines.LINES["db-unmapped-1"]
+
+
+def test_tab_order_includes_the_entry_and_the_examples_link(page: DatabasePage) -> None:
+    chain = page.tab_chain
+    accession = page.build_rows["accession2taxid"].focus_chain()[-1]
+    table = page.build_rows["seq_table"].focus_chain()[0]
+    positions = [chain.index(w) for w in (accession, page.own_toggle, page.examples_button, table)]
+    assert positions == sorted(positions) and len(set(positions)) == 4
+
+
+def test_examples_link_opens_the_example_folder(
+    page: DatabasePage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[Path] = []
+    monkeypatch.setattr(database_page, "open_with_default_app", opened.append)
+    page.examples_button.click()
+    assert opened == [get_database_examples_dir()]
+    assert opened[0].is_dir() and (opened[0] / "example.fasta").is_file()
+
+
+def test_examples_link_failure_is_shown_as_a_toast(
+    page: DatabasePage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_path: Path) -> None:
+        raise OSError("no opener")
+
+    toasts: list[str] = []
+    monkeypatch.setattr(database_page, "open_with_default_app", fail)
+    monkeypatch.setattr(page, "show_toast", toasts.append)
+    page.examples_button.click()
+    assert len(toasts) == 1 and "no opener" in toasts[0]
+
+
+def test_taxid_source_text_leaves_out_the_table_when_it_is_not_used(page: DatabasePage) -> None:
+    """沒用對照表 (0 條) 時, 「將要做什麼」與結果頁都不出現「對照表」三個字"""
+    page._run_op = DB_BUILD
+    page._on_done(build_result(from_table=0, from_accession=32))
+    items = dict(page.result_card.items)
+    assert items["來源"] == "accession2taxid 32 條" and "對照表" not in items["來源"]
+    page._apply_build_summary(build_summary(from_table=0, from_accession=32, table_entries=()))
+    plan = dict(page.plan.items)
+    assert plan["taxid 來源"] == "accession2taxid 32 條"
+    page._apply_build_summary(build_summary(from_table=7, from_accession=25))
+    assert dict(page.plan.items)["taxid 來源"] == "對照表 7 條 · accession2taxid 25 條"
+
+
+def test_english_problem_message_is_split_into_head_and_instruction() -> None:
+    """英文訊息沒有「。」: 以「句點加空白」分句, 處理方式放到清單上方, 不被省略號吃掉"""
+    problem = FieldProblem(
+        "fasta",
+        "unmapped",
+        "t",
+        "2 sequences have no taxid, so nothing was built. Add them:",
+        ("A",),
+    )
+    feedback = database_page.problem_feedback(problem)
+    assert feedback.text == "2 sequences have no taxid, so nothing was built"
+    assert feedback.detail_note == "Add them"
