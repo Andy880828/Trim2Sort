@@ -806,13 +806,15 @@ def test_database_lines_are_all_reachable_translated_and_marked_unreviewed() -> 
             said.add(fish_lines.pick_db_running(op, step, 0.0).line_id)
         said.add(fish_lines.pick_db_done(op, 3).line_id)
     said.add(fish_lines.pick_db_cancelled().line_id)
-    new_ids = set(fish_lines.UNREVIEWED_LINES)
-    assert new_ids <= said, f"沒有情境會說到: {sorted(new_ids - said)}"
-    assert new_ids <= fish_lines.UNREVIEWED_IDS and "form-error-1" in fish_lines.UNREVIEWED_IDS
-    for line_id in new_ids:
+    db_ids = {line_id for line_id in fish_lines.LINES if line_id.startswith(("db-", "dbm-"))}
+    assert len(db_ids) == 17, sorted(db_ids)
+    assert db_ids <= said, f"沒有情境會說到: {sorted(db_ids - said)}"
+    for line_id in db_ids:
         assert fish_lines.LINES[line_id] in EN, line_id
-    reviewed = set(fish_lines.LINES) - fish_lines.UNREVIEWED_IDS
-    assert reviewed.isdisjoint(new_ids), "未審的句子不可混進已審的"
+    # 未審清單的機制: 清單裡的句子都在 LINES 裡, 且編號集合與清單一致 (2026-12-13 全部審完後是空的)
+    assert (
+        set(fish_lines.UNREVIEWED_LINES) == set(fish_lines.UNREVIEWED_IDS) <= set(fish_lines.LINES)
+    )
 
 
 def test_problem_feedback_keeps_the_instruction_visible() -> None:

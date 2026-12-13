@@ -37,7 +37,7 @@ Debian／Ubuntu：`sudo apt install git curl libegl1 libgl1 libxkbcommon0 libfon
 ### 跑第一次分析
 
 1. 側邊欄確認是「NGS 分析」；要跑 Sanger 就按「切換到 Sanger」。
-2. 依序填好三個步驟：BLAST 資料庫、樣本資料夾、輸出資料夾（沒有 BLAST 資料庫時見「建立 BLAST 資料庫」）。
+2. 依序填好三個欄位：BLAST 資料庫、樣本資料夾、輸出資料夾（沒有 BLAST 資料庫時見「建立 BLAST 資料庫」）。
 3. 底部出現「可以開始」後，按「開始分析」。
 
 結束後會自動切到「結果」分頁。欄位有問題時，原因寫在該欄位下方。
@@ -248,7 +248,7 @@ FASTA 裡可以放自己定序的序列，標頭用自己取的編號，例如 `
 
 ### 範例檔
 
-「序列與物種對照」下方的「範例檔」連結會開啟範例資料夾（`app/static/examples/database/`），裡面三個檔案對應畫面上的三格：
+「序列與物種對照」下方的「範例檔」連結會開啟範例資料夾（`app/static/examples/database/`），裡面三個檔案對應畫面上的三個欄位：
 
 | 檔案 | 對應的欄位 | 內容 |
 | --- | --- | --- |
@@ -369,8 +369,8 @@ BLAST 資料庫沒有這條序列的物種資訊：資料庫資料夾缺 taxdb �
 
 | 步驟 | 內容 | 工具 | 輸出資料夾 |
 | --- | --- | --- | --- |
-| A · Primer | 移除 Primer；找不到 Primer 或修剪後沒有序列的讀序丟棄（數量記在 log 檔） | cutadapt | `A_primer_trimming` |
-| B · 合併 | 合併配對的正向與反向讀序 | VSEARCH | `B_merged` |
+| A · Primer | 移除 Primer；找不到 Primer 或修剪後沒有序列的 read 丟棄（數量記在 log 檔） | cutadapt | `A_primer_trimming` |
+| B · 合併 | 合併配對的正向與反向 read | VSEARCH | `B_merged` |
 | C · 品質 | 從第一個品質等於或低於門檻（預設 20）的位置截斷 | VSEARCH | `C_quality` |
 | D · 長度 | 保留長度達門檻（預設 150 bp）的序列 | VSEARCH | `D_length` |
 | E · 去重 | 合併完全相同的序列 | VSEARCH | `E_uniques` |
@@ -440,9 +440,9 @@ Sanger 只有四步：讀取 ab1 → 修剪 → BLAST → 整理成 Excel。
 
 | 欄 | 單位與來源 |
 | --- | --- |
-| 輸入（讀序對） | cutadapt 讀進的讀序對數 |
-| A 修剪後（讀序對） | `A_primer_trimming` 的 R1 紀錄數 |
-| B 合併後（序列） | `B_merged` 的紀錄數；一條序列來自一個讀序對 |
+| 輸入（read 對） | cutadapt 讀進的 read 對數 |
+| A 修剪後（read 對） | `A_primer_trimming` 的 R1 紀錄數 |
+| B 合併後（序列） | `B_merged` 的紀錄數；一條序列來自一個 read 對 |
 | C 品質截斷後（序列） | `C_quality` 的紀錄數 |
 | D 長度過濾後（序列） | `D_length` 的紀錄數 |
 | E 獨特序列（條） | `E_uniques` 的紀錄數，是不重複的序列條數，不是讀數 |

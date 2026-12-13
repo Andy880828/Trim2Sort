@@ -1388,7 +1388,7 @@ def test_language_switch_rebuilds_window_in_english(
         assert new.rail.footer.language_button.toolTip() == "Language"
         assert new.header.crumb == ("NGS", "Analysis")
         assert new.rail.companion.say is not None
-        assert new.rail.companion.say.text == "Start at step 1: pick a database."
+        assert new.rail.companion.say.text == "Start with the first field: pick a database."
         entries = new.build_version_menu().entries()
         assert [e.title for e in entries if e.kind == "item"] == [
             "Changelog",

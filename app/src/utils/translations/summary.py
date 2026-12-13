@@ -2,14 +2,14 @@
 
 SUMMARY: dict[str, str] = {
     # 方法段落
-    "以 Trim2Sort {app} 分析 {samples} 個樣本的成對讀序。"
+    "以 Trim2Sort {app} 分析 {samples} 個樣本的成對 read。"
     "以 cutadapt {cutadapt} 移除 Primer（{primer_name}；正向 5'-{forward}-3'，反向 5'-{reverse}-3'），"
-    "找不到 Primer 或修剪後長度為 0 的讀序捨棄。"
-    "以 VSEARCH {vsearch} 合併成對讀序（重疊至少 {min_overlap} bp，差異至多 {max_diffs} 個且不超過重疊區的 {max_diff_pct}%{stagger}），"
+    "找不到 Primer 或修剪後長度為 0 的 read 捨棄。"
+    "以 VSEARCH {vsearch} 合併成對的 read（重疊至少 {min_overlap} bp，差異至多 {max_diffs} 個且不超過重疊區的 {max_diff_pct}%{stagger}），"
     "從第一個品質值不高於 {quality} 的鹼基起截斷，保留長度至少 {length} bp 的序列，再合併完全相同的序列。"
     "以 UNOISE 演算法（vsearch --cluster_unoise，minsize {minsize}，alpha {alpha}）去除定序錯誤，"
     "再以 UCHIME3 de novo 去除嵌合體，得到 ZOTU。"
-    "合併後的讀序（未經品質與長度過濾）以 {otutab}% 相似度對回 ZOTU 計算讀數。"
+    "合併後的 read（未經品質與長度過濾）以 {otutab}% 相似度對回 ZOTU 計算讀數。"
     "各 ZOTU 以 blastn {blastn} 比對 {database} 資料庫，每條保留前 {targets} 筆比對；"
     "Identity 達 {identity}% 的第一筆為該 ZOTU 的物種指派，其他也達門檻的物種另列為 *DUPE*；"
     "沒有比對達門檻的 ZOTU 標為 *FILTERED*，沒有任何比對的標為 *NO HIT*。": (
@@ -30,7 +30,7 @@ SUMMARY: dict[str, str] = {
         "are listed as *DUPE*. ZOTUs with no hit reaching the threshold are marked *FILTERED*, "
         "and those with no hit at all *NO HIT*."
     ),
-    "，允許交錯的讀序對合併": ", allowing staggered pairs to merge",
+    "，允許交錯的 read 對合併": ", allowing staggered pairs to merge",
     "物種的中文名與科取自中文名對照表 {reference}。": (
         "Chinese names and families of the species were taken from the reference table {reference}."
     ),
@@ -43,17 +43,17 @@ SUMMARY: dict[str, str] = {
     "方法": "Methods",
     "說明": "Notes",
     # 各步讀數的欄位與定義
-    "輸入（讀序對）": "Input (read pairs)",
-    "cutadapt 讀進的讀序對數；取自 A_primer_trimming/report/樣本.cutadapt.json 的 read_counts.input。": (
+    "輸入（read 對）": "Input (read pairs)",
+    "cutadapt 讀進的 read 對數；取自 A_primer_trimming/report/樣本.cutadapt.json 的 read_counts.input。": (
         "Read pairs read by cutadapt; read_counts.input in "
         "A_primer_trimming/report/<sample>.cutadapt.json."
     ),
-    "A 修剪後（讀序對）": "A trimmed (read pairs)",
+    "A 修剪後（read 對）": "A trimmed (read pairs)",
     "A_primer_trimming 的 R1 FASTQ 紀錄數（R1、R2 成對保留，數量相同）。": (
         "Records in the R1 FASTQ of A_primer_trimming (R1 and R2 are kept in pairs, so the counts are equal)."
     ),
     "B 合併後（序列）": "B merged (sequences)",
-    "B_merged 的 FASTQ 紀錄數；一條合併後的序列來自一個讀序對。": (
+    "B_merged 的 FASTQ 紀錄數；一條合併後的序列來自一個 read 對。": (
         "Records in the B_merged FASTQ; each merged sequence comes from one read pair."
     ),
     "C 品質截斷後（序列）": "C quality-truncated (sequences)",
@@ -106,7 +106,7 @@ SUMMARY: dict[str, str] = {
         "Family, Family_cn and Scientific_name_cn come from the reference table, "
         "the same as in the _zh_added result files."
     ),
-    "一列一個樣本。各欄的單位不同（讀序對、序列、獨特序列、ZOTU 條數、讀數），不可直接相減。"
+    "一列一個樣本。各欄的單位不同（read 對、序列、獨特序列、ZOTU 條數、讀數），不可直接相減。"
     "「—」是沒有算到（失敗或沒有跑到的步驟），不是 0。": (
         "One row per sample. The columns count different units (read pairs, sequences, "
         "unique sequences, ZOTUs, reads) and cannot be subtracted directly. "

@@ -99,7 +99,7 @@ CARDS: dict[str, HelpEntry] = {
     "ngs-primer": HelpEntry(
         N_("Primer 與門檻"),
         N_(
-            "cutadapt 剪掉兩端 Primer，沒有的讀序丟棄。"
+            "cutadapt 剪掉兩端 Primer，沒有的 read 丟棄。"
             "正反向都填訂購或文獻上的 5'→3'（5.0 起反向不再填反向互補）。"
             "品質門檻用 Phred 值，長度看截斷後。"
             "命名的組合按「確定」後存進 ref/custom_primers.json。"
@@ -118,13 +118,13 @@ CARDS: dict[str, HelpEntry] = {
     "ngs-flow": HelpEntry(
         N_("九個步驟"),
         N_(
-            "A · Primer：cutadapt 剪 Primer，沒有的讀序丟棄。\n"
+            "A · Primer：cutadapt 剪 Primer，沒有的 read 丟棄。\n"
             "B · 合併：VSEARCH 依重疊區把 R1、R2 接成一條。\n"
             "C · 品質：從第一個品質 ≤ 門檻的鹼基起截斷。\n"
             "D · 長度：只留長度達門檻的序列。\n"
             "E · 去重：完全相同的序列併成一筆並計次。\n"
             "F · ZOTU：去定序錯誤與嵌合體，少於 8 次的捨棄。\n"
-            "G · OTU 表：合併讀序依 97% 相似對回 ZOTU 計數。\n"
+            "G · OTU 表：合併的 read 依 97% 相似對回 ZOTU。\n"
             "H · BLAST：每條 ZOTU 比對資料庫，取前三筆。\n"
             "I · 整理：合併比對與讀數，輸出 Excel。"
         ),

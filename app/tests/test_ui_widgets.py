@@ -680,14 +680,14 @@ def test_finished_easter_egg_with_injected_rng() -> None:
     assert egg.line_id == "egg-3" and egg.mood == Mood.DONE
     edge = F.pick_finished(10, 10, 0, FakeRng(F.EASTER_EGG_RATE, 0))  # 剛好等於機率: 不出現
     assert edge.line_id == "done-1"
-    assert pytest.approx(0.1) == F.EASTER_EGG_RATE
+    assert pytest.approx(0.3) == F.EASTER_EGG_RATE
     assert len(F._EGG_IDS) == 8  # 出現時從 8 句裡挑
 
 
-def test_easter_egg_rate_is_about_one_in_ten_with_real_rng() -> None:
+def test_easter_egg_rate_follows_the_constant_with_real_rng() -> None:
     rng = random.Random(7)
     hits = sum(F.pick_finished(5, 5, 0, rng).line_id.startswith("egg") for _ in range(4000))
-    assert 0.07 < hits / 4000 < 0.13
+    assert abs(hits / 4000 - F.EASTER_EGG_RATE) < 0.03
 
 
 def test_clicking_never_draws_an_easter_egg_and_leaves_one_for_a_normal_line() -> None:
