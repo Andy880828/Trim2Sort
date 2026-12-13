@@ -1,6 +1,6 @@
 # Trim2Sort 示範影片（三支）
 
-共同規格：1920×1080、30 fps、無旁白、無音軌、繁體中文字幕（每行 ≤16 字、最多兩行、不以標點結尾、每則 ≥3 秒）、深色、
+共同規格：1920×1080、30 fps、無旁白、程式合成的背景音樂、繁體中文字幕（每行 ≤16 字、最多兩行、不以標點結尾、每則 ≥3 秒）、深色、
 以程式的畫面截圖加鏡頭動作為主。截圖是 `ui_preview.py` 的示意資料畫面，不是真的在跑。
 用字精簡專業，不用驚嘆號與口號，中文介面用「Primer」。字幕的每一句都要能在 `app/src/ui/help_cards.py` 或根目錄 `README.md` 找到出處；不寫沒量過的效果。
 片頭卡約 3 秒、片尾卡約 4 秒；片尾卡指向下一支。
@@ -12,10 +12,13 @@
 npm install                                             # 取得 GSAP 並複製成 lib/gsap.min.js（不進 git；GSAP 授權為 standard no-charge，不提交檔案）
 (在 app/) 依 shots.txt 重新產生截圖（PowerShell）:  $env:QT_SCALE_FACTOR='4'; Get-Content videos\shots.txt -Encoding UTF8 | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { $v,$s = $_ -split ' '; uv run python scripts/ui_preview.py --state $s --lang zh --size 900x540 --out videos\$v\shots | Out-Null; Move-Item -Force videos\$v\shots\${s}_zh_900x540.png videos\$v\shots\$s.png }
 node run.mjs 01-ngs-flow check                          # lint + 版面 + 時間軸檢查，零 error 才 render
-node run.mjs 01-ngs-flow render                         # 輸出 out/01-ngs-flow.mp4（約 1 分鐘）；snapshot --at 5,12 可只抽指定秒數的 PNG
+node run.mjs 01-ngs-flow render                         # 輸出 out/01-ngs-flow.mp4（約 1 分鐘，無聲）；snapshot --at 5,12 可只抽指定秒數的 PNG
+node music.mjs 01-ngs-flow                              # 合成配樂並混進 out/01-ngs-flow.mp4（畫面不重新編碼）；後面加一個音樂檔路徑就改用自己的音樂
 ```
 `run.mjs` 是唯一入口：固定 `hyperframes@0.10.39`、關閉遙測、只放行 check／lint／preview／render／snapshot（沒有 share、publish）。
 它把 `lib/` 與該影片資料夾複製到 `.stage/<影片>/` 再執行，因為 HyperFrames 以 composition 所在資料夾為專案根，不能用 `../lib`。
+配樂在 render 之後才加（`music.mjs`）：84 BPM 的四和弦循環，和弦墊底、分解和弦、低音三層，三支影片同一個動機、不同的調；音量調到 -22 LUFS，頭尾淡入淡出。
+重新 render 會得到無聲的檔案，要再執行一次 `music.mjs`。旋律、速度、音量都是該檔開頭的常數。
 截圖用 `QT_SCALE_FACTOR=4` 配 900×540 視窗，得到 3600×2160（5:3），影片裡以 1800×1080 擺放，推近 2 倍仍是原生解析度。
 
 ## 元件與慣例（範例見 `01-ngs-flow/index.html`）

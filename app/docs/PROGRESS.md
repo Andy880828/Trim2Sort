@@ -95,7 +95,7 @@
 | ✅ 完成並驗證 | 9.3 Mac／Linux | 工具清單依平台（win-x64、linux-x64／arm64、macos-arm64／x64）；入口檔 `execute.sh`、`execute(開啟請按我).command`；開檔與記憶體偵測跨平台 | Linux 容器（ubuntu:24.04 x86_64，從 commit `8f08eb6` clone）：`execute.sh` 走完更新、裝 uv、`uv sync`、下載並驗證 BLAST+ 與 VSEARCH、開視窗；五個工具通過；`pytest` 857 passed、14 skipped；3CH ZOTU 69／物種 39／讀數 14,591。**macOS 與 Linux arm64 未實測** |
 | ✅ 完成並驗證 | 9.4 資料庫頁 | 後端 `src/blastdb.py`（先檢查、回傳摘要、可取消；對不到 taxid 的序列全部列出並拒絕建庫；自有序列用「序列編號、taxid」對照表；併庫用別名檔）。介面 `src/ui/database_page.py` | 主線經頁面物件實跑（修正後的程式，`add_on_species_1127.fasta`）：不給對照表 → 列出 7 條自有序列並拒絕，輸出資料夾只留 `_no_taxid.txt`；補上對照表 → 32 條入庫（對照表 7、accession2taxid 25）；執行中取消 → 輸出資料夾是空的、底欄「已取消」、可再跑；合併到全新資料夾 → 複製 27 個檔案 4.4 GB、`(Combined) Mix_main` 54,779 條、NGS 頁選單看得到，用它跑 3CH：ZOTU 69／物種 41／讀數 14,591（比基準多 2 個物種，是自有序列有了學名）。未驗的項目見「已知未覆蓋」 |
 | ✅ 完成並驗證 | 9.5 說明卡片 | 區塊標題旁的「?」，19 則（NGS 5、結果 4、Sanger 3、資料庫 7），內容在 `src/ui/help_cards.py` | 內文逐句對照程式（改掉 2 處不符與十多處不精確）；連結 13 個，12 個請求確認存在（DOI 以 handle 與 Crossref 確認），臺灣魚類資料庫的網址依規定未請求；設計審查 80 張截圖（必修 6、建議 11），修正後卡片放在所解釋區塊的下方或上方、距視窗邊緣至少 12 px，57 種組合有版面測試；資料庫頁同批修正取消後的狀態列、失敗橫幅、示意資料 |
-| ✅ 完成並驗證 | 9.6 影片 | 三支：NGS 分析流程（85.0 秒）、結果判讀（80.8 秒）、建立與合併資料庫（87.4 秒）；1920×1080、30 fps、無音軌、中文字幕。原始檔在 `app/videos/`（HyperFrames 0.10.39 的 HTML、共用樣板 `lib/`、文稿與製作方式 `storyboards.md`、截圖清單 `shots.txt`）；MP4 在 `app/videos/out/`（不進 git） | 每支 `check` 零 error 後 render；字幕逐句標出處（說明卡片或 README）；子 agent 每 2 秒抽幀逐張看，主線每支抽看 3–9 格並以 ffprobe 核對規格；影片二的輸出表取自 3CH 實跑的 `3CH_zh_added.xlsx`，主線以 pandas 核對所列 9 列的值 |
+| ✅ 完成並驗證 | 9.6 影片 | 三支：NGS 分析流程（85.0 秒）、結果判讀（80.8 秒）、建立與合併資料庫（87.4 秒）；1920×1080、30 fps、中文字幕、程式合成的背景音樂（`music.mjs`，使用者回來後要求加的）。原始檔在 `app/videos/`（HyperFrames 0.10.39 的 HTML、共用樣板 `lib/`、文稿與製作方式 `storyboards.md`、截圖清單 `shots.txt`）；MP4 在 `app/videos/out/`（不進 git） | 每支 `check` 零 error 後 render；字幕逐句標出處（說明卡片或 README）；子 agent 每 2 秒抽幀逐張看，主線每支抽看 3–9 格並以 ffprobe 核對規格；影片二的輸出表取自 3CH 實跑的 `3CH_zh_added.xlsx`，主線以 pandas 核對所列 9 列的值 |
 | ✅ 完成並驗證 | 9.7 途中發現的問題 | Sanger 的 cutadapt 改單行程（多核心模式少一個 worker 會永遠等下去）；資料庫路徑含中文時開始前就擋下（Windows 的 BLAST 讀不到）；Sanger 的 `-db` 只給名稱（路徑有空白時會被拆開）；表單到動作列的 Tab 順序原本沒有設成功（Qt 印警告），改由外殼掛好後再串 | 各有守門測試與探針；96 條 read 單行程與 20 核心輸出逐位元組相同；中文路徑與空白路徑以 blastn 2.17.0 實測 |
 
 **這一輪使用者的決定**（2026-12-13）
@@ -168,7 +168,7 @@ usearch v12.0-beta1 vs vsearch v2.32.0，資料庫 Mix_Osteichthyes_12S，修剪
 - **實驗室網路**：下載只在開發機測過（NCBI 的 BLAST+ 實測 75–300 KB/s，Linux 包 282 MB 花了 17 分鐘）。
 - **取消**只在兩個外部指令之間生效，正在執行的那一步（例如 BLAST）要等它跑完。
 - **沒有 Git 的引導**只驗證到 `-WhatIf`；**README 的引用文獻**依記憶撰寫，沒有逐筆核對。
-- **影片**：畫面是 `ui_preview.py` 的示意狀態加鏡頭動作，不是實際操作的錄影；字幕對照的是說明卡片與 README。只在這台 Windows 以本機字型算圖；沒有人從頭到尾看過成品，主線只抽看畫面。
+- **影片**：畫面是 `ui_preview.py` 的示意狀態加鏡頭動作，不是實際操作的錄影；字幕對照的是說明卡片與 README。只在這台 Windows 以本機字型算圖；沒有人從頭到尾看過成品，主線只抽看畫面。配樂只驗了響度（約 -22 LUFS）、峰值（約 -9 dBFS）、淡入淡出與頻譜結構，**沒有人聽過**，好不好聽要使用者判斷；可換成自己的音樂檔。
   介面文字或示意資料改了，要重新截圖並 render（`storyboards.md` 的「製作方式」）。
 
 ## 重評觸發
