@@ -5,7 +5,7 @@
 #
 # Keep LF line endings and the executable bit; .gitattributes and
 # app/tests/test_launcher.py enforce both. On macOS this file is started by
-# "execute(...).command" (double-click in Finder); on Linux run it from a terminal:
+# "execute.command" (double-click in Finder); on Linux run it from a terminal:
 #     ./execute.sh
 # The old-layout migration (migrate_layout.ps1) is Windows-only and not needed here.
 # ---------------------------------------------------------------------------

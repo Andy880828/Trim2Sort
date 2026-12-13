@@ -156,7 +156,7 @@ CARDS: dict[str, HelpEntry] = {
             "1 · 讀取 ab1：取出序列與品質值。\n"
             "2 · 修剪：cutadapt 剪掉 Primer（兩個方向、頭尾各一處）與兩端品質低於 30 的鹼基。\n"
             "3 · BLAST：每個樣本與資料庫比對，只取一筆。\n"
-            "4 · 整理：輸出 Excel；沒有結果的樣本只有編號，在 .xlsx 列在最前面，_zh 版依編號排序。"
+            "4 · 整理：輸出 Excel；沒有結果的樣本列在最前面，只有編號。"
         ),
         (CUTADAPT_GUIDE, BLAST_PAPER),
     ),

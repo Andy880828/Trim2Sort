@@ -17,7 +17,7 @@ logger = get_logger(__name__)
 # 啟動檔名稱 (在工作區根目錄): 依平台決定, 訊息一律從 get_launcher_name() 取
 _LAUNCHERS = {
     "win": "execute(開啟請按我).bat",
-    "macos": "execute(開啟請按我).command",
+    "macos": "execute.command",
     "linux": "execute.sh",
 }
 _ARCH_ALIASES = {

@@ -137,6 +137,41 @@ def test_numeric_sample_ids_stay_text(tmp_path: Path) -> None:
     assert list(table.sort_values(by="No")["No"]) == ["001", "310", "312"]
 
 
+def test_both_result_files_list_samples_in_the_same_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """含中文名的 _zh 版與 .xlsx 同一個順序 (沒有結果的樣本在最前面); 原本 _zh 版另外依編號排序"""
+    import pandas as pd
+
+    from src.utils.path_utils import find_latest_ref_file
+
+    monkeypatch.setattr(sanger, "merge_ab1_to_fastq", lambda _files, _fastq: None)
+    monkeypatch.setattr(sanger, "trim_with_cutadapt", lambda *_a: None)
+    monkeypatch.setattr(
+        sanger, "convert_fastq_to_fasta", lambda _q, fasta: fasta.write_text(">x\nA\n")
+    )
+    monkeypatch.setattr(
+        sanger,
+        "run_sanger_blast",
+        lambda _exe, _query, out, _dir, _name: out.write_text(
+            "310\t98.0\t97\tCus dus\tAB2\t168\n001\t99.5\t100\tAus bus\tAB1\t170\n"
+        ),
+    )
+    prefix = tmp_path / "out"
+    report = sanger.run_sanger_analysis(
+        [Path("312.ab1"), Path("001.ab1"), Path("310.ab1")],
+        sanger.SANGER_DATABASES["Teleostei-12S"],
+        tmp_path,
+        prefix,
+        {"cutadapt": Path("c"), "blastn": Path("b")},
+        ref_path=find_latest_ref_file(),
+    )
+    assert report.zh_file is not None
+    plain = pd.read_excel(report.result_file, dtype=str)["No"].tolist()
+    assert plain[0] == "312" and set(plain) == {"312", "001", "310"}
+    assert pd.read_excel(report.zh_file, dtype=str)["No"].tolist() == plain
+
+
 def test_output_prefix_ignores_other_sample_counts(tmp_path: Path) -> None:
     now = datetime(2026, 12, 12, 9, 5, 7)
     (tmp_path / "12.12_N=10.xlsx").write_text("另一批 10 個樣本的結果")

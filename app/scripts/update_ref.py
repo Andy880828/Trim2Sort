@@ -212,7 +212,9 @@ ECOF_URL = (
     "https://researcharchive.calacademy.org/research/ichthyology/catalog/fishcatget.asp"
     "?tbl=species&genus={genus}&species={species}"
 )
-ECOF_MIN_INTERVAL = 2.5  # 秒; 規定至少 2 秒
+ECOF_MIN_INTERVAL = (
+    5.0  # 秒; 規定至少 2 秒。用 2.5 秒查到約 1,000 個請求時被擋過一次 (2026-12-13), 解除後放慢一倍
+)
 MAX_ECOF_REQUESTS = 9000  # 對照表約 6,700 個學名, 超過代表有東西不對
 ECOF_NAME = re.compile(r"[A-Z][a-z]+ [a-z-]+")  # 只送二名法的學名 (亞種、cf.、sp. 不送)
 ECOF_MARKER = "Species related to"  # 正常的結果頁 (含查無) 一定有; 沒有就是被擋或改版

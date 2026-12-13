@@ -35,7 +35,7 @@ def _launchers() -> list[Path]:
 
 # ---------- macOS / Linux 的啟動檔 ----------
 
-UNIX_LAUNCHERS = ("execute.sh", "execute(開啟請按我).command")
+UNIX_LAUNCHERS = ("execute.sh", "execute.command")
 
 # .bat 的每個關鍵步驟在 .sh 都要有對應指令 (步驟漏掉等於 Mac / Linux 使用者少一道保護)
 BAT_SH_PARITY = {
@@ -108,7 +108,7 @@ def test_bat_still_has_the_steps_the_parity_table_names() -> None:
 
 
 def test_command_launcher_delegates_to_sh() -> None:
-    command = _unix_launcher("execute(開啟請按我).command").read_text(encoding="utf-8")
+    command = _unix_launcher("execute.command").read_text(encoding="utf-8")
     assert "bash ./execute.sh" in command
 
 

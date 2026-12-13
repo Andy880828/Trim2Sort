@@ -6,7 +6,7 @@
 
 - **這是什麼**：PySide6 桌面程式，把 NGS（配對端 FASTQ）與 Sanger（ab1）資料跑成物種清單 Excel。
   分析靠外部工具：cutadapt、VSEARCH、BLAST+。支援 Windows、macOS、Linux。
-- **怎麼跑起來**：使用者執行根目錄的啟動檔（Windows：`execute(開啟請按我).bat`、macOS：`execute(開啟請按我).command`、Linux：`execute.sh`）；開發時在 `app/` 執行 `uv run python -m src.main`。
+- **怎麼跑起來**：使用者執行根目錄的啟動檔（Windows：`execute(開啟請按我).bat`、macOS：`execute.command`、Linux：`execute.sh`）；開發時在 `app/` 執行 `uv run python -m src.main`。
 - **怎麼跑檢查**（在 `app/`）：
 
   ```bash
@@ -161,7 +161,7 @@
 - 從檔案開頭到 `git pull` 那一行的位元組長度不可變：舊 `.bat` 在 pull 之後會從同一個位移讀新檔。
 - 不要用 `sed -i` 改檔，它會把 CRLF 改成 LF。用編輯器或以 bytes 讀寫。
 - 測試 `.bat` 時用副本，並把會安裝東西的行（uv 安裝、winget）換成 `echo`。
-- `execute.sh`（Linux 與 macOS 共用的步驟）與 `execute(開啟請按我).command`（Finder 雙擊，只負責呼叫 `execute.sh`）必須是 LF 換行且在 git 裡是可執行（`git update-index --chmod=+x`），`.gitattributes` 固定 `eol=lf`。
+- `execute.sh`（Linux 與 macOS 共用的步驟）與 `execute.command`（Finder 雙擊，只負責呼叫 `execute.sh`）必須是 LF 換行且在 git 裡是可執行（`git update-index --chmod=+x`），`.gitattributes` 固定 `eol=lf`。
   步驟與 `.bat` 對等（更新失敗明講、沒有 git 時說明、自動安裝 uv、`uv sync`、工具檢查、啟動）；`test_launcher.py` 的對照表會擋掉漏步驟。舊結構轉換只有 Windows 需要。
 - `scripts/migrate_layout.ps1` 把 5.0 以前的結構轉成新的；可重複執行、支援 `-WhatIf`、不覆蓋既有檔案。
   改規則前先看 `test_launcher.py` 的轉換測試。PowerShell 腳本要存成 UTF-8 with BOM。

@@ -426,7 +426,8 @@ def run_sanger_analysis(
     if reference is None:
         zh_path: Path | None = None
     else:
-        table_zh = reference.annotate(table).sort_values(by="No")
+        # 與 .xlsx 同一個順序 (沒有結果的樣本在最前面): 兩個檔逐列對得起來
+        table_zh = reference.annotate(table)
         table_zh.to_excel(zh_file, engine="openpyxl", index=False)
         zh_path = zh_file
 
