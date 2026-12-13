@@ -101,7 +101,7 @@ def blast_work_dir(preferred: Path) -> Path:
     候選順序: preferred 本身、系統暫存資料夾、%PUBLIC%、%ProgramData%、系統磁碟根目錄; 選第一個
     不含空白的。回傳的是已存在的資料夾。
     非 Windows 不處理, 直接用 preferred: Linux 上 cwd 含空白、-out 只給名稱可以正常建庫
-    (實測 ubuntu:24.04 容器, BLAST+ 2.12.0 與 2.17.0); macOS 沒有實測, 比照 Linux。
+    (實測 ubuntu:24.04 容器的 BLAST+ 2.12.0; 2.17.0 與 macOS 沒有實測, 比照處理)。
 
     Raises:
         OSError: 所有候選都含空白或不能寫入 (呼叫端的錯誤訊息要列出 preferred)。

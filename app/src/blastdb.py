@@ -1209,7 +1209,8 @@ def _blast_in_argument(path: Path) -> str:
 
     -in 可以一次給多個檔 (空白分隔), 所以 makeblastdb 自己會把值在空白處切開: 只靠 subprocess 的
     參數分隔不夠, 它會去找路徑的前半段而報「File ... does not exist」。
-    實測: Windows 11 的 BLAST+ 2.17.0、Linux (ubuntu:24.04 容器) 的 2.12.0 與 2.17.0。
+    加引號後可用: 實測 Windows 11 的 BLAST+ 2.17.0 與 Linux (ubuntu:24.04 容器) 的 2.12.0;
+    Linux 的 2.17.0 只實測到「不加引號會失敗」, 加引號的結果還沒有在 2.17.0 上跑過。
     曾經只在 Windows 加引號, Linux 上 FASTA 路徑含空白時建庫失敗 (2026-12-13 容器複驗抓到)。
     -out 與 -taxid_map 相反 (加引號反而被拒), 所以只有 -in 走這裡。
     """
