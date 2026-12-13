@@ -4,6 +4,7 @@
 R1-R8 (見 update_ref.py 檔頭) 每條規則都有正例與反例; 守門 (audit_output) 每一項都有會紅的例子。
 """
 
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from email.message import Message
 import importlib.util
@@ -1963,3 +1964,62 @@ def test_fetch_fishdb_reads_every_page_in_order_and_resumes(
     assert len(calls) == 3
     ur.fetch_fishdb(tmp_path / "cache", log, False, sleep=lambda _s: None)
     assert len(calls) == 3
+
+
+# ---------- R9 逐列查證更正 ----------
+
+
+def _fix_rows() -> list[dict[str, str]]:
+    return [
+        {"Scientific_name": "Aus bus", "Valid_name": "", "Scientific_name_cn": "甲魚"},
+        {"Scientific_name": "Aus cus", "Valid_name": "", "Scientific_name_cn": "乙魚"},
+        {"Scientific_name": "Aus dus", "Valid_name": "Aus cus", "Scientific_name_cn": "乙魚"},
+    ]
+
+
+def test_row_fixes_set_only_the_named_columns_and_record_the_source() -> None:
+    rows, stats = _fix_rows(), Counter()
+    changes: list[ur.Change] = []
+    fixes = {
+        "Aus bus": ur.RowFix(valid_name="Aus cus", source="來源甲"),
+        "Aus dus": ur.RowFix(valid_name="", cn="", source="來源乙"),
+    }
+    dead = ur.apply_row_fixes(rows, fixes, changes, stats)
+    assert dead == []
+    assert rows[0] == {
+        "Scientific_name": "Aus bus",
+        "Valid_name": "Aus cus",
+        "Scientific_name_cn": "甲魚",
+    }
+    assert rows[1]["Scientific_name_cn"] == "乙魚"  # 沒有指定的列不動
+    assert rows[2] == {"Scientific_name": "Aus dus", "Valid_name": "", "Scientific_name_cn": ""}
+    assert stats["row_fixed"] == 2
+    assert [(c.name, c.column, c.old, c.new, c.reason, c.source) for c in changes] == [
+        ("Aus bus", "Valid_name", "", "Aus cus", ur.REASON_ROW_FIX, "來源甲"),
+        ("Aus dus", "Valid_name", "Aus cus", "", ur.REASON_ROW_FIX, "來源乙"),
+        ("Aus dus", "Scientific_name_cn", "乙魚", "", ur.REASON_ROW_FIX, "來源乙"),
+    ]
+
+
+def test_row_fixes_report_entries_that_do_nothing() -> None:
+    """學名不在表裡、有效名指到表裡沒有的學名、規則已經得出同樣的值: 都不套用並回報, 不可默默略過"""
+    rows, stats = _fix_rows(), Counter()
+    changes: list[ur.Change] = []
+    fixes = {
+        "Aus zus": ur.RowFix(cn="丙魚"),
+        "Aus bus": ur.RowFix(valid_name="Aus nowhere"),
+        "Aus dus": ur.RowFix(valid_name="Aus cus", cn="乙魚"),
+    }
+    dead = ur.apply_row_fixes(rows, fixes, changes, stats)
+    assert len(dead) == 3 and all(name in line for name, line in zip(fixes, dead, strict=True))
+    assert "Aus nowhere" in dead[1]
+    assert rows == _fix_rows() and changes == [] and stats["row_fixed"] == 0
+
+
+def test_row_fix_table_is_well_formed() -> None:
+    """ROW_FIXES 每一筆都有出處, 且至少指定一欄; 指定的有效名不可與學名相同 (本身有效要寫空字串)"""
+    assert ur.ROW_FIXES, "空跑防護"
+    for name, fix in ur.ROW_FIXES.items():
+        assert fix.source.strip(), name
+        assert fix.valid_name is not None or fix.cn is not None, name
+        assert fix.valid_name != name, name

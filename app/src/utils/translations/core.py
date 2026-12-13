@@ -641,6 +641,18 @@ CORE: dict[str, str] = {
     ),
     "用字更正": "Character correction",
     "用字更正清單沒有命中的條目：{entries}": "Correction entries that matched nothing: {entries}",
+    "逐列查證清單沒有作用的條目：{entries}": "Row-fix entries with no effect: {entries}",
+    "逐列查證後指定": "Set after checking this row against the sources",
+    "ECoF 的現況是 Valid as Anguilla pacifica Schmidt 1928；FishBase 與 WoRMS 併入 A. bicolor": "ECoF: Current status: Valid as Anguilla pacifica Schmidt 1928; FishBase and WoRMS place it in A. bicolor",
+    "ECoF 的現況是 Valid as Jaydia carinata（Cuvier 1828）；TaiCOL 與魚類名錄相同，種小名配合屬名的性別": "ECoF: Valid as Jaydia carinata (Cuvier 1828); TaiCOL and the Taiwan fish checklist agree (the epithet follows the gender of the genus)",
+    "舊表的中文名是 A. labiatus 的名字（舊表把本種當成它的異名）；本種查不到有出處的中文名": "The old table's Chinese name belongs to A. labiatus (the old table treated this species as its synonym); no sourced Chinese name was found for this species",
+    "ECoF 的現況是 Valid as Lethrinus scoparius（Holleman 等，2022）；舊表的中文名是魚類名錄給 L. nebulosus 的名字": "ECoF: Valid as Lethrinus scoparius (Holleman et al. 2022); the old Chinese name is the Taiwan fish checklist's name for L. nebulosus",
+    "ECoF 與 WoRMS 判為 Rhinobatos schlegelii 的異名（Last 等，2016）；FishBase 與 TaiCOL 仍列為有效": "ECoF and WoRMS: synonym of Rhinobatos schlegelii (Last et al. 2016); FishBase and TaiCOL still list it as valid",
+    "ECoF（Linnaeus 1758 那一筆）、FishBase、WoRMS、TaiCOL、NCBI 一致；ECoF 另一筆是 Bleeker 的裸名": "ECoF (the Linnaeus 1758 record), FishBase, WoRMS, TaiCOL and NCBI agree; the other ECoF record is a nomen nudum of Bleeker",
+    "逐列查證後指定的列（ROW_FIXES）：{count}": "Rows set after a row-by-row check (ROW_FIXES): {count}",
+    "{name}（表裡沒有這個學名）": "{name} (not in the table)",
+    "{name}（有效名 {valid} 不在表裡，沒有套用）": "{name} (valid name {valid} is not in the table; not applied)",
+    "{name}（規則已經得出同樣的值）": "{name} (the rules already give this value)",
     "異名：中文名取自有效名在臺灣魚類資料庫的中文名": (
         "Synonym: Chinese name taken from the valid name's entry in the Fish Database of Taiwan"
     ),

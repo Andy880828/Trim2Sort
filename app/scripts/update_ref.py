@@ -15,6 +15,7 @@ Rebuild the Chinese-name reference table (ref) from the sources the lab chose (2
     R6 用字更正: CN_CHAR_FIXES (「鳚」→「䲁」、簡體與日文字形) 與 CN_VALUE_FIXES (逐筆指定的錯字)
     R7 棲地與分布: 舊表有值的不動; 空白的填入 ECoF 有效物種紀錄的值
     R8 列: 舊表全部保留; 新增 TaiCOL 有效名與同模異名、魚類名錄的物種、NCBI 異名
+    R9 逐列查證更正: ROW_FIXES (逐一查過來源後指定的有效名或中文名, 每筆附出處); 在 R1-R7 之後套用
     輸出前由 audit_output 守門 (屬表與物種表的科一致、一科一個中文名、沒有「鳚」等), 不過就不寫檔。
 
 資料來源 (只連這些網域):
@@ -304,6 +305,7 @@ REASON_FAMILY_SOURCE = N_("科依來源判定")
 REASON_FAMILY_GENUS = N_("來源都沒有這個物種，科依屬表")
 REASON_FAMILY_CN = N_("科中文名依科的中文名對照")
 REASON_HABITAT_ECOF = N_("原本空白，填入 ECoF 的有效物種紀錄")
+REASON_ROW_FIX = N_("逐列查證後指定")
 REASON_ADDED_ACCEPTED = N_("新增：TaiCOL 的有效名，舊表沒有")
 REASON_ADDED_SYNONYM = N_("新增：TaiCOL 的異名，舊表沒有（中文名取自其有效名）")
 REASON_ADDED_FISHDB = N_("新增：臺灣魚類資料庫的物種，表裡沒有")
@@ -430,6 +432,7 @@ SUMMARY_LINES = (
     ("cn_src_taicol", N_("中文名依 TaiCOL 的列：{count}")),
     ("cn_src_none", N_("沒有中文名的列：{count}")),
     ("cn_fixed", N_("中文名經過用字更正的列：{count}")),
+    ("row_fixed", N_("逐列查證後指定的列（ROW_FIXES）：{count}")),
     ("family_cn_src_fishdb", N_("科中文名依臺灣魚類資料庫的科：{count}")),
     ("family_cn_src_old", N_("科中文名依舊表的科：{count}")),
     ("family_cn_src_taicol", N_("科中文名依 TaiCOL 的科：{count}")),
@@ -1349,6 +1352,107 @@ def audit_output(
     return problems
 
 
+# ---------------------------------------------------------------------------
+# R9 逐列查證更正
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RowFix:
+    """R9 的一筆: 逐一查過來源後, 對某個學名指定的值; None = 這一欄照規則的結果, 不動
+
+    valid_name 是空字串表示「本身就是有效名」(照表的慣例留空); cn 是空字串表示「沒有可靠的中文名, 留空白」。
+    source 寫查到的出處 (N_() 標記, 寫進 changes.csv 時才 tr)。
+    """
+
+    valid_name: str | None = None
+    cn: str | None = None
+    source: str = ""
+
+
+# 什麼時候用: R1-R7 的規則得不出正確結果、而且逐筆查過來源的列 (不是用來繞過來源順序)。
+# 2026-12-13 使用者請我們上網逐一確認 23 個學名 (ECoF 網頁、FishBase v26.06、WoRMS、TaiCOL API、魚類名錄快取);
+# 下列是其中依使用者的來源順序 (有效名 ECoF 優先) 該改、而規則沒有得出的 6 筆。規則得不出的原因:
+# 三名法的亞種按種小名查不到自己的 ECoF 紀錄; ECoF 同名多筆時規則保守地判為沒有判定;
+# 中文名沿用舊表, 而舊表是照當時填的 (已不成立的) 有效名取的。
+ROW_FIXES: dict[str, RowFix] = {
+    "Anguilla bicolor pacifica": RowFix(
+        valid_name="Anguilla pacifica",
+        source=N_(
+            "ECoF 的現況是 Valid as Anguilla pacifica Schmidt 1928；FishBase 與 WoRMS 併入 A. bicolor"
+        ),
+    ),
+    "Jaydia carinatus": RowFix(
+        valid_name="Jaydia carinata",
+        source=N_(
+            "ECoF 的現況是 Valid as Jaydia carinata（Cuvier 1828）；TaiCOL 與魚類名錄相同，種小名配合屬名的性別"
+        ),
+    ),
+    "Acrossocheilus wuyiensis": RowFix(
+        cn="",
+        source=N_(
+            "舊表的中文名是 A. labiatus 的名字（舊表把本種當成它的異名）；本種查不到有出處的中文名"
+        ),
+    ),
+    "Lethrinus scoparius": RowFix(
+        cn="",
+        source=N_(
+            "ECoF 的現況是 Valid as Lethrinus scoparius（Holleman 等，2022）；舊表的中文名是魚類名錄給 L. nebulosus 的名字"
+        ),
+    ),
+    "Rhinobatos formosensis": RowFix(
+        valid_name="Rhinobatos schlegelii",
+        cn="薛氏琵琶鱝",
+        source=N_(
+            "ECoF 與 WoRMS 判為 Rhinobatos schlegelii 的異名（Last 等，2016）；FishBase 與 TaiCOL 仍列為有效"
+        ),
+    ),
+    "Tetraodon ocellatus": RowFix(
+        valid_name="Takifugu ocellatus",
+        source=N_(
+            "ECoF（Linnaeus 1758 那一筆）、FishBase、WoRMS、TaiCOL、NCBI 一致；ECoF 另一筆是 Bleeker 的裸名"
+        ),
+    ),
+}
+
+
+def apply_row_fixes(
+    rows: list[dict[str, str]],
+    fixes: Mapping[str, RowFix],
+    changes: list[Change],
+    stats: Counter[str],
+) -> list[str]:
+    """R9: 把 ROW_FIXES 套到對應的列; 回傳沒有作用的條目 (學名不在表裡, 或規則已經得出同樣的值)
+
+    沒有作用的條目寫進 summary.txt: 留著它們, 讀的人會以為這些列還靠人工指定。
+    有效名指到表裡沒有的學名時不套用並回報 (輸出的有效名都要在表裡找得到)。
+    """
+    by_name = {row["Scientific_name"]: row for row in rows}
+    dead: list[str] = []
+    for name, fix in fixes.items():
+        row = by_name.get(name)
+        if row is None:
+            dead.append(tr("{name}（表裡沒有這個學名）", name=name))
+            continue
+        if fix.valid_name and fix.valid_name not in by_name:
+            dead.append(
+                tr("{name}（有效名 {valid} 不在表裡，沒有套用）", name=name, valid=fix.valid_name)
+            )
+            continue
+        changed = False
+        for column, value in (("Valid_name", fix.valid_name), ("Scientific_name_cn", fix.cn)):
+            if value is None or row[column] == value:
+                continue
+            changes.append(Change(name, column, row[column], value, REASON_ROW_FIX, tr(fix.source)))
+            row[column] = value
+            changed = True
+        if changed:
+            stats["row_fixed"] += 1
+        else:
+            dead.append(tr("{name}（規則已經得出同樣的值）", name=name))
+    return dead
+
+
 @dataclass
 class MergeResult:
     rows: list[dict[str, str]]
@@ -1362,6 +1466,7 @@ class MergeResult:
     fixer: CnFixer
     verdicts: dict[str, NameVerdicts]
     problems: list[str]  # audit_output 的結果; 不是空的就不可輸出
+    dead_row_fixes: list[str] = field(default_factory=list)  # R9 沒有作用的條目
 
 
 def _completeness(row: Mapping[str, str]) -> int:
@@ -1462,6 +1567,9 @@ def merge_reference(
     # 7. R7 棲地與分布
     fill_habitat(rows, ecof, changes, stats)
 
+    # 8. R9 逐列查證更正 (在所有規則之後: 它指定的就是最後的值)
+    dead_row_fixes = apply_row_fixes(rows, ROW_FIXES, changes, stats)
+
     rows = sorted(rows, key=lambda r: (r["Family"], r["Scientific_name"]))
     stats["species_rows"] = len(rows)
     stats["species_with_cn"] = sum(1 for r in rows if r["Scientific_name_cn"])
@@ -1481,6 +1589,7 @@ def merge_reference(
         fixer,
         verdicts,
         problems,
+        dead_row_fixes,
     )
 
 
@@ -3543,6 +3652,10 @@ def build_reference(args: argparse.Namespace) -> str:
             "沒有科中文名的科：{families}", families=", ".join(result.family_cn.missing) or tr("無")
         ),
         tr("用字更正清單沒有命中的條目：{entries}", entries=", ".join(dead) or tr("無")),
+        tr(
+            "逐列查證清單沒有作用的條目：{entries}",
+            entries=", ".join(result.dead_row_fixes) or tr("無"),
+        ),
         *[
             tr(
                 "對 {host} 的請求：本次 {run} 個（累計 {total} 個）",

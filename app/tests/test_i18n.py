@@ -26,7 +26,7 @@ MARKERS = {"tr", "N_"}
 
 
 def _ref_fix_texts() -> set[str]:
-    """scripts/update_ref.py 用字更正對照表 (CN_CHAR_FIXES、CN_VALUE_FIXES) 的原值與更正值
+    """scripts/update_ref.py 用字更正對照表 (CN_CHAR_FIXES、CN_VALUE_FIXES) 的原值與更正值, 以及 ROW_FIXES 的中文名
 
     直接從對照表取, 不在這裡再抄一份: 表改了這裡跟著變, 不會有兩份要同步。
     """
@@ -40,6 +40,8 @@ def _ref_fix_texts() -> set[str]:
     for table in (module.CN_CHAR_FIXES, module.CN_VALUE_FIXES):
         for old, (new, _reason) in table.items():
             texts.update((old, new))
+    # 逐列查證更正 (ROW_FIXES) 指定的中文名也是資料
+    texts.update(fix.cn for fix in module.ROW_FIXES.values() if fix.cn)
     assert len(texts) > 20, "讀不到用字更正對照表：豁免會變成空的"
     return texts
 
@@ -57,7 +59,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         ("scripts/ui_preview.py", name): "截圖用的示意資料：魚種中文名（資料，不是介面文字）"
         for name in (
             "長鰭鰤", "大鱗鮻", "眼眶魚", "褐臭肚魚", "渡瀨眶燈魚", "杜氏鰤", "壯體美銀漢魚",
-            "大斑裸胸鯙", "厚唇光唇魚", "何氏棘䰾", "高身白甲魚",
+            "大斑裸胸鯙", "臺灣鬚鱲", "何氏棘䰾", "高身白甲魚",
         )
     },
 }  # fmt: skip
