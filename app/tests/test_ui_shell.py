@@ -448,7 +448,7 @@ def test_save_failure_is_logged_not_raised(
     with caplog.at_level("WARNING"):
         ui_state.save_state(SECTION, {"database_selector": "db"})
 
-    assert "無法儲存介面記錄" in caplog.text
+    assert "無法儲存介面紀錄" in caplog.text
 
 
 def test_ui_state_window_roundtrip_and_validation(state_file: Path) -> None:
@@ -1391,7 +1391,7 @@ def test_language_switch_rebuilds_window_in_english(
         entries = new.build_version_menu().entries()
         assert [e.title for e in entries if e.kind == "item"] == [
             "Changelog",
-            "Report a problem",
+            "Report an issue",
             "Show Log",
         ]
         assert [e.checked for e in new.build_language_menu().entries()] == [False, True]

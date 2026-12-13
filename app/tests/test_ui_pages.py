@@ -550,9 +550,9 @@ def test_outputs_feedback(ngs: NgsPage, folders: dict[str, str]) -> None:
 def test_outputs_equal_to_samples_is_an_error(ngs: NgsPage, folders: dict[str, str]) -> None:
     ready_ngs(ngs, folders)
     ngs.fill(outputs=folders["samples"])
-    assert ngs.outputs_row.feedback_text == "輸出資料夾不能是樣本資料夾"
+    assert ngs.outputs_row.feedback_text == "輸出資料夾不可與樣本資料夾相同"
     assert not ngs.action.start_button.isEnabled()
-    assert ngs.action.status_text == "輸出資料夾不能是樣本資料夾"
+    assert ngs.action.status_text == "輸出資料夾不可與樣本資料夾相同"
 
 
 def test_sanger_feedback_and_result_name_hint(sanger: SangerPage, tmp_path: Path) -> None:
@@ -1250,13 +1250,13 @@ def test_settings_add_save_rename_overwrite_delete_and_reopen(
         {"name": "MiFish-E", "forward": MIFISH_E[1], "reverse": MIFISH_E[2]}
     ]
     assert dialog.selected() == PrimerSet(*MIFISH_E)
-    assert dialog.message_text() == "已儲存「MiFish-E」。"
+    assert dialog.message_text() == "已儲存「MiFish-E」"
     assert not dialog.save_button.isEnabled()  # 與檔案相同: 沒有東西可存
     assert dialog.values().primer_set == PrimerSet(*MIFISH_E)  # 已儲存: 有名稱
 
     # 與內建同名: 名稱下方是錯誤, 不能存
     dialog.name_edit.setText("mifish-u")
-    assert dialog.error_text("name") == "不可與內建組合同名。"
+    assert dialog.error_text("name") == "不可與內建組合同名"
     assert not dialog.save_button.isEnabled()
     # 改名
     dialog.name_edit.setText("E 組")
@@ -1286,7 +1286,7 @@ def test_settings_add_save_rename_overwrite_delete_and_reopen(
     dialog.delete_button.click()
     assert _file_sets(custom_primers_file) == []
     assert dialog.selected() is None and dialog.name_edit.text() == "e 組"  # 欄位留著
-    assert dialog.message_text() == "已刪除「e 組」；要復原，按「儲存」。"
+    assert dialog.message_text() == "已刪除「e 組」；要復原，按「儲存」"
     dialog.save_button.click()  # 復原
     assert [s["name"] for s in _file_sets(custom_primers_file)] == ["e 組"]
     dialog.close()
@@ -1311,7 +1311,7 @@ def test_settings_add_save_rename_overwrite_delete_and_reopen(
             '{"version": 1, "primer_sets": [{"name": "MiFish-U", "forward": "ACGT", "reverse": "T"},'
             ' {"name": "B", "forward": "ACGT", "reverse": "TTGA"}]}',
             ["B"],
-            "「MiFish-U」：與內建組合同名。",
+            "「MiFish-U」：與內建組合同名",
         ),
     ],
     ids=["not-json", "bad-base", "builtin-name"],
@@ -1441,7 +1441,7 @@ def test_missing_remembered_primer_set_falls_back_loudly(
             ui_state.load_state("ngs", (), ui_state.NGS_TEXT_KEYS)["primer_set"] == "已刪掉的組合"
         )
         dialog = page.make_settings_dialog()
-        assert dialog.message_text() == "上次用的「已刪掉的組合」找不到，已改用 MiFish-U。"
+        assert dialog.message_text() == "上次用的「已刪掉的組合」找不到，已改用 MiFish-U"
         page.apply_settings(dialog.values())
         dialog.close()
         assert not page.params_row.warning

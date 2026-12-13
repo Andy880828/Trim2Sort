@@ -56,8 +56,8 @@ CORE: dict[str, str] = {
     "作業系統：{os}": "Operating system: {os}",
     "[工具]": "[Tools]",
     "log 檔：{path}": "Log file: {path}",
-    "記錄時間：{time}": "Recorded at: {time}",
-    "已寫入版本記錄：{path}": "Version record written: {path}",
+    "紀錄時間：{time}": "Recorded at: {time}",
+    "已寫入版本紀錄：{path}": "Version record written: {path}",
     "工具全部就緒（{count} 個）": "All tools are ready ({count})",
     "版本號查不到": "version unknown",
     "tools.toml 沒有定義工具：{name}": "tools.toml does not define tool: {name}",
@@ -188,24 +188,24 @@ CORE: dict[str, str] = {
     "{name} 封存檔內的 {member} 不是檔案": "{member} in the {name} archive is not a file",
     # --- src/utils/excel_utils.py ---
     "中文名對照表有 {count} 筆重複的 Scientific_name，只採用各自的第一筆": (
-        "The Chinese-name reference table has {count} duplicated Scientific_name entries; "
+        "The Chinese name table has {count} duplicated Scientific_name entries; "
         "only the first of each is used"
     ),
-    "沒有設定中文名對照表 (ref)，這次不會產生含中文名的版本": (
-        "No Chinese-name reference table (ref) is set; "
+    "沒有設定中文名對照表（ref），這次不會產生含中文名的版本": (
+        "No Chinese name table (ref) is set; "
         "the version with Chinese names will not be produced this time"
     ),
-    "讀取中文名對照表失敗：{path}": "Failed to read the Chinese-name reference table: {path}",
+    "讀取中文名對照表失敗：{path}": "Failed to read the Chinese name table: {path}",
     "中文名對照表沒有 Scientific_name 欄位，這次不會產生含中文名的版本：{path}": (
-        "The Chinese-name reference table has no Scientific_name column; "
+        "The Chinese name table has no Scientific_name column; "
         "the version with Chinese names will not be produced this time: {path}"
     ),
     "中文名對照表讀取失敗，這次不會產生含中文名的版本：{path} ({error})": (
-        "Failed to read the Chinese-name reference table; "
+        "Failed to read the Chinese name table; "
         "the version with Chinese names will not be produced this time: {path} ({error})"
     ),
     # --- src/utils/path_utils.py ---
-    "未找到任何 ref 檔案": "No ref file found",
+    "找不到任何 ref 檔案": "No ref file found",
     "找到最新的 ref 檔案：{path}": "Found the latest ref file: {path}",
     # --- src/utils/sequence_utils.py ---
     "序列含有無法辨識的字元 {chars!r}：{seq}": "Sequence contains unrecognized characters {chars!r}: {seq}",
@@ -226,11 +226,11 @@ CORE: dict[str, str] = {
         "Read {lines} lines; found taxid for {found} / {wanted} accessions"
     ),
     "資料庫名稱 (title)": "Database name (title)",
-    "開始建置 BLAST 核酸資料庫": "Starting to build the BLAST nucleotide database",
+    "開始建立 BLAST 核酸資料庫": "Starting to build the BLAST nucleotide database",
     "FASTA 共 {count} 條序列": "The FASTA has {count} sequences",
     "發現嵌套的 tar.gz 檔案，進行第二層解壓縮": "Found a nested tar.gz file, extracting the second level",
     "查不到 taxid": "taxid not found",
-    "建置含 taxid 的 BLAST 核酸資料庫": "Build a BLAST nucleotide database with taxids",
+    "建立含 taxid 的 BLAST 核酸資料庫": "Build a BLAST nucleotide database with taxids",
     "序列 FASTA 檔案路徑": "Sequence FASTA file path",
     "nucl_gb.accession2taxid.gz 路徑（或所在資料夾）": (
         "Path of nucl_gb.accession2taxid.gz (or its folder)"
@@ -477,8 +477,8 @@ CORE: dict[str, str] = {
         "table {genus}, existing value {kept} (ECoF {ecof}). The {differs} rows where ECoF is "
         "known and differs from the output are listed in review.csv."
     ),
-    "ECoF：表內 {total} 個二名法學名中，有快取的 {covered} 個（{dates} 取得）。2026-12-13 依 ECoF 的速率規定查到第 1,035 個名稱時被封鎖（403），之後不再查詢。": (
-        "ECoF: {covered} of the {total} binomials in the table are cached (fetched {dates}). On "
+    "ECoF：表內 {total} 個二名法學名中，已查到 {covered} 個（{dates} 取得）。2026-12-13 依 ECoF 的速率規定查到第 1,035 個名稱時被封鎖（403），之後不再查詢。": (
+        "ECoF: {covered} of the {total} binomials in the table were found (fetched {dates}). On "
         "2026-12-13 ECoF blocked us (403) at name 1,035 while we kept to its rate limit; it has "
         "not been queried since."
     ),
@@ -561,13 +561,13 @@ CORE: dict[str, str] = {
         "Neither the Fish Database of Taiwan nor the old table has a usable Chinese name; TaiCOL "
         "used"
     ),
-    "基礎表 {kept} 列全部保留；新增 TaiCOL 有效名 {a} 列、TaiCOL 同模異名 {b} 列（{taicol}）、魚類名錄 {c} 列、NCBI 異名 {d} 列（{ncbi}）。": (
-        "All {kept} base-table rows kept; added {a} TaiCOL valid names, {b} TaiCOL homotypic "
+    "舊表 {kept} 列全部保留；新增 TaiCOL 有效名 {a} 列、TaiCOL 同模異名 {b} 列（{taicol}）、魚類名錄 {c} 列、NCBI 異名 {d} 列（{ncbi}）。": (
+        "All {kept} old-table rows kept; added {a} TaiCOL valid names, {b} TaiCOL homotypic "
         "synonyms ({taicol}), {c} Fish Database of Taiwan species and {d} NCBI synonyms ({ncbi})."
     ),
-    "基礎表列數：{count}": "Base table rows: {count}",
-    "基礎表路徑（預設：ref/ 中最新的 ref_*.xlsx；建議用實驗室原表）": (
-        "Base table path (default: the newest ref_*.xlsx in ref/; the lab's original table is "
+    "舊表列數：{count}": "Old table rows: {count}",
+    "舊表路徑（預設：ref/ 中最新的 ref_*.xlsx；建議用實驗室原表）": (
+        "Old table path (default: the newest ref_*.xlsx in ref/; the lab's original table is "
         "recommended)"
     ),
     "屬名在 NCBI 對到多個科而不收錄：{count}": (
@@ -605,7 +605,7 @@ CORE: dict[str, str] = {
     "日文字形「頬」改為「頰」": "Japanese form of 'cheek' changed to the traditional form",
     "日文字形「帯」改為「帶」": "Japanese form of 'band' changed to the traditional form",
     "更新中文名對照表（不覆蓋舊檔，另存新版）。讀 FishBase 需要 pyarrow：uv run --group ref python scripts/update_ref.py": (
-        "Update the Chinese-name reference table (saved as a new file). Reading FishBase needs "
+        "Update the Chinese name table (saved as a new file). Reading FishBase needs "
         "pyarrow: uv run --group ref python scripts/update_ref.py"
     ),
     "有效名依 ECoF 判定的列：{count}": "Rows with the valid name decided by ECoF: {count}",
@@ -715,8 +715,8 @@ CORE: dict[str, str] = {
     ),
     "輸出前的檢查沒有通過：{count} 項": "Pre-output checks failed: {count} issues",
     "輸出的中文名": "Output Chinese name",
-    "輸出的基礎表列（全部保留，正規化後重複者除外）：{count}": (
-        "Base table rows written (all kept except duplicates after normalization): {count}"
+    "輸出的舊表列（全部保留，正規化後重複者除外）：{count}": (
+        "Old table rows written (all kept except duplicates after normalization): {count}"
     ),
     "輸出的科": "Output family",
     "這次有查詢 ECoF（--fetch-ecof）。": "ECoF was queried in this run (--fetch-ecof).",

@@ -1143,7 +1143,7 @@ def write_versions_file(
         Path: 寫入的檔案路徑 / The written file path.
     """
     lines = [
-        tr("記錄時間：{time}", time=datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        tr("紀錄時間：{time}", time=datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
         "",
         *_program_lines(get_app_version()),
         "",
@@ -1153,7 +1153,7 @@ def write_versions_file(
         lines += ["", tr("[參數]")]
         lines.extend(f"{key}: {value}" for key, value in parameters.items())
     output_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    logger.info(tr("已寫入版本記錄：{path}", path=output_file))
+    logger.info(tr("已寫入版本紀錄：{path}", path=output_file))
     return output_file
 
 

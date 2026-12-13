@@ -59,7 +59,7 @@ REF_COLUMNS = (
 
 @dataclass(frozen=True)
 class Reference:
-    """中文名對照表 (ref) 的內容, NGS 與 Sanger 共用
+    """中文名對照表（ref） 的內容, NGS 與 Sanger 共用
 
     The Chinese-name reference table shared by the NGS and Sanger workflows.
 
@@ -199,7 +199,7 @@ def _read_generated_at(sheets: dict[str, pd.DataFrame]) -> datetime | None:
 def load_reference(
     ref_path: str | Path | None, supplement_path: Path | None = None
 ) -> tuple[Reference | None, list[str]]:
-    """讀取中文名對照表 (ref), NGS 與 Sanger 共用
+    """讀取中文名對照表（ref）, NGS 與 Sanger 共用
 
     Load the Chinese-name reference table shared by the NGS and Sanger workflows.
 
@@ -214,7 +214,7 @@ def load_reference(
         tuple[Reference | None, list[str]]: (對照表或 None, 要告知使用者的說明)
     """
     if not ref_path:
-        return None, [tr("沒有設定中文名對照表 (ref)，這次不會產生含中文名的版本")]
+        return None, [tr("沒有設定中文名對照表（ref），這次不會產生含中文名的版本")]
     try:
         sheets = pd.read_excel(ref_path, engine="openpyxl", sheet_name=None)
         ref = next(iter(sheets.values()))

@@ -600,7 +600,7 @@ def test_counts_in_results_and_plan_use_thousands_separators(page: DatabasePage)
     page._on_done(build_result(sequences=41234, from_table=1000, from_accession=40234))
     items = dict(page.result_card.items)
     assert items["序列數"] == "41,234"
-    assert items["來源"] == "對照表 1,000 條 · accession2taxid 40,234 條"
+    assert items["來源"] == "序列對照表 1,000 條 · accession2taxid 40,234 條"
     assert "41,234" in page._result_detail()
 
 
@@ -929,7 +929,7 @@ def test_taxid_source_text_leaves_out_the_table_when_it_is_not_used(page: Databa
     plan = dict(page.plan.items)
     assert plan["taxid 來源"] == "accession2taxid 32 條"
     page._apply_build_summary(build_summary(from_table=7, from_accession=25))
-    assert dict(page.plan.items)["taxid 來源"] == "對照表 7 條 · accession2taxid 25 條"
+    assert dict(page.plan.items)["taxid 來源"] == "序列對照表 7 條 · accession2taxid 25 條"
 
 
 def test_english_problem_message_is_split_into_head_and_instruction() -> None:

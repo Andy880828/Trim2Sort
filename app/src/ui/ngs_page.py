@@ -199,7 +199,7 @@ class NgsPage(AnalysisPage):
         self._preferred_selector = ""
         self._database_ready, self._database_reason = False, ""
         feedback = (
-            Feedback(FeedbackKind.MUTED, tr("資料夾裡要有 BLAST 資料庫（.nal 或 .ndb）"))
+            Feedback(FeedbackKind.MUTED, tr("含 BLAST 資料庫（.nal 或 .ndb）"))
             if not text
             else NO_FEEDBACK
         )
@@ -236,7 +236,7 @@ class NgsPage(AnalysisPage):
         self._maybe_warm()
 
     def samples_hint(self) -> str:
-        return tr("放成對的 R1、R2 FASTQ")
+        return tr("成對的 R1、R2 FASTQ")
 
     def missing_database(self) -> bool:
         return not self._database_ready
@@ -429,7 +429,7 @@ class NgsPage(AnalysisPage):
         if found is None:
             logger.warning(
                 tr(
-                    "上次用的「{name}」找不到，已改用 {fallback}。",
+                    "上次用的「{name}」找不到，已改用 {fallback}",
                     name=name,
                     fallback=DEFAULT_SET.name,
                 )
@@ -445,7 +445,7 @@ class NgsPage(AnalysisPage):
         if not self._missing_primer:
             return ""
         return tr(
-            "上次用的「{name}」找不到，已改用 {fallback}。",
+            "上次用的「{name}」找不到，已改用 {fallback}",
             name=self._missing_primer,
             fallback=DEFAULT_SET.name,
         )

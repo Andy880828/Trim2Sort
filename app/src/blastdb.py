@@ -1128,7 +1128,7 @@ class _BuildJob:
         files = tuple(sorted(files_list))
 
         # 統計與記錄檔
-        self.step = tr("寫入記錄檔")
+        self.step = tr("寫入紀錄檔")
         all_taxids = [*single_taxids.values(), *multi_taxids]
         distinct = set(all_taxids)
         names_found = read_taxdb_names(self.output_dir, distinct)
@@ -1144,7 +1144,7 @@ class _BuildJob:
                 scan.total, from_table, from_accession, unmapped, len(distinct), no_name
             ),
         )
-        self._say(tr("資料庫建置完成：{path}", path=self.output_dir), 1.0)
+        self._say(tr("資料庫建立完成：{path}", path=self.output_dir), 1.0)
         self.created.clear()  # 成功: 不再回收
         return BuildResult(
             database_name=self.title,
@@ -1235,14 +1235,14 @@ def prepare_build(
     if tool_problems := format_problems(statuses):
         add("tools", tr("工具檢查失敗"), tool_problems)
 
-    # 名稱與輸出位置
+    # 名稱與輸出資料夾
     title = request.title
     if not NAME_PATTERN.fullmatch(title):
         add(
             "title",
             tr("名稱不可用"),
             tr(
-                "資料庫名稱只能用半形英文字母、數字、底線與連字號，並以英文字母或數字開頭，"
+                "資料庫名稱只能用英文字母、數字、底線與連字號，並以英文字母或數字開頭，"
                 "最長 60 字（目前：{title}）",
                 title=title or tr("空白"),
             ),
@@ -1250,7 +1250,11 @@ def prepare_build(
     output_dir = request.output_dir
     will_overwrite: tuple[str, ...] = ()
     if output_dir.exists() and not output_dir.is_dir():
-        add("output", tr("輸出位置不可用"), tr("輸出位置不是資料夾：{path}", path=output_dir))
+        add(
+            "output",
+            tr("輸出資料夾不可用"),
+            tr("輸出資料夾的路徑是檔案，不是資料夾：{path}", path=output_dir),
+        )
     elif not _is_ascii_path(output_dir):
         add(
             "output",
@@ -1409,7 +1413,7 @@ def prepare_build(
                                 tr("FASTA 裡沒有這些編號"),
                                 _list_message(
                                     tr(
-                                        "序列對照表有 {count} 個編號在 FASTA 裡找不到（編號須與標頭第一個詞完全相同）：",
+                                        "序列對照表有 {count} 個編號在 FASTA 裡找不到（編號須與 FASTA 標頭 > 後、第一個空白前的部分完全相同）：",
                                         count=len(absent),
                                     ),
                                     absent,
@@ -1483,7 +1487,7 @@ def prepare_build(
                     "output",
                     tr("磁碟空間不足"),
                     tr(
-                        "輸出位置的可用空間約 {free} MB，建庫估計需要 {need} MB",
+                        "輸出資料夾的可用空間約 {free} MB，建庫估計需要 {need} MB",
                         free=free // 2**20,
                         need=estimated // 2**20,
                     ),
@@ -1773,7 +1777,7 @@ def prepare_merge(request: MergeRequest) -> "MergeRun":
             "name",
             tr("名稱不可用"),
             tr(
-                "資料庫名稱只能用半形英文字母、數字、底線與連字號，並以英文字母或數字開頭，"
+                "資料庫名稱只能用英文字母、數字、底線與連字號，並以英文字母或數字開頭，"
                 "最長 60 字（目前：{title}）",
                 title=name or tr("空白"),
             ),
@@ -1878,7 +1882,7 @@ def prepare_merge(request: MergeRequest) -> "MergeRun":
             "output",
             tr("磁碟空間不足"),
             tr(
-                "輸出位置的可用空間約 {free} MB，複製需要 {need} MB",
+                "輸出資料夾的可用空間約 {free} MB，複製需要 {need} MB",
                 free=free // 2**20,
                 need=copy_bytes // 2**20,
             ),
@@ -1986,7 +1990,7 @@ class MergeRun:
                     tr("blastdb_aliastool 結束了但沒有產生 {path}", path=alias_file)
                 )
 
-            step = tr("寫入記錄檔")
+            step = tr("寫入紀錄檔")
             match = re.search(
                 r"^NSEQ\s+(\d+)", alias_file.read_text(errors="replace"), re.MULTILINE
             )

@@ -39,7 +39,7 @@ APP: dict[str, str] = {
     "這次不再顯示": "Hide for this session",
     "開啟 log 檔": "Open log file",
     "關閉視窗會在目前這一步結束後停止分析，輸出資料夾會留下未完成的檔案。": "Closing the window stops the analysis after the current step; the output folder will keep unfinished files.",
-    "介面記錄的視窗位置不完整或型別不對，略過：{value!r}": "The saved window position is incomplete or has the wrong type, ignored: {value!r}",
+    "介面紀錄的視窗位置不完整或型別不對，略過：{value!r}": "The saved window position is incomplete or has the wrong type, ignored: {value!r}",
     "未處理的例外": "Unhandled exception",
     "切換到 {mode}": "Switch to {mode}",
     "語言": "Language",

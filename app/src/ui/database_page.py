@@ -116,7 +116,7 @@ SENTENCE_END = re.compile(chr(0x3002) + r"|\.\s")  # 句號 (中文) 或「句�
 BROWSE: dict[str, tuple[str, str, str]] = {
     "fasta": (N_("選擇序列 FASTA"), N_("序列檔"), "*.fasta *.fa *.fna *.fas"),
     "accession2taxid": (N_("選擇 accession2taxid"), N_("對應檔"), "*.gz *.txt *.accession2taxid"),
-    "seq_table": (N_("選擇序列對照表"), N_("對照表"), "*.csv *.tsv *.txt *.xlsx"),
+    "seq_table": (N_("選擇序列對照表"), N_("序列對照表"), "*.csv *.tsv *.txt *.xlsx"),
     "taxdb": (N_("選擇 taxdb.tar.gz"), N_("壓縮檔"), "*.tar.gz *.gz *.tgz"),
     "source": (N_("選擇資料庫檔案"), N_("BLAST 資料庫"), "*.nal *.ndb *.nin"),
 }
@@ -138,7 +138,7 @@ HINTS: dict[str, str] = {
     "accession2taxid": N_("依 accession 查出 taxid；NCBI FTP 下載"),
     "seq_table": N_("兩欄：序列編號、taxid（CSV、TSV 或 xlsx）"),
     "taxdb": N_("taxid 轉學名；NCBI BLAST FTP 下載"),
-    "title": N_("英數與 _ -；NGS 頁選單的顯示名稱"),
+    "title": N_("英文字母、數字、_ 與 -；NGS 頁選單的顯示名稱"),
     "output": N_("放建好的資料庫；路徑不可有中文"),
     "source": N_("選 .nal 或 .ndb 檔，或只有一個資料庫的資料夾"),
     "name": N_("不可和來源同名；NGS 頁顯示「(Combined) 名稱」"),
@@ -150,9 +150,9 @@ HINTS: dict[str, str] = {
 OWN_OPEN_TEXT = N_("有自己定序的序列（沒有 accession）")
 OWN_CLOSE_TEXT = N_("收合")
 OWN_NOTE_TEXT = N_(
-    "自己定序的序列沒有 accession，程式查不到物種，要在對照表指定。\n"
-    "對照表有兩欄：序列編號（FASTA 標頭「>」後的第一段）與 taxid；taxid 到 NCBI Taxonomy 用學名查。\n"
-    "填好後會列出 taxdb 反查的學名，請核對。序列全是自己定序的，上面的 accession2taxid 可不選。"
+    "自己定序的序列沒有 accession，查不到物種，要用序列對照表指定。\n"
+    "表有兩欄：序列編號（FASTA 標頭 > 後、第一個空白前的部分）、taxid；taxid 到 NCBI Taxonomy 用學名查。\n"
+    "填好後會列出 taxdb 反查的學名，請核對。序列全是自己定序的，accession2taxid 可不選。"
 )
 
 
@@ -386,7 +386,7 @@ class DatabasePage(AnalysisPageBase):
         self.build_headers = [
             self._sequences_card(build),
             self._card(build, tr("物種資訊"), ("taxdb",), help_id="db-taxdb"),
-            self._card(build, tr("名稱與輸出位置"), ("title", "output"), help_id="db-output"),
+            self._card(build, tr("名稱與輸出資料夾"), ("title", "output"), help_id="db-output"),
         ]
         form.addWidget(self.build_view)
 
@@ -415,7 +415,7 @@ class DatabasePage(AnalysisPageBase):
         )
         self.merge_rows["output"] = StepRow(None, tr("輸出資料夾"), kind="path")
         self.merge_out_header = self._card(
-            merge, tr("名稱與輸出位置"), ("name", "output"), self.merge_rows
+            merge, tr("名稱與輸出資料夾"), ("name", "output"), self.merge_rows
         )
         form.addWidget(self.merge_view)
 
@@ -913,7 +913,7 @@ class DatabasePage(AnalysisPageBase):
             )
         elif not self.text_of("accession2taxid"):
             self._ok["accession2taxid"] = Feedback(
-                FeedbackKind.MUTED, tr("不需要：序列都由對照表指定")
+                FeedbackKind.MUTED, tr("不需要：序列都由序列對照表指定")
             )
         if s.table_entries:
             rows = tuple(
@@ -927,7 +927,7 @@ class DatabasePage(AnalysisPageBase):
             )
             self._ok["seq_table"] = Feedback(
                 ok,
-                tr("{count} 條序列由對照表指定", count=len(s.table_entries)),
+                tr("{count} 條序列由序列對照表指定", count=len(s.table_entries)),
                 rows,
                 (tr("序列編號"), "taxid", tr("學名（taxdb 反查，請確認）")),
                 tr("確認學名"),
@@ -1010,7 +1010,7 @@ class DatabasePage(AnalysisPageBase):
         if from_table == 0:
             return tr("accession2taxid {accession} 條", accession=count_text(from_accession))
         return tr(
-            "對照表 {table} 條 · accession2taxid {accession} 條",
+            "序列對照表 {table} 條 · accession2taxid {accession} 條",
             table=count_text(from_table),
             accession=count_text(from_accession),
         )

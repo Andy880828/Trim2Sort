@@ -192,7 +192,7 @@ def build_banner_specs(info: StartupInfo) -> list[BannerSpec]:
     elif download_text:
         # 工具能執行但下載 / 更新失敗: 目前用的可能不是清單指定的版本, 不能因為「還跑得動」就不說
         detail = (
-            tr("工具目前可以執行，但自動下載 / 更新沒有成功，使用中的版本可能與清單不同：\n\n")
+            tr("工具目前可以執行，但自動下載或更新沒有成功，使用中的版本可能與清單不同：\n\n")
             + download_text
         )
         specs.append(

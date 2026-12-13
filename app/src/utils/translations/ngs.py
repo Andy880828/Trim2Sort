@@ -12,7 +12,7 @@ NGS: dict[str, str] = {
     # 設定驗證
     "品質門檻": "Quality threshold",
     "長度門檻": "Length threshold",
-    "{label} 不可空白。": "{label} cannot be empty.",
+    "{label} 不可空白": "{label} cannot be empty",
     "正向 Primer": "Forward primer",
     "反向 Primer": "Reverse primer",
     "{label} 含有非 IUPAC 鹼基代碼：{chars}": "{label} has non-IUPAC base codes: {chars}",
@@ -22,25 +22,25 @@ NGS: dict[str, str] = {
     "正向 Primer（5'→3'）": "Forward primer (5'→3')",
     "反向 Primer（5'→3'）": "Reverse primer (5'→3')",
     "自訂（未儲存）": "Custom (unsaved)",
-    "名稱不可空白。": "The name cannot be empty.",
-    "名稱不可含換行等控制字元。": "The name cannot contain line breaks or other control characters.",
-    "名稱最多 {limit} 個字。": "The name can have at most {limit} characters.",
+    "名稱不可空白": "The name cannot be empty",
+    "名稱不可含換行等控制字元": "The name cannot contain line breaks or other control characters",
+    "名稱最多 {limit} 個字": "The name can have at most {limit} characters",
     "第 {n} 筆": "Entry {n}",
     "「{name}」": '"{name}"',
     "{entry}：{reason}": "{entry}: {reason}",
     "讀不到檔案：{error}": "Cannot read the file: {error}",
     "不是有效的 JSON：{error}": "Not valid JSON: {error}",
-    "內容不是 JSON 物件。": "The content is not a JSON object.",
-    "缺少格式版本（version）。": "The format version (version) is missing.",
-    "格式版本是 {version!r}，這個程式只認得 {expected}。": (
-        "The format version is {version!r}; this program only reads {expected}."
+    "內容不是 JSON 物件": "The content is not a JSON object",
+    "缺少格式版本（version）": "The format version (version) is missing",
+    "格式版本是 {version!r}，這個程式只認得 {expected}": (
+        "The format version is {version!r}; this program only reads {expected}"
     ),
-    "缺少 primer_sets 清單。": "The primer_sets list is missing.",
+    "缺少 primer_sets 清單": "The primer_sets list is missing",
     "整個檔案無法使用：{reason}": "The whole file cannot be used: {reason}",
-    "不是 JSON 物件。": "Not a JSON object.",
+    "不是 JSON 物件": "Not a JSON object",
     "缺少欄位或不是文字：{fields}": "Missing or non-text fields: {fields}",
-    "與內建組合同名。": "Same name as a built-in set.",
-    "名稱與前面的組合重複。": "Same name as an earlier set.",
+    "與內建組合同名": "Same name as a built-in set",
+    "名稱與前面的組合重複": "Same name as an earlier set",
     "自訂 Primer 檔 {path} 有一筆沒有載入：{problem}": (
         "An entry in the custom primer file {path} was not loaded: {problem}"
     ),
@@ -72,26 +72,24 @@ NGS: dict[str, str] = {
     "資料庫資料夾的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到：\n{directory}\n請把資料庫資料夾搬到只有英文與數字的路徑，再重新選擇。": "The path of the database folder contains Chinese or other non-English characters, which BLAST cannot read on Windows:\n{directory}\nMove the database folder to a path with only English letters and digits, then select it again.",
     "輸出資料夾有檔案被占用": "files in the output folder are in use",
     "樣本數": "Number of samples",
-    "品質截尾門檻": "Quality truncation threshold",
-    "最短長度": "Minimum length",
-    "Identity 門檻 (%)": "Identity threshold (%)",
+    "Identity 門檻（%）": "Identity threshold (%)",
     "資料庫": "Database",
-    "中文名對照表 (ref)": "Chinese name table (ref)",
+    "中文名對照表（ref）": "Chinese name table (ref)",
     "未設定": "Not set",
     # 樣本配對
     "資料夾內沒有序列檔（支援的副檔名：{suffixes}）。": (
         "No sequence files in the folder (supported extensions: {suffixes})."
     ),
-    "{name}：檔名中找不到 R1 / R2（或結尾的 _1 / _2）": (
+    "{name}：檔名中找不到 R1／R2（或結尾的 _1／_2）": (
         "{name}: no R1 / R2 (or trailing _1 / _2) found in the file name"
     ),
     "{name}：與 {other} 重複": "{name}: duplicates {other}",
     "{name}：找不到對應的 {missing} 檔": "{name}: matching {missing} file not found",
-    "{name}：R1 / R2 標記之前沒有樣本名稱": "{name}: no sample name before the R1 / R2 marker",
+    "{name}：R1／R2 標記之前沒有樣本名稱": "{name}: no sample name before the R1 / R2 marker",
     "有多組檔案的樣本名稱都是「{name}」，輸出會互相覆蓋": (
         'Several file sets have the sample name "{name}"; their outputs would overwrite each other'
     ),
-    "以下檔案無法配成 R1 / R2，請修正檔名或移出樣本資料夾後再分析：\n\n{problems}": (
+    "以下檔案無法配成 R1／R2，請修正檔名或移出樣本資料夾後再分析：\n\n{problems}": (
         "These files cannot be paired as R1 / R2. "
         "Fix the file names or move them out of the samples folder, then analyze again:\n\n"
         "{problems}"
@@ -154,11 +152,11 @@ NGS: dict[str, str] = {
     (
         "輸出資料夾不可用，請改選其他資料夾\n"
         "輸出資料夾與樣本資料夾相同，或樣本位於會被清除的子資料夾內。"
-        "分析開始時會清除輸出資料夾內的流程子資料夾：{path}"
+        "分析開始時會清除輸出資料夾內的步驟資料夾（A 到 I）：{path}"
     ): (
         "Output folder not usable. Pick another one\n"
         "The output folder is the same as the samples folder, or the samples are inside a "
-        "subfolder that would be cleared. The pipeline subfolders in the output folder are "
+        "subfolder that would be cleared. The step folders (A to I) in the output folder are "
         "cleared when the analysis starts: {path}"
     ),
     "輸出資料夾不可與樣本資料夾相同，請改選其他資料夾：{path}": (
@@ -174,7 +172,7 @@ NGS: dict[str, str] = {
     "修剪 primer 與低品質端": "Trimming primers and low-quality ends",
     # 對照表工具
     "讀不到對照表的產生日期：{path} ({error})": (
-        "Cannot read the generation date of the reference table: {path} ({error})"
+        "Cannot read the generation date of the Chinese name table: {path} ({error})"
     ),
     "無法建立補充表 {path}：{error}": "Cannot create the supplement table {path}: {error}",
     # BLAST 資料庫預讀

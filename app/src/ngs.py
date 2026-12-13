@@ -377,7 +377,7 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
     for file in files:
         parts = _split_mate(file)
         if parts is None:
-            problems.append(tr("{name}：檔名中找不到 R1 / R2（或結尾的 _1 / _2）", name=file.name))
+            problems.append(tr("{name}：檔名中找不到 R1／R2（或結尾的 _1／_2）", name=file.name))
             continue
         prefix, mate, rest = parts
         mates = groups.setdefault((prefix, rest), {})
@@ -396,7 +396,7 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
             continue
         name = prefix.rstrip("._- ")
         if not name:
-            problems.append(tr("{name}：R1 / R2 標記之前沒有樣本名稱", name=mates["1"].name))
+            problems.append(tr("{name}：R1／R2 標記之前沒有樣本名稱", name=mates["1"].name))
             continue
         samples.append(Sample(name=name, r1=mates["1"], r2=mates["2"]))
 
@@ -407,7 +407,7 @@ def pair_samples(files: Sequence[Path]) -> list[Sample]:
     if problems:
         raise SamplePairingError(
             tr(
-                "以下檔案無法配成 R1 / R2，請修正檔名或移出樣本資料夾後再分析：\n\n{problems}",
+                "以下檔案無法配成 R1／R2，請修正檔名或移出樣本資料夾後再分析：\n\n{problems}",
                 problems="\n".join(problems),
             ),
             problems,
@@ -628,7 +628,7 @@ def has_taxdb(database_dir: Path) -> bool:
 
 
 def find_previous_outputs(outputs_dir: Path) -> list[str]:
-    """輸出資料夾內已存在的流程子資料夾名稱 (依流程順序); 開始分析時這些會被清除"""
+    """輸出資料夾內已存在的步驟資料夾名稱 (依流程順序); 開始分析時這些會被清除"""
     return [name for name in OUTPUT_FOLDERS if (outputs_dir / name).exists()]
 
 
@@ -1383,7 +1383,7 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
             tr(
                 "輸出資料夾不可用，請改選其他資料夾\n"
                 "輸出資料夾與樣本資料夾相同，或樣本位於會被清除的子資料夾內。"
-                "分析開始時會清除輸出資料夾內的流程子資料夾：{path}",
+                "分析開始時會清除輸出資料夾內的步驟資料夾（A 到 I）：{path}",
                 path=outputs_dir,
             ),
         )
@@ -1442,11 +1442,11 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
             tr("Primer 組合"): display_name(config.primer_set),
             tr("正向 Primer（5'→3'）"): config.primer_set.forward,
             tr("反向 Primer（5'→3'）"): config.primer_set.reverse,
-            tr("品質截尾門檻"): config.quality_threshold,
-            tr("最短長度"): config.length_threshold,
-            tr("Identity 門檻 (%)"): IDENTITY_THRESHOLD,
+            tr("品質門檻"): config.quality_threshold,
+            tr("長度門檻"): config.length_threshold,
+            tr("Identity 門檻（%）"): IDENTITY_THRESHOLD,
             tr("資料庫"): f"{database_name} ({database_dir})",
-            tr("中文名對照表 (ref)"): config.ref_path or tr("未設定"),
+            tr("中文名對照表（ref）"): config.ref_path or tr("未設定"),
         },
     )
 

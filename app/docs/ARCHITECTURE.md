@@ -27,7 +27,7 @@
 | `app/scripts/` | 不在介面裡的工具：更新對照表、建庫、截圖、資料夾轉換 |
 | `app/static/` | 圖示、標誌、蝦虎圖 |
 | `app/dependencies/` | 外部工具清單 `tools.toml`；執行檔啟動時下載，不進 git |
-| `app/logs/` | log、介面記錄、對照表更新的快取；不進 git |
+| `app/logs/` | log、介面紀錄、對照表更新的快取；不進 git |
 | `app/videos/` | 示範影片的原始檔（HyperFrames 的 HTML、共用樣板、文稿 `storyboards.md`）；截圖、MP4、`node_modules` 不進 git，製作方式寫在文稿開頭 |
 
 不進 git 的還有 `ref/custom_ref.xlsx` 與 `db-12S/`、`db-CO1/`。

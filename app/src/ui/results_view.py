@@ -1635,7 +1635,7 @@ class ResultsView(QWidget):
             tr("{total} 個樣本", total=report.total),
             tuple((STATUS_STYLE[status].dot, text) for status, text, n in counts if n > 0),
         )
-        reason = tr("修剪後無序列，或 BLAST 無比對結果")
+        reason = tr("修剪後沒有序列，或 BLAST 沒有比對結果")
         outcomes = tuple(
             SampleOutcome(name, SampleStatus.EMPTY, reason) for name in report.unmatched
         )
@@ -1677,7 +1677,7 @@ class ResultsView(QWidget):
             return reason + tr(
                 "完成的步驟（{first}–{last}）結果還在輸出資料夾。", first=done[0], last=done[1]
             )
-        return reason + tr("原因在下方原文，完整過程在 Log。")
+        return reason + tr("下方是原始錯誤訊息，完整過程在 Log。")
 
     def _fit_error_box(self) -> None:
         """原文框高度: 依行數 (3 到 8 行); 只有最長的一行比框寬時才多留一條橫向捲軸的高

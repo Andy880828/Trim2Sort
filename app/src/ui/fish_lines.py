@@ -111,7 +111,9 @@ UNREVIEWED_LINES: dict[str, str] = {
     "db-half-1": N_("還缺幾格，填完我才能檢查。"),
     "db-ready-1": N_("檢查都過了。看過「將要做什麼」再開始。"),
     "db-ready-2": N_("我不會默默略過對不上的序列，有就全部列出來。"),
-    "db-unmapped-1": N_("有 {n} 條序列對不到 taxid，請展開「有自己定序的序列」補上對照表。"),
+    "db-unmapped-1": N_(
+        "有 {n} 條序列對不到 taxid，請展開「有自己定序的序列（沒有 accession）」，在序列對照表補上。"
+    ),
     "dbm-blank-1": N_("合併要兩個以上的資料庫，名稱不能和來源重複。"),
     "dbm-ready-1": N_("會先複製再產生別名檔，要複製多少寫在下面。"),
     "db-1-1": N_("在 accession2taxid 裡找每條序列的 taxid，檔案很大，要一陣子。"),
@@ -122,7 +124,7 @@ UNREVIEWED_LINES: dict[str, str] = {
     "dbm-2-1": N_("別名檔只是一份清單，把幾個資料庫串成一個。"),
     "db-done-1": N_("建好了，資料庫共 {n} 條序列。"),
     "dbm-done-1": N_("併好了。到 NGS 頁選這個資料夾就看得到。"),
-    "db-cancelled-1": N_("已停止，這次產生的檔案都清掉了。"),
+    "db-cancelled-1": N_("已取消，這次產生的檔案都清掉了。"),
 }
 LINES.update(UNREVIEWED_LINES)
 # 尚未經使用者審過的句子編號 (含較早加入的 form-error-1); 審過後從這裡拿掉

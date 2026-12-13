@@ -4,7 +4,7 @@ Developer tool: build the main window in a given state and save a screenshot.
 
 用法: uv run python scripts/ui_preview.py --lang en --size 900x540 --state banners --out shots
 --help 會列出全部狀態。狀態寫在 STATES 對照表, 新增畫面狀態時加一列即可。
-介面記錄 (ui_state) 指到暫存檔, 不會動到 logs/ui_state.json。
+介面紀錄 (ui_state) 指到暫存檔, 不會動到 logs/ui_state.json。
 分析頁的狀態用暫存資料夾裡的假檔案與直接設定頁面元件來擺 (不呼叫 prepare_*_run、不開始分析、不預讀資料庫);
 結果分頁的狀態直接把假的報告交給頁面 (deliver_report), 和真的分析結束走同一條路。
 
@@ -243,7 +243,7 @@ def _ngs_preflight_error(window: MainWindow) -> None:
             tr(
                 "輸出資料夾不可用，請改選其他資料夾\n"
                 "輸出資料夾與樣本資料夾相同，或樣本位於會被清除的子資料夾內。"
-                "分析開始時會清除輸出資料夾內的流程子資料夾：{path}",
+                "分析開始時會清除輸出資料夾內的步驟資料夾（A 到 I）：{path}",
                 path=SHOWN_PATHS["outputs"],
             ),
         )
@@ -507,7 +507,7 @@ def _ngs_report_of(kind: str) -> AnalysisReport:
         mixed = [_ok(r, LONG_SUFFIX, zh_names=False) for r in rows[:5]]
         mixed += [_ok(r, OTHER_BATCH, zh_names=False) for r in rows[5:]]  # 沒有對照表: 只有學名
         return _ngs_report(
-            mixed, warnings=(tr("沒有設定中文名對照表 (ref)，這次不會產生含中文名的版本"),)
+            mixed, warnings=(tr("沒有設定中文名對照表（ref），這次不會產生含中文名的版本"),)
         )
     assert kind == "all-failed", kind
     return _ngs_report([_failed(r[0]) for r in rows[:4]])

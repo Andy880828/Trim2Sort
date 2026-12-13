@@ -37,7 +37,7 @@ Debian／Ubuntu：`sudo apt install git curl libegl1 libgl1 libxkbcommon0 libfon
 ### 跑第一次分析
 
 1. 側邊欄確認是「NGS 分析」；要跑 Sanger 就按「切換到 Sanger」。
-2. 依序填好三個步驟：資料庫、樣本資料夾、輸出資料夾（沒有 BLAST 資料庫時見「建立 BLAST 資料庫」）。
+2. 依序填好三個步驟：資料庫、樣本資料夾、輸出資料夾（沒有 BLAST 資料庫時見「建立資料庫」）。
 3. 底部出現「可以開始」後，按「開始分析」。
 
 結束後會自動切到「結果」分頁。欄位有問題時，原因寫在該欄位下方。
@@ -117,7 +117,7 @@ Primer、品質門檻、長度門檻與工具路徑在「分析設定」的「�
 
 ### 準備資料庫
 
-Sanger 的資料庫固定放在啟動檔所在的資料夾底下（不是 `app/` 裡），第一次使用前放好即可：
+Sanger 的資料庫固定放在 Trim2Sort 資料夾底下（不是 `app/` 裡），第一次使用前放好即可：
 
 | 選單名稱 | Primer 組合 | 資料庫位置 |
 | --- | --- | --- |
@@ -141,11 +141,11 @@ Primer 組合與 NGS 的內建組合是同一份定義，選資料庫就決定�
 - 檔名是「月.日_N=樣本數」：`12.12_N=24.xlsx` 與含中文名的 `12.12_N=24_zh.xlsx`。
 - 同一天、同樣本數再跑一次，檔名會加上時間，不會蓋掉前一次。版本與參數記在同名的 `12.12_N=24_versions.txt`。
 - 樣本編號取自 ab1 檔名，去掉 `_Primer-Added`；每個樣本取最佳的一筆比對。
-- 修剪後沒有剩下序列、或沒有比對結果的樣本，列在表格最前面，只有編號。
+- 修剪後沒有序列，或 BLAST 沒有比對結果的樣本，列在表格最前面，只有編號。
 
 ## 資料庫
 
-NGS 與 Sanger 都要用 BLAST 資料庫。每個人需要的序列不同，所以程式不替你下載或挑選，只負責檢查你準備好的檔案、再建庫或合併。
+NGS 與 Sanger 都要用 BLAST 資料庫。序列因研究而異，程式不下載也不挑選，只檢查準備好的檔案，再建庫或合併。
 側邊欄按「資料庫」（`Ctrl+3`），頁面上方切換「建立資料庫」與「合併資料庫」。每一格下面有一行說明，建庫與合併開始前都會先列出「將要做什麼」。
 
 ### 建立資料庫
@@ -154,41 +154,41 @@ NGS 與 Sanger 都要用 BLAST 資料庫。每個人需要的序列不同，所�
 
 | 項目 | 是什麼 | 去哪裡拿 |
 | --- | --- | --- |
-| 序列 FASTA | 要建庫的序列；標頭以 accession 開頭 | NCBI Nucleotide 搜尋後下載 FASTA（見「序列 FASTA 怎麼取得」）；有自己定序的序列也可以放進去（見「自己加序列」） |
+| 序列 FASTA | 要建庫的序列；標頭以 accession 開頭 | NCBI Nucleotide 搜尋後下載 FASTA（見「序列 FASTA 怎麼取得」）；有自己定序的序列也可以放進去（見「自己定序的序列」） |
 | `accession2taxid` | accession 對應 taxid 的表，用來查每條序列的物種 | NCBI FTP `pub/taxonomy/accession2taxid/` 的 `nucl_gb.accession2taxid.gz`（2 GB 以上，不用解壓縮） |
 | `taxdb` | taxid 轉成學名 | NCBI FTP `blast/db/` 的 `taxdb.tar.gz`（不用解壓縮） |
 
 步驟：
 
-1. 選好 FASTA、`accession2taxid`、`taxdb`，填資料庫名稱（英數字、底線、連字號，開頭是英數字）與輸出資料夾。輸出資料夾與 FASTA 的路徑不可以有中文。
+1. 選好 FASTA、`accession2taxid`、`taxdb`，填資料庫名稱（英文字母、數字、底線、連字號，開頭要是英文字母或數字，最長 60 字）與輸出資料夾。輸出資料夾與 FASTA 的路徑不可以有中文。
 2. 欄位下方會顯示檢查結果；有錯的欄位會標紅並寫出原因，不能開始。
 3. 檢查通過後，下方的「將要做什麼」列出序列數、各來源的 taxid 數、要讀的檔案與磁碟空間。確認後按「開始建庫」。
 4. 輸出資料夾已有同名資料庫時，開始前會問是否覆蓋。
 5. 完成後結果頁列出序列數、taxid 數與紀錄檔，可以直接開啟輸出資料夾。取消或失敗不會留下半成品。
 
-每條序列都必須對得到 taxid。對不到的會全部列出並拒絕建庫，不會默默略過。
+每條序列都必須對得到 taxid。對不到的會全部列出並拒絕建庫，不會略過。
 
 ### 序列 FASTA 怎麼取得
 
-程式不替你挑序列。常見的做法是到 NCBI Nucleotide 用進階查詢，依目標基因與類群找出要的序列再下載。例如要建「硬骨魚的 12S」，可以在搜尋框輸入：
+程式不挑序列。常見的做法是到 NCBI Nucleotide 用進階查詢，依目標基因與類群找出要的序列再下載。例如要建「硬骨魚的 12S」，可以在搜尋框輸入：
 
 ```text
 12S[Title] AND Actinopterygii[Organism]
 ```
 
-這只是範例：基因與類群請依自己的研究調整。2026-12-13 用 NCBI E-utilities 實際查過，這個式子語法正確，回傳 32,674 筆。
-`Actinopterygii` 是 NCBI Taxonomy 的「ray-finned fishes」（taxid 7898）。NCBI 沒有以 Osteichthyes 為學名的類群，但 `Osteichthyes[Organism]` 也能查，會一併包含肺魚與腔棘魚（同一天回傳 32,693 筆）。
+這只是範例，基因與類群請依自己的研究調整。
+`Actinopterygii` 是 NCBI Taxonomy 的「ray-finned fishes」（taxid 7898）；改用 `Osteichthyes[Organism]` 也查得到，但會多含肺魚與腔棘魚。
 
 下載：搜尋結果頁按右上角的 Send to，選 Complete Record、File，格式選 FASTA，再按 Create File。存下來的檔案就是「序列 FASTA」；標頭以 accession 開頭，不用改。
 
-### 自己加序列
+### 自己定序的序列
 
 FASTA 裡可以放自己定序的序列，標頭用自己取的編號，例如 `>MyLab1`。這類序列沒有 accession，程式查不到物種，要另給「序列對照表」指定 taxid。
-這一格預設收起來，在「序列與物種對照」按「有自己定序的序列（沒有 accession）」展開；對照表欄位有值、有錯誤、或建庫時發現有序列對不到 taxid，會自動展開。
+這一格預設收起來，在「序列與物種對照」按「有自己定序的序列（沒有 accession）」展開；序列對照表欄位有值、有錯誤、或建庫時發現有序列對不到 taxid，會自動展開。
 
-- 兩欄，依序是序列編號（FASTA 標頭 `>` 後的第一段）與 taxid，格式 CSV、TSV 或 xlsx。第一列如果是標題會被略過，畫面上會說明。
-- 對照表只收 taxid，不收學名。到 [NCBI Taxonomy](https://www.ncbi.nlm.nih.gov/taxonomy) 用學名查物種的 taxid；程式會用 `taxdb` 反查學名，列在欄位下方的「確認學名」讓你核對有沒有填錯。
-- 對照表裡 taxdb 查不到的 taxid、重複的編號、FASTA 裡沒有的編號，都會被擋下並列出。
+- 兩欄，依序是序列編號（FASTA 標頭 `>` 後、第一個空白前的部分）與 taxid，格式 CSV、TSV 或 xlsx。第一列如果是標題會被略過，畫面上會說明。
+- 序列對照表只收 taxid，不收學名。到 [NCBI Taxonomy](https://www.ncbi.nlm.nih.gov/taxonomy) 用學名查物種的 taxid；程式會用 `taxdb` 反查學名，列在欄位下方的「確認學名」，供核對。
+- 序列對照表裡 taxdb 查不到的 taxid、重複的編號、FASTA 裡沒有的編號，都會被擋下並列出。
 - 序列全是自己定序的，`accession2taxid` 可以不填；其餘情況（FASTA 裡有 accession 開頭的序列）一定要選。
 
 ### 範例檔
@@ -201,7 +201,7 @@ FASTA 裡可以放自己定序的序列，標頭用自己取的編號，例如 `
 | `example.accession2taxid` | accession2taxid | 從 NCBI 的 `nucl_gb.accession2taxid` 節錄出那 6 個 accession，格式相同（四欄、含標題列） |
 | `example_seq_table.tsv` | 序列對照表 | `MyLab1`、`MyLab2` 的 taxid |
 
-序列全部取自 NCBI 的公開紀錄（GenBank `AY081063.1`、`AY081069.1`、`AY081070.1`、`AY081071.1`、`AY081074.1`、`AY081075.1`、`AY081076.1`、`AY081079.1`）。`MyLab1` 是 `AY081063.1`（Sparisoma viride，taxid 59666）、`MyLab2` 是 `AY081076.1`（Leptoscarus vaigiensis，taxid 2913886），只是借來示範，不是真的自有序列。
+序列全部取自 NCBI 的公開紀錄（GenBank `AY081063.1`、`AY081069.1`、`AY081070.1`、`AY081071.1`、`AY081074.1`、`AY081075.1`、`AY081076.1`、`AY081079.1`）。`MyLab1` 是 `AY081063.1`（Sparisoma viride，taxid 59666）、`MyLab2` 是 `AY081076.1`（Leptoscarus vaigiensis，taxid 2913886），只是借來示範，不是真的自己定序的序列。
 
 用範例檔試建一次：
 
@@ -247,7 +247,7 @@ FASTA 裡可以放自己定序的序列，標頭用自己取的編號，例如 `
 
 ### 結果的學名是 `N/A`
 
-資料庫沒有這條序列的物種資訊：資料庫資料夾缺 taxdb 檔，或建庫時查不到物種（見「建立 BLAST 資料庫」）。
+資料庫沒有這條序列的物種資訊：資料庫資料夾缺 taxdb 檔，或建庫時查不到物種（見「建立資料庫」）。
 
 ### 視窗上方出現「程式不是最新版本」或「工具檢查失敗」
 
@@ -260,7 +260,7 @@ FASTA 裡可以放自己定序的序列，標頭用自己取的編號，例如 `
 
 流程沒有出錯，但這個樣本在某一步之後沒有剩下序列，原因寫在該列，例如：
 
-- 修剪後沒有 read：找不到 Primer，丟棄數量記在 log。到「參數」確認 Primer 組合。
+- 修剪後沒有 read：找不到 Primer，丟棄數量記在 log 檔。到「參數」確認 Primer 組合。
 - 沒有任何序列的長度達到門檻，或沒有任何 read 對合併成功。
 - 沒有任何 ZOTU：沒有序列重複出現達 8 次（讀數太少）。
 
@@ -291,7 +291,7 @@ FASTA 裡可以放自己定序的序列，標頭用自己取的編號，例如 `
 ### 介面可以換成英文嗎？
 
 可以。點側邊欄右下角的地球圖示，選「English」。選擇會被記住，已填的欄位會保留。
-視窗、對話框、`versions.txt`、黑色視窗與 log 都會換成英文；本說明不翻譯，啟動檔自己印的狀態訊息固定是英文。
+視窗、對話框、`versions.txt`、黑色視窗與 log 檔都會換成英文；本說明不翻譯，啟動檔自己印的狀態訊息固定是英文。
 
 ## 參考
 
@@ -315,7 +315,7 @@ FASTA 裡可以放自己定序的序列，標頭用自己取的編號，例如 `
 
 | 步驟 | 內容 | 工具 | 輸出資料夾 |
 | --- | --- | --- | --- |
-| A · Primer | 移除 Primer；找不到 Primer 或修剪後沒有序列的讀序丟棄（數量記在 log） | cutadapt | `A_primer_trimming` |
+| A · Primer | 移除 Primer；找不到 Primer 或修剪後沒有序列的讀序丟棄（數量記在 log 檔） | cutadapt | `A_primer_trimming` |
 | B · 合併 | 合併配對的正向與反向讀序 | VSEARCH | `B_merged` |
 | C · 品質 | 從第一個品質等於或低於門檻（預設 20）的位置截斷 | VSEARCH | `C_quality` |
 | D · 長度 | 保留長度達門檻（預設 150 bp）的序列 | VSEARCH | `D_length` |
@@ -432,7 +432,7 @@ uv run --group ref python scripts/update_ref.py --old 實驗室原表.xlsx
 ```
 
 - `--group ref` 會另外安裝讀 FishBase 用的 pyarrow（約 28 MB）。一般啟動用不到，所以不在預設相依裡；沒裝時腳本會說明怎麼裝。
-- 以 `--old` 指定的表為基礎（預設是 `ref/` 裡最新的一份），另存 `ref/ref_<今天日期>.xlsx`，下次分析就會使用。結束時印出摘要。
+- 以 `--old` 指定的舊表為基礎（預設是 `ref/` 裡最新的一份），另存 `ref/ref_<今天日期>.xlsx`，下次分析就會使用。結束時印出摘要。
 - 資料留在 `app/logs/ref_update/`，重跑只補缺的。加 `--offline` 只用已下載的資料；離線時快取沒有的學名或科不查詢，摘要寫出筆數。
 
 | 來源 | 取得方式 | 第一次約需 |

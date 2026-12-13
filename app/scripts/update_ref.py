@@ -1,9 +1,9 @@
-"""中文名對照表 (ref) 更新腳本
+"""中文名對照表（ref） 更新腳本
 
 Rebuild the Chinese-name reference table (ref) from the sources the lab chose (2026-12-13).
 
 為什麼需要更新: 學名、歸屬的科與中文名會隨分類修訂而過時, 而 BLAST 資料庫回傳的是 NCBI 的名稱。
-這支腳本由維護者定期執行 (建議一年一次), 以指定的基礎表 (--old) 產生新版, 另存成新檔。
+這支腳本由維護者定期執行 (建議一年一次), 以指定的舊表 (--old) 產生新版, 另存成新檔。
 
 各欄的來源順序 (使用者 2026-12-13 指定, 不可自行更動; 每條規則在 tests/test_update_ref.py 有正反例):
     R1 有效名 (Valid_name): ECoF → FishBase → WoRMS → 保留原值 (列入 review.csv)
@@ -14,7 +14,7 @@ Rebuild the Chinese-name reference table (ref) from the sources the lab chose (2
     R5 物種中文名: 魚類名錄 → 異名取有效名在名錄的值 → 舊表 → TaiCOL → 空白
     R6 用字更正: CN_CHAR_FIXES (「鳚」→「䲁」、簡體與日文字形) 與 CN_VALUE_FIXES (逐筆指定的錯字)
     R7 棲地與分布: 舊表有值的不動; 空白的填入 ECoF 有效物種紀錄的值
-    R8 列: 基礎表全部保留; 新增 TaiCOL 有效名與同模異名、魚類名錄的物種、NCBI 異名
+    R8 列: 舊表全部保留; 新增 TaiCOL 有效名與同模異名、魚類名錄的物種、NCBI 異名
     輸出前由 audit_output 守門 (屬表與物種表的科一致、一科一個中文名、沒有「鳚」等), 不過就不寫檔。
 
 資料來源 (只連這些網域):
@@ -27,7 +27,7 @@ Rebuild the Chinese-name reference table (ref) from the sources the lab chose (2
     - NCBI Taxonomy taxdump (ftp.ncbi.nlm.nih.gov): 屬表的範圍、各物種的異名 (BLAST 回傳的是 NCBI 的名稱)
 
 用法 / Usage (讀 FishBase 需要 pyarrow, 在非預設的 dependency group「ref」):
-    uv run --group ref python scripts/update_ref.py --old 基礎表.xlsx --output 新表.xlsx
+    uv run --group ref python scripts/update_ref.py --old 舊表.xlsx --output 新表.xlsx
     uv run --group ref python scripts/update_ref.py --offline     # 只用 --work-dir 內的快取, 不連網
 
 下載的資料會留在 --work-dir 當快取; 連網執行時超過 CACHE_MAX_AGE_DAYS 天的快取會重新取得。
@@ -397,8 +397,8 @@ FAMILY_CN_STAT_KEYS = {
 
 # summary.txt 的各行: (統計鍵, 說明); 順序即輸出順序
 SUMMARY_LINES = (
-    ("old_rows", N_("基礎表列數：{count}")),
-    ("kept_rows", N_("輸出的基礎表列（全部保留，正規化後重複者除外）：{count}")),
+    ("old_rows", N_("舊表列數：{count}")),
+    ("kept_rows", N_("輸出的舊表列（全部保留，正規化後重複者除外）：{count}")),
     ("dup_dropped", N_("學名正規化後重複而捨棄的列：{count}")),
     ("name_normalized", N_("學名經過正規化的列：{count}")),
     ("whitespace_fixed", N_("科／有效名去除前後空白或括號註記：{count}")),
@@ -452,7 +452,7 @@ SUMMARY_LINES = (
 
 # --- ECoF 的實情 (summary 與 about 都要寫; 不可讓讀的人以為全表都對過 ECoF) ---
 ECOF_COVERAGE = N_(
-    "ECoF：表內 {total} 個二名法學名中，有快取的 {covered} 個（{dates} 取得）。"
+    "ECoF：表內 {total} 個二名法學名中，已查到 {covered} 個（{dates} 取得）。"
     "2026-12-13 依 ECoF 的速率規定查到第 1,035 個名稱時被封鎖（403），之後不再查詢。"
 )
 ECOF_NOT_FETCHED = N_("這次沒有查詢 ECoF，只用既有快取。")
@@ -505,7 +505,7 @@ ABOUT_FIXES = N_(
 )
 ABOUT_HABITAT = N_("舊表有值的不動；空白的填入 ECoF 有效物種紀錄的值（棲地 {h} 列、分布 {d} 列）。")
 ABOUT_ROWS = N_(
-    "基礎表 {kept} 列全部保留；新增 TaiCOL 有效名 {a} 列、TaiCOL 同模異名 {b} 列（{taicol}）、"
+    "舊表 {kept} 列全部保留；新增 TaiCOL 有效名 {a} 列、TaiCOL 同模異名 {b} 列（{taicol}）、"
     "魚類名錄 {c} 列、NCBI 異名 {d} 列（{ncbi}）。"
 )
 ABOUT_LICENSE = N_(
@@ -1375,14 +1375,14 @@ def merge_reference(
     sources: Sources,
     old_genus: Iterable[Mapping[str, str]] = (),
 ) -> MergeResult:
-    """依 R1-R8 把基礎表與各來源合併成新表 (純函式: 不讀檔、不連網; 規則見檔頭與各函式)
+    """依 R1-R8 把舊表與各來源合併成新表 (純函式: 不讀檔、不連網; 規則見檔頭與各函式)
 
     Args:
-        old_rows: 基礎表的列 (欄名見 REF_COLUMNS, 值都是字串, 空白為 "")。
+        old_rows: 舊表的列 (欄名見 REF_COLUMNS, 值都是字串, 空白為 "")。
         sources: 各來源的資料與查詢函式。
-        old_genus: 基礎表的 genus 工作表 (Genus、Family、Family_cn; 實驗室原表沒有)。只用在 R4 第 2 步:
+        old_genus: 舊表的 genus 工作表 (Genus、Family、Family_cn; 實驗室原表沒有)。只用在 R4 第 2 步:
             只出現在屬表的科 (例: 物種都改歸別科的 Characidae) 也要找得到舊的科中文名,
-            否則以輸出為基礎表重跑時, 這些科的中文名會消失。
+            否則以輸出為舊表重跑時, 這些科的中文名會消失。
     """
     stats: Counter[str] = Counter()
     changes: list[Change] = []
@@ -1421,7 +1421,7 @@ def merge_reference(
     decide_species_cn(rows, sources, fixer, changes, review, stats)
 
     # 4. NCBI 的異名 (BLAST 回傳的是 NCBI 的名稱); 對得上的列的科用 R2 的暫定結果
-    #    (與最後的 R2 同一條路徑: 第 1、2 步 → 暫定屬表 → 原值; 否則以輸出為基礎表重跑時結果會不同)
+    #    (與最後的 R2 同一條路徑: 第 1、2 步 → 暫定屬表 → 原值; 否則以輸出為舊表重跑時結果會不同)
     fishbase_genera = sources.fishbase.genera if sources.fishbase else {}
     draft_mode = choose_family_mode((row["Scientific_name"] for row in rows), ecof)
     draft_primary = {name: primary_family(v, draft_mode) for name, v in verdicts.items()}
@@ -3193,7 +3193,7 @@ def write_workbook(
 
 
 def read_old_genus(path: Path) -> list[dict[str, str]]:
-    """讀基礎表的 genus 工作表 (沒有這個工作表或欄位不齊時是空清單; 實驗室原表就沒有)"""
+    """讀舊表的 genus 工作表 (沒有這個工作表或欄位不齊時是空清單; 實驗室原表就沒有)"""
     sheets = pd.read_excel(
         path, sheet_name=None, dtype=str, keep_default_na=False, engine="openpyxl"
     )
@@ -3207,7 +3207,7 @@ def read_old_genus(path: Path) -> list[dict[str, str]]:
 
 
 def read_old_table(path: Path) -> list[dict[str, str]]:
-    """讀基礎表的第一個工作表; 欄位必須與 REF_COLUMNS 一致"""
+    """讀舊表的第一個工作表; 欄位必須與 REF_COLUMNS 一致"""
     frame = pd.read_excel(path, sheet_name=0, dtype=str, keep_default_na=False, engine="openpyxl")
     missing = [c for c in REF_COLUMNS if c not in frame.columns]
     if missing:
@@ -3233,7 +3233,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         )
     )
     parser.add_argument(
-        "--old", help=tr("基礎表路徑（預設：ref/ 中最新的 ref_*.xlsx；建議用實驗室原表）")
+        "--old", help=tr("舊表路徑（預設：ref/ 中最新的 ref_*.xlsx；建議用實驗室原表）")
     )
     parser.add_argument("--output", help=tr("新對照表路徑（預設：ref/ref_<今天日期>.xlsx）"))
     parser.add_argument(

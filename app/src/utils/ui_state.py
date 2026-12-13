@@ -41,19 +41,19 @@ def _read_all() -> dict[str, object]:
     except FileNotFoundError:
         return {}
     except OSError as e:
-        logger.warning(tr("讀不到介面記錄 {path}，以空白開始：{error}", path=STATE_FILE, error=e))
+        logger.warning(tr("讀不到介面紀錄 {path}，以空白開始：{error}", path=STATE_FILE, error=e))
         return {}
     try:
         data = json.loads(text)
     except ValueError as e:
         logger.warning(
-            tr("介面記錄 {path} 不是有效的 JSON，以空白開始：{error}", path=STATE_FILE, error=e)
+            tr("介面紀錄 {path} 不是有效的 JSON，以空白開始：{error}", path=STATE_FILE, error=e)
         )
         return {}
     if not isinstance(data, dict):
         logger.warning(
             tr(
-                "介面記錄 {path} 的內容不是物件 ({type_name})，以空白開始",
+                "介面紀錄 {path} 的內容不是物件 ({type_name})，以空白開始",
                 path=STATE_FILE,
                 type_name=type(data).__name__,
             )
@@ -71,7 +71,7 @@ def load_state(
     """
     stored = _read_all().get(section, {})
     if not isinstance(stored, dict):
-        logger.warning(tr("介面記錄的 {section!r} 不是物件，略過", section=section))
+        logger.warning(tr("介面紀錄的 {section!r} 不是物件，略過", section=section))
         return {}
 
     result: dict[str, str] = {}
@@ -82,7 +82,7 @@ def load_state(
         if not isinstance(value, str) or not value:
             logger.warning(
                 tr(
-                    "介面記錄的 {section}.{key} 不是非空字串 ({value!r})，略過",
+                    "介面紀錄的 {section}.{key} 不是非空字串 ({value!r})，略過",
                     section=section,
                     key=key,
                     value=value,
@@ -92,7 +92,7 @@ def load_state(
         if key in folder_keys and not Path(value).is_dir():
             logger.info(
                 tr(
-                    "介面記錄的 {section}.{key} 資料夾已不存在，不填回去：{value}",
+                    "介面紀錄的 {section}.{key} 資料夾已不存在，不填回去：{value}",
                     section=section,
                     key=key,
                     value=value,
@@ -122,7 +122,7 @@ def _write_all(data: Mapping[str, object]) -> None:
         temp_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(temp_file, STATE_FILE)
     except OSError as e:
-        logger.warning(tr("無法儲存介面記錄 {path}：{error}", path=STATE_FILE, error=e))
+        logger.warning(tr("無法儲存介面紀錄 {path}：{error}", path=STATE_FILE, error=e))
 
 
 def load_language() -> str:
@@ -169,7 +169,7 @@ def load_window() -> dict[str, int] | None:
     for key in WINDOW_FIELDS:
         value = stored.get(key)
         if not isinstance(value, int) or isinstance(value, bool):
-            logger.warning(tr("介面記錄的視窗位置不完整或型別不對，略過：{value!r}", value=stored))
+            logger.warning(tr("介面紀錄的視窗位置不完整或型別不對，略過：{value!r}", value=stored))
             return None
         result[key] = value
     return result

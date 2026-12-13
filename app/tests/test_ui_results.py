@@ -1090,7 +1090,7 @@ def test_sanger_lists_only_the_unmatched_samples(make: Factory, tmp_path: Path) 
     assert [t for _d, t in view.summary.parts] == ["有比對結果 8", "沒有結果 2"]
     assert rows(view) == ["A03_F", "B12_R"]
     assert rows(view, COL_STATUS) == ["沒有結果", "沒有結果"]
-    assert rows(view, COL_REASON) == ["修剪後無序列，或 BLAST 無比對結果"] * 2
+    assert rows(view, COL_REASON) == ["修剪後沒有序列，或 BLAST 沒有比對結果"] * 2
     assert view.body.currentWidget() is view.panel
     assert view.sample_count() == 10
     assert view.suffix_value.isHidden()  # Sanger 不省略名稱
@@ -1135,7 +1135,7 @@ def test_flow_error_panel_has_a_plain_sentence_and_the_finished_steps(
     view.show_error("some strange failure", "C · 品質控制")
     assert view.error_sentence.text() == "完成的步驟（A–B）結果還在輸出資料夾。"
     view.show_error("some strange failure", "A · 修剪 Primers")  # 第一步就停: 沒有完成的步驟可說
-    assert view.error_sentence.text() == "原因在下方原文，完整過程在 Log。"
+    assert view.error_sentence.text() == "下方是原始錯誤訊息，完整過程在 Log。"
     view.show_error("[Errno 28] No space left on device", None)
     assert view.error_sentence.text().startswith("磁碟空間不足。")
 

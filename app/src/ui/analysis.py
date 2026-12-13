@@ -1474,7 +1474,7 @@ class AnalysisPage(AnalysisPageBase):
             self._outputs_reason = self._folder_error_text()
             feedback = Feedback(FeedbackKind.ERROR, self._outputs_reason)
         elif self._same_folder(text):
-            self._outputs_reason = tr("輸出資料夾不能是樣本資料夾")
+            self._outputs_reason = tr("輸出資料夾不可與樣本資料夾相同")
             feedback = Feedback(FeedbackKind.ERROR, self._outputs_reason)
         else:
             feedback = self.outputs_note(Path(text), self._samples_count)

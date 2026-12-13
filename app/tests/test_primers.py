@@ -101,13 +101,13 @@ def test_bad_entries_are_reported_one_by_one_and_good_ones_load(custom_primers_f
     assert [s.name for s in loaded.sets] == ["Good"]
     assert loaded.problems == (
         "「Bad base」：反向 Primer 含有非 IUPAC 鹼基代碼：X",
-        "「mifish-u」：與內建組合同名。",
-        "「good」：名稱與前面的組合重複。",
+        "「mifish-u」：與內建組合同名",
+        "「good」：名稱與前面的組合重複",
         "「No reverse」：缺少欄位或不是文字：reverse",
-        "第 6 筆：名稱不可空白。",
-        "「" + "X" * (NAME_MAX + 1) + "」：名稱最多 40 個字。",
-        "第 8 筆：不是 JSON 物件。",
-        "「Empty」：正向 Primer 不可空白。",
+        "第 6 筆：名稱不可空白",
+        "「" + "X" * (NAME_MAX + 1) + "」：名稱最多 40 個字",
+        "第 8 筆：不是 JSON 物件",
+        "「Empty」：正向 Primer 不可空白",
     )
 
 

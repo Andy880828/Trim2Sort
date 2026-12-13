@@ -95,7 +95,7 @@ class SangerPage(AnalysisPage):
     # --- 樣本與輸出 ---
 
     def samples_hint(self) -> str:
-        return tr("放 ab1 檔")
+        return tr(".ab1 檔")
 
     def scan_samples(self, folder: Path) -> SampleScan:
         try:

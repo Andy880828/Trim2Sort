@@ -139,7 +139,7 @@ CARDS: dict[str, HelpEntry] = {
     "sanger-samples": HelpEntry(
         N_("樣本與資料庫"),
         N_(
-            "選資料庫同時決定使用的 Primer 組合；資料庫固定放在啟動檔所在資料夾底下，缺少時開始前會說明。"
+            "選資料庫同時決定使用的 Primer 組合；資料庫固定放在 Trim2Sort 資料夾底下，缺少時開始前會說明。"
             "樣本資料夾放 .ab1 檔，樣本編號取自檔名（去掉 _Primer-Added），編號重複就不能開始。"
         ),
         (MIFISH_PAPER,),
@@ -189,7 +189,7 @@ CARDS: dict[str, HelpEntry] = {
     "db-own-sequences": HelpEntry(
         N_("自己定序的序列"),
         N_(
-            "這類序列沒有 accession，查不到 taxid，要用序列對照表指定：兩欄，序列編號（FASTA 標頭 > 後的第一段）與 taxid。"
+            "這類序列沒有 accession，查不到 taxid，要用序列對照表指定：兩欄，序列編號（FASTA 標頭 > 後、第一個空白前的部分）與 taxid。"
             "taxid 到 NCBI Taxonomy 用學名查；填好後，學名會列在「確認學名」，請逐筆核對。"
         ),
         (NCBI_TAXONOMY,),
@@ -203,10 +203,10 @@ CARDS: dict[str, HelpEntry] = {
         (BLASTDB_FTP,),
     ),
     "db-output": HelpEntry(
-        N_("名稱與輸出位置"),
+        N_("名稱與輸出資料夾"),
         N_(
-            "資料庫名稱會顯示在 NGS 頁的資料庫選單，只能用英數字、底線與連字號，開頭要是英數字，最長 60 字。"
-            "輸出資料夾放建好的資料庫與紀錄檔；它和 FASTA 的路徑都不能有中文等非英文字元。"
+            "資料庫名稱會顯示在 NGS 頁的資料庫選單，只能用英文字母、數字、底線與連字號，開頭要是英文字母或數字，最長 60 字。"
+            "輸出資料夾放建好的資料庫與紀錄檔；它和 FASTA 的路徑都不可有中文等非英文字元。"
             "已有同名資料庫時，開始前會問是否覆蓋。"
         ),
     ),
@@ -228,7 +228,7 @@ CARDS: dict[str, HelpEntry] = {
     "db-build-flow": HelpEntry(
         N_("建庫的四個步驟"),
         N_(
-            "1 · 對應 taxid：從 accession2taxid 只取出 FASTA 用得到的 accession，寫成 makeblastdb 的對照表。\n"
+            "1 · 對應 taxid：從 accession2taxid 只取出 FASTA 用得到的 accession，寫成 makeblastdb 的 taxid 對照表。\n"
             "2 · 整理標頭：標頭含多個 accession（以分號連接）時，改用其中一個當 ID。\n"
             "3 · 建庫：makeblastdb 建立資料庫。\n"
             "4 · 安裝：把資料庫與 taxdb 放進輸出資料夾。"

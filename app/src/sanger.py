@@ -219,7 +219,7 @@ class SangerReport:
             )
             lines.append(
                 tr(
-                    "● 沒有結果（修剪後沒有剩下序列，或 BLAST 沒有比對）：{shown}{more}",
+                    "● 沒有結果（修剪後沒有序列，或 BLAST 沒有比對結果）：{shown}{more}",
                     shown=shown,
                     more=more,
                 )
@@ -268,7 +268,7 @@ def check_sanger_database(database: SangerDatabase) -> Path:
     if not any((db_dir / f"{database.name}{ext}").is_file() for ext in (".nal", ".ndb", ".nsq")):
         raise SangerInputError(
             tr(
-                "找不到資料庫 {name}。\nSanger 分析的資料庫需放在專案資料夾下的 {folder}：\n{path}",
+                "找不到資料庫 {name}。\nSanger 分析的資料庫要放在 Trim2Sort 資料夾下的 {folder}：\n{path}",
                 name=database.name,
                 folder=database.folder,
                 path=db_dir,
@@ -529,7 +529,7 @@ def prepare_sanger_run(request: SangerRequest) -> SangerRun:
             tr("反向 Primer（5'→3'）"): database.primer_set.reverse,
             tr("品質修剪門檻"): SANGER_QUALITY_CUTOFF,
             tr("資料庫"): f"{database.name} ({db_dir})",
-            tr("中文名對照表 (ref)"): ref_path or tr("未設定"),
+            tr("中文名對照表（ref）"): ref_path or tr("未設定"),
         },
     )
     return SangerRun(

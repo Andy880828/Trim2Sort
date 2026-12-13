@@ -74,7 +74,7 @@ def parse_args() -> argparse.Namespace:
 
     Parse command line arguments.
     """
-    parser = argparse.ArgumentParser(description=tr("建置含 taxid 的 BLAST 核酸資料庫"))
+    parser = argparse.ArgumentParser(description=tr("建立含 taxid 的 BLAST 核酸資料庫"))
     parser.add_argument("--fasta", help=tr("序列 FASTA 檔案路徑"))
     parser.add_argument(
         "--accession2taxid", help=tr("nucl_gb.accession2taxid.gz 路徑（或所在資料夾）")
@@ -116,7 +116,7 @@ def main() -> int:
         allow_overwrite=True,
         allow_unmapped=True,
     )
-    logger.info(tr("開始建置 BLAST 核酸資料庫"))
+    logger.info(tr("開始建立 BLAST 核酸資料庫"))
     logger.info(tr("序列 FASTA：{path}", path=request.fasta))
     logger.info(tr("輸出資料夾：{path}", path=request.output_dir))
 
@@ -132,7 +132,7 @@ def main() -> int:
         return 1
     logger.info(
         tr(
-            "BLAST 核酸資料庫建置流程完成：{count} 條序列，輸出 {path}",
+            "BLAST 核酸資料庫建立完成：{count} 條序列，輸出 {path}",
             count=result.sequences,
             path=result.output_dir,
         )

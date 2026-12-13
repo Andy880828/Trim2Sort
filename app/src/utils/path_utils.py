@@ -186,7 +186,7 @@ def find_latest_ref_file() -> str:
         logger.info(tr("找到最新的 ref 檔案：{path}", path=ref_files[0][0]))
         return str(ref_files[0][0])
 
-    logger.warning(tr("未找到任何 ref 檔案"))
+    logger.warning(tr("找不到任何 ref 檔案"))
     return ""
 
 

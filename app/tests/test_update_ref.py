@@ -470,7 +470,7 @@ def test_family_cn_order_is_fishdb_then_old_table_then_taicol_and_never_invented
 
 
 def test_old_family_cn_also_comes_from_the_base_tables_genus_sheet() -> None:
-    """只出現在屬表的科: 以輸出為基礎表重跑時, 中文名要從基礎表的 genus 工作表找得到"""
+    """只出現在屬表的科: 以輸出為舊表重跑時, 中文名要從舊表的 genus 工作表找得到"""
     sources = ur.Sources(ncbi_genera=[{"Genus": "Aa", "Family": "Aidae"}])
     old_genus = [{"Genus": "Aa", "Family": "Aidae", "Family_cn": "甲科"}]
     with_sheet = ur.merge_reference([], sources, old_genus=old_genus)
@@ -667,7 +667,7 @@ def test_taicol_rows_are_still_added_but_their_values_go_through_the_rules() -> 
 
 
 def test_merging_the_output_again_changes_nothing() -> None:
-    """以輸出為基礎表重跑, 輸出逐格相同 (含屬表)"""
+    """以輸出為舊表重跑, 輸出逐格相同 (含屬表)"""
     sources = {
         "lookup": synonym_lookup(),
         "fishdb": fishdb_of(("New name", "新名魚", "Fbidae", "新科")),

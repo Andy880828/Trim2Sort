@@ -46,7 +46,7 @@ def normalize_sequence(label: str, text: str) -> str:
     """
     seq = "".join(text.split()).upper()
     if not seq:
-        raise ValueError(tr("{label} 不可空白。", label=tr(label)))
+        raise ValueError(tr("{label} 不可空白", label=tr(label)))
     invalid = sorted(set(seq) - IUPAC_BASES)
     if invalid:
         raise ValueError(
@@ -104,11 +104,11 @@ def check_name(name: str) -> str:
     """
     stripped = name.strip()
     if not stripped:
-        raise ValueError(tr("名稱不可空白。"))
+        raise ValueError(tr("名稱不可空白"))
     if any(unicodedata.category(char) == "Cc" for char in stripped):
-        raise ValueError(tr("名稱不可含換行等控制字元。"))
+        raise ValueError(tr("名稱不可含換行等控制字元"))
     if len(stripped) > NAME_MAX:
-        raise ValueError(tr("名稱最多 {limit} 個字。", limit=NAME_MAX))
+        raise ValueError(tr("名稱最多 {limit} 個字", limit=NAME_MAX))
     return stripped
 
 
@@ -186,22 +186,22 @@ def load_custom_primers(path: Path | None = None) -> CustomPrimers:
     except ValueError as e:
         return _whole_file_problem(path, tr("不是有效的 JSON：{error}", error=e))
     if not isinstance(data, dict):
-        return _whole_file_problem(path, tr("內容不是 JSON 物件。"))
+        return _whole_file_problem(path, tr("內容不是 JSON 物件"))
     version = data.get("version")
     if "version" not in data:
-        return _whole_file_problem(path, tr("缺少格式版本（version）。"))
+        return _whole_file_problem(path, tr("缺少格式版本（version）"))
     if version != FILE_VERSION:
         return _whole_file_problem(
             path,
             tr(
-                "格式版本是 {version!r}，這個程式只認得 {expected}。",
+                "格式版本是 {version!r}，這個程式只認得 {expected}",
                 version=version,
                 expected=FILE_VERSION,
             ),
         )
     entries = data.get("primer_sets")
     if not isinstance(entries, list):
-        return _whole_file_problem(path, tr("缺少 primer_sets 清單。"))
+        return _whole_file_problem(path, tr("缺少 primer_sets 清單"))
 
     sets: list[PrimerSet] = []
     problems: list[str] = []
@@ -231,15 +231,15 @@ def _whole_file_problem(path: Path, reason: str) -> CustomPrimers:
 
 def _parse_entry(raw: object, taken: set[str]) -> PrimerSet:
     if not isinstance(raw, dict):
-        raise ValueError(tr("不是 JSON 物件。"))
+        raise ValueError(tr("不是 JSON 物件"))
     missing = [key for key in ("name", "forward", "reverse") if not isinstance(raw.get(key), str)]
     if missing:
         raise ValueError(tr("缺少欄位或不是文字：{fields}", fields=join_items(missing)))
     name = check_name(raw["name"])
     if find_builtin(name) is not None:
-        raise ValueError(tr("與內建組合同名。"))
+        raise ValueError(tr("與內建組合同名"))
     if name_key(name) in taken:
-        raise ValueError(tr("名稱與前面的組合重複。"))
+        raise ValueError(tr("名稱與前面的組合重複"))
     forward = normalize_sequence(FORWARD_LABEL, raw["forward"])
     reverse = normalize_sequence(REVERSE_LABEL, raw["reverse"])
     return PrimerSet(name, forward, reverse)

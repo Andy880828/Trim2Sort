@@ -21,7 +21,7 @@ PAGES: dict[str, str] = {
     "{file} · {status}": "{file} · {status}",
     "{status} · {extra}": "{status} · {extra}",
     "樣本資料夾": "Samples folder",
-    "先選資料庫資料夾": "Choose the database folder first",
+    "先選資料庫資料夾": "Select the database folder first",
     "選擇資料庫資料夾": "Select the database folder",
     "選擇樣本資料夾": "Select the samples folder",
     "選擇輸出資料夾": "Select the output folder",
@@ -39,7 +39,7 @@ PAGES: dict[str, str] = {
         "Previous results will be deleted when the analysis starts"
     ),
     "資料夾是空的": "Folder is empty",
-    "輸出資料夾不能是樣本資料夾": "The output folder cannot be the samples folder",
+    "輸出資料夾不可與樣本資料夾相同": "The output folder cannot be the samples folder",
     "{count} 個樣本編號重複": "{count} duplicated sample IDs",
     "資料夾內沒有 .ab1 檔": "No .ab1 files in the folder",
     "檔案": "File",
@@ -67,19 +67,19 @@ PAGES: dict[str, str] = {
     "已取消": "Cancelled",
     "停在 {step} · {elapsed}": "Stopped at {step} · {elapsed}",
     "BLAST 資料庫預讀失敗（不影響分析）：{name}": (
-        "BLAST database warm-up failed (the analysis is not affected): {name}"
+        "BLAST database preload failed (the analysis is not affected): {name}"
     ),
     "還缺：{items}": "Missing: {items}",
     "可以開始": "Ready",
     "{count} 個樣本 {arrow} {name}": "{count} samples {arrow} {name}",
     "{items}有問題": "Problem with {items}",
-    "資料夾裡要有 BLAST 資料庫（.nal 或 .ndb）": "The folder needs a BLAST database (.nal or .ndb)",
-    "放成對的 R1、R2 FASTQ": "Paired R1 and R2 FASTQ files",
-    "放 ab1 檔": "Put .ab1 files here",
+    "含 BLAST 資料庫（.nal 或 .ndb）": "Contains a BLAST database (.nal or .ndb)",
+    "成對的 R1、R2 FASTQ": "Paired R1 and R2 FASTQ files",
+    ".ab1 檔": ".ab1 files",
     "建議用新的空資料夾": "A new, empty folder is best",
     "樣本名稱共同後綴 {suffix}": "Common sample name suffix {suffix}",
-    "取不到實體記憶體大小，照常預讀資料庫：{name}": "Physical memory size unavailable; warming the database as usual: {name}",
-    "資料庫 {name} 共 {size:.1f} GB，超過實體記憶體 {memory:.1f} GB 的 {percent}%，略過預讀": "Database {name} is {size:.1f} GB, over {percent}% of the {memory:.1f} GB of physical memory; skipping the warm-up",
+    "取不到實體記憶體大小，照常預讀資料庫：{name}": "Physical memory size unavailable; preloading the database as usual: {name}",
+    "資料庫 {name} 共 {size:.1f} GB，超過實體記憶體 {memory:.1f} GB 的 {percent}%，略過預讀": "Database {name} is {size:.1f} GB, over {percent}% of the {memory:.1f} GB of physical memory; skipping the preload",
     "無法開始：{reason}": "Cannot start: {reason}",
     "上一個分析停止中": "The previous analysis is stopping",
     "取消中…": "Cancelling…",
@@ -97,20 +97,20 @@ PAGES: dict[str, str] = {
         "Enter both primers 5'→3', as ordered or published; the program handles the reverse "
         "complement. Degenerate bases (e.g. R, Y, N) are allowed."
     ),
-    "不可與內建組合同名。": "Cannot use the name of a built-in set.",
+    "不可與內建組合同名": "Cannot use the name of a built-in set",
     "會取代既有的「{name}」": 'Will replace the existing "{name}"',
-    "已儲存「{name}」。": 'Saved "{name}".',
-    "已儲存「{name}」；原檔有問題，已備份為 {file}。": (
-        'Saved "{name}". The old file had problems and was backed up as {file}.'
+    "已儲存「{name}」": 'Saved "{name}"',
+    "已儲存「{name}」；原檔有問題，已備份為 {file}": (
+        'Saved "{name}"; the old file had problems and was backed up as {file}'
     ),
-    "已刪除「{name}」；要復原，按「儲存」。": 'Deleted "{name}". To undo, press Save.',
+    "已刪除「{name}」；要復原，按「儲存」": 'Deleted "{name}"; to undo, press Save',
     "無法儲存自訂 Primer：{error}": "Cannot save the custom primers: {error}",
     "自訂 Primer 檔有問題，以下沒有載入（檔案保留原狀）：": (
         "The custom primer file has problems. Not loaded (the file is left as is):"
     ),
-    "· 另有 {count} 筆，詳見 log": "· {count} more; see the log",
-    "上次用的「{name}」找不到，已改用 {fallback}。": (
-        'The last used set "{name}" was not found; using {fallback} instead.'
+    "· 另有 {count} 筆，詳見 Log": "· {count} more; see the Log",
+    "上次用的「{name}」找不到，已改用 {fallback}": (
+        'The last used set "{name}" was not found; using {fallback} instead'
     ),
     "找不到上次的組合，改用 {name}": "Last set not found; using {name}",
     "從第一個品質等於或低於此值的鹼基起截斷": "Truncate at the first base at or below this quality",
@@ -127,13 +127,13 @@ PAGES: dict[str, str] = {
     "有自己定序的序列（沒有 accession）": "I have my own sequences (no accession)",
     "自己定序的序列": "Your own sequences",
     "範例檔": "Examples",
-    "自己定序的序列沒有 accession，程式查不到物種，要在對照表指定。\n對照表有兩欄：序列編號（FASTA 標頭「>」後的第一段）與 taxid；taxid 到 NCBI Taxonomy 用學名查。\n填好後會列出 taxdb 反查的學名，請核對。序列全是自己定序的，上面的 accession2taxid 可不選。": (
-        "Your own sequences have no accession, so the app cannot find their species. Give them in the sequence table.\n"
+    "自己定序的序列沒有 accession，查不到物種，要用序列對照表指定。\n表有兩欄：序列編號（FASTA 標頭 > 後、第一個空白前的部分）、taxid；taxid 到 NCBI Taxonomy 用學名查。\n填好後會列出 taxdb 反查的學名，請核對。序列全是自己定序的，accession2taxid 可不選。": (
+        "Your own sequences have no accession, so their species cannot be found. Give them in the sequence table.\n"
         "The table has two columns: the sequence ID (the first word after > in the FASTA header) and the taxid. Find a taxid on NCBI Taxonomy by scientific name.\n"
-        "Once filled in, the species names from taxdb are listed for you to check. If every sequence is your own, accession2taxid above can stay empty."
+        "Once filled in, the species names from taxdb are listed for you to check. If every sequence is your own, accession2taxid can stay empty."
     ),
     "物種資訊": "Species names",
-    "名稱與輸出位置": "Name and output",
+    "名稱與輸出資料夾": "Name and output folder",
     "要合併的資料庫": "Databases to merge",
     "選擇序列 FASTA": "Select sequence FASTA",
     "選擇 accession2taxid": "Select accession2taxid",
@@ -142,7 +142,6 @@ PAGES: dict[str, str] = {
     "選擇資料庫檔案": "Select a database file",
     "序列檔": "Sequence files",
     "對應檔": "Mapping files",
-    "對照表": "Tables",
     "壓縮檔": "Archives",
     "BLAST 資料庫": "BLAST databases",
     "對應 taxid": "Map taxid",
@@ -163,7 +162,7 @@ PAGES: dict[str, str] = {
     "依 accession 查出 taxid；NCBI FTP 下載": "Finds each taxid from the accession; download from NCBI FTP",
     "兩欄：序列編號、taxid（CSV、TSV 或 xlsx）": "Two columns: sequence ID, taxid (CSV, TSV or xlsx)",
     "taxid 轉學名；NCBI BLAST FTP 下載": "Taxid to species name; download from NCBI BLAST FTP",
-    "英數與 _ -；NGS 頁選單的顯示名稱": "Letters, digits, _ and -; shown in the NGS page menu",
+    "英文字母、數字、_ 與 -；NGS 頁選單的顯示名稱": "Letters, digits, _ and -; shown in the NGS page menu",
     "放建好的資料庫；路徑不可有中文": "Where the database goes; the path cannot contain Chinese",
     "選 .nal 或 .ndb 檔，或只有一個資料庫的資料夾": "Pick a .nal or .ndb file, or a folder with one database",
     "不可和來源同名；NGS 頁顯示「(Combined) 名稱」": 'Must differ from the sources; the NGS page shows "(Combined) name"',
@@ -174,9 +173,9 @@ PAGES: dict[str, str] = {
     "資料庫檢查發生未預期的錯誤": "Unexpected error while checking the database",
     "{count} 條序列": "{count} sequences",
     "將讀取 {name}（{size}）": "Will read {name} ({size})",
-    "不需要：序列都由對照表指定": "Not needed: the table covers every sequence",
+    "不需要：序列都由序列對照表指定": "Not needed: the sequence table covers every sequence",
     "第 1 列（{header}）視為標題列，已略過": "Row 1 ({header}) is treated as a header and skipped",
-    "{count} 條序列由對照表指定": "{count} sequences set by the table",
+    "{count} 條序列由序列對照表指定": "{count} sequences set by the sequence table",
     "確認學名": "Check names",
     "已有同名資料庫，開始時會問是否覆蓋": "A database with this name exists; you will be asked before it is overwritten",
     "序列編號": "Sequence ID",
@@ -191,7 +190,7 @@ PAGES: dict[str, str] = {
     "序列": "Sequences",
     "{count} 條": "{count}",
     "taxid 來源": "Taxid source",
-    "對照表 {table} 條 · accession2taxid {accession} 條": "Table {table} · accession2taxid {accession}",
+    "序列對照表 {table} 條 · accession2taxid {accession} 條": "Sequence table {table} · accession2taxid {accession}",
     "accession2taxid {accession} 條": "accession2taxid {accession}",
     "多重 accession 標頭": "Multi-accession headers",
     "{count} 條（只留一個，另寫報告）": "{count} (one kept; reported separately)",

@@ -561,7 +561,7 @@ class SettingsDialog(QDialog):
         except ValueError as error:
             return str(error), False
         if find_builtin(name) is not None:
-            return tr("不可與內建組合同名。"), False
+            return tr("不可與內建組合同名"), False
         other = self._other_custom(name)
         if other is not None:
             return tr("會取代既有的「{name}」", name=other.name), True
@@ -618,10 +618,10 @@ class SettingsDialog(QDialog):
             self._draft = ("", "", "")
         backup = self._last_backup
         self._message = (
-            (tr("已儲存「{name}」。", name=name), "meta")
+            (tr("已儲存「{name}」", name=name), "meta")
             if backup is None
             else (
-                tr("已儲存「{name}」；原檔有問題，已備份為 {file}。", name=name, file=backup.name),
+                tr("已儲存「{name}」；原檔有問題，已備份為 {file}", name=name, file=backup.name),
                 "warning",
             )
         )
@@ -640,7 +640,7 @@ class SettingsDialog(QDialog):
         if not self._write([s for s in self._custom if s is not entry]):
             return
         self._draft = (entry.name, entry.forward, entry.reverse)  # 欄位留著: 按「儲存」就復原
-        self._message = (tr("已刪除「{name}」；要復原，按「儲存」。", name=entry.name), "meta")
+        self._message = (tr("已刪除「{name}」；要復原，按「儲存」", name=entry.name), "meta")
         self._rebuild_combo(None)
         self._validate_live()
 
@@ -665,7 +665,7 @@ class SettingsDialog(QDialog):
         lines += [tr("· {problem}", problem=p) for p in store.problems[:MAX_PROBLEM_LINES]]
         extra = len(store.problems) - MAX_PROBLEM_LINES
         if extra > 0:
-            lines.append(tr("· 另有 {count} 筆，詳見 log", count=extra))
+            lines.append(tr("· 另有 {count} 筆，詳見 Log", count=extra))
         return "\n".join(lines)
 
     def message_text(self) -> str:
