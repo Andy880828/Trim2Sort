@@ -403,7 +403,7 @@ def start_fake(
 
 def test_empty_page_lists_everything_missing(ngs: NgsPage) -> None:
     assert ngs.action.mode is BarMode.BLOCKED
-    assert ngs.action.status_text == "還缺：資料庫、樣本資料夾、輸出資料夾"
+    assert ngs.action.status_text == "還缺：BLAST 資料庫、樣本資料夾、輸出資料夾"
     assert not ngs.action.start_button.isEnabled()
     assert not ngs.tabs()[1].enabled
     assert ngs.say().line_id == "blank-1"
@@ -464,7 +464,7 @@ def test_database_feedback(ngs: NgsPage, tmp_path: Path) -> None:
     # 完整的資料庫: 回報找到幾個
     ngs.fill(database_dir=str(make_database(tmp_path / "db3")))
     assert ngs.database_row.feedback.kind is FeedbackKind.OK
-    assert ngs.database_row.feedback_text == "找到 2 個資料庫"
+    assert ngs.database_row.feedback_text == "找到 2 個 BLAST 資料庫"
     # 資料夾不存在
     ngs.fill(database_dir=str(tmp_path / "nope"))
     assert ngs.database_row.feedback_text == "資料夾不存在，請重新選擇"
@@ -1653,7 +1653,7 @@ def test_run_summary_lists_four_rows_normally(
     run = FakeRun()
     start_fake(ngs, monkeypatch, run)
     items = dict(ngs.run_summary.items)
-    assert items["資料庫"] == "(Combined) 12S_fish_v3"
+    assert items["BLAST 資料庫"] == "(Combined) 12S_fish_v3"
     assert items["樣本"] == "samples · 1 個"
     assert items["輸出"] == "out_1203"
     assert items["參數"] == "MiFish-U · Q20 · ≥150 bp"
@@ -2461,3 +2461,20 @@ def test_every_preview_state_is_consistent_and_untruncated(
         "沒掃到足夠的畫面：檢查可能沒有真的在量"
     )
     assert json.loads(lines["PROBLEMS"]) == []
+
+
+def test_chinese_database_folder_is_refused_when_it_is_entered(
+    ngs: NgsPage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows 上 BLAST 讀不到中文路徑的資料庫: 選好資料夾就說明, 不必等其他欄位或開始; 改成英文路徑後消失"""
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
+    chinese = make_database(tmp_path / "資料庫")
+    ngs.fill(database_dir=str(chinese))  # 只填這一欄
+    row = ngs.database_row
+    assert row.feedback.kind is FeedbackKind.ERROR
+    assert "中文" in row.feedback_text
+    assert not ngs.is_ready()
+    assert ngs.block_reasons()  # 開始鈕的理由
+    ngs.fill(database_dir=str(make_database(tmp_path / "db_ascii")))
+    assert row.feedback.kind is FeedbackKind.OK
+    assert not ngs.block_reasons()

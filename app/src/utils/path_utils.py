@@ -62,6 +62,31 @@ def blast_can_read(database_dir: Path) -> bool:
     return not is_windows() or os.path.abspath(database_dir).isascii()
 
 
+def blast_path_problem(path: Path, what: str) -> tuple[str, str] | None:
+    """BLAST 工具讀不到的路徑 → (標題, 說明), 讀得到回傳 None; 所有「路徑不可有中文」的檢查都經過這裡
+
+    前端 (欄位送出時即時顯示) 與後端 (prepare_* 開始前的檢查) 呼叫同一個函式, 所以判斷與文字不會分岔。
+    判斷是 blast_can_read (Windows 才擋)。what 是已翻譯的欄位名稱 (例如「輸出資料夾」), 說明的第一行
+    不含路徑 (欄位下方只放得下一行), 路徑放第二行。
+
+    哪些路徑要檢查 (Windows 實測, BLAST+ 2.17.0): BLAST 要「開啟資料庫」的資料夾 —— blastn 讀的資料庫資料夾、
+    makeblastdb 的輸出資料夾 (暫存與成品都在那裡)、blastdb_aliastool 的輸出資料夾。
+    不必檢查: 建庫的 FASTA (makeblastdb -in 讀中文路徑正常)、合併的來源資料夾 (用 Python 複製到輸出資料夾,
+    別名檔只用檔名指到複製後的檔案)、查詢檔與輸出檔。
+    """
+    if blast_can_read(path):
+        return None
+    return (
+        tr("路徑含非英文字元"),
+        tr(
+            "{what}的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到。\n"
+            "請改用只有英文與數字的路徑：{path}",
+            what=what,
+            path=path,
+        ),
+    )
+
+
 def get_launcher_name() -> str:
     """目前平台的啟動檔名稱 (Windows 是 .bat、macOS 是 .command、Linux 是 .sh); 未知平台用 .sh"""
     return _LAUNCHERS.get(get_platform_key().split("-", 1)[0], _LAUNCHERS["linux"])

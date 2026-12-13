@@ -251,7 +251,7 @@ CORE: dict[str, str] = {
         "{count} sequence headers contain multiple accessions (joined by ;); "
         "one accession will be used as the ID when building the database"
     ),
-    "=== 步驟 3：建立資料庫 ===": "=== Step 3: Building the database ===",
+    "=== 步驟 3：建立 BLAST 資料庫 ===": "=== Step 3: Build the BLAST database ===",
     "執行命令：{command}": "Running command: {command}",
     "執行目錄：{path}": "Working directory: {path}",
     "第二層解壓縮完成：{path}": "Second-level extraction complete: {path}",

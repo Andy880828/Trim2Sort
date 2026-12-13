@@ -43,7 +43,7 @@ from src.utils.excel_utils import (
 from src.utils.i18n import N_, join_items, tr
 from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
-    blast_can_read,
+    blast_path_problem,
     find_latest_ref_file,
     get_user_ref_path,
     is_windows,
@@ -1408,24 +1408,16 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
     if not any((database_dir / f"{database_name}{ext}").is_file() for ext in (".nal", ".ndb")):
         raise fail(
             "database",
-            tr("找不到資料庫"),
+            tr("找不到 BLAST 資料庫"),
             tr(
-                "在資料庫資料夾中找不到 {name}：\n{directory}\n請重新選擇資料庫。",
+                "在 BLAST 資料庫資料夾中找不到 {name}：\n{directory}\n請重新選擇資料庫。",
                 name=database_name,
                 directory=database_dir,
             ),
         )
-    if not blast_can_read(database_dir):
+    if problem := blast_path_problem(database_dir, tr("BLAST 資料庫資料夾")):
         # 不擋的話要跑到 H 步驟 (BLAST) 才失敗, 前面幾分鐘白做, 錯誤訊息還是亂碼
-        raise fail(
-            "database",
-            tr("資料庫路徑不可用"),
-            tr(
-                "資料庫資料夾的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到：\n{directory}\n"
-                "請把資料庫資料夾搬到只有英文與數字的路徑，再重新選擇。",
-                directory=database_dir,
-            ),
-        )
+        raise fail("database", *problem)
 
     try:
         folders = prepare_output_folders(outputs_dir)
@@ -1445,7 +1437,7 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
             tr("品質門檻"): config.quality_threshold,
             tr("長度門檻"): config.length_threshold,
             tr("Identity 門檻（%）"): IDENTITY_THRESHOLD,
-            tr("資料庫"): f"{database_name} ({database_dir})",
+            tr("BLAST 資料庫"): f"{database_name} ({database_dir})",
             tr("中文名對照表（ref）"): config.ref_path or tr("未設定"),
         },
     )

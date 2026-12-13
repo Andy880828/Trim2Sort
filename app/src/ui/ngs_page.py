@@ -45,6 +45,7 @@ from src.ui.analysis import (
     SampleScan,
     StepInfo,
     StepRow,
+    path_problem_feedback,
 )
 from src.ui.fish_lines import Mood, Say, line_text
 from src.ui.page_base import Shell
@@ -59,6 +60,7 @@ from src.ui.settings_dialog import (
 from src.utils import ui_state
 from src.utils.i18n import N_, tr
 from src.utils.logger_utils import get_logger
+from src.utils.path_utils import blast_path_problem
 from src.utils.tools import find_tool
 
 logger = get_logger(__name__)
@@ -152,12 +154,12 @@ class NgsPage(AnalysisPage):
     # --- 資料庫列 ---
 
     def build_database_row(self) -> StepRow:
-        row = StepRow(1, tr("資料庫資料夾"))
+        row = StepRow(1, tr("BLAST 資料庫資料夾"))
         assert row.path_field is not None
         row.path_field.setPlaceholderText(tr("尚未選擇"))
         self._preferred_selector = ""
         self.choice_row = StepRow(
-            None, tr("使用的資料庫"), kind="drop", placeholder=tr("先選資料庫資料夾")
+            None, tr("使用的 BLAST 資料庫"), kind="drop", placeholder=tr("先選 BLAST 資料庫資料夾")
         )
         assert self.choice_row.dropdown is not None
         self.db_combo = self.choice_row.dropdown
@@ -174,7 +176,7 @@ class NgsPage(AnalysisPage):
         self.choice_row.set_state(BadgeState.DONE if self.db_combo.isEnabled() else BadgeState.TODO)
 
     def _browse_database(self) -> None:
-        chosen = self.database_row.browse_folder(tr("選擇資料庫資料夾"))
+        chosen = self.database_row.browse_folder(tr("選擇 BLAST 資料庫資料夾"))
         if chosen and self.database_row.path_field:
             self.database_row.path_field.set_path(chosen)
             self.on_database_changed()
@@ -208,6 +210,9 @@ class NgsPage(AnalysisPage):
         if text and not Path(text).is_dir():
             self._database_reason = tr("資料夾不存在，請重新選擇")
             feedback = Feedback(FeedbackKind.ERROR, self._database_reason)
+        elif found := blast_path_problem(Path(text), tr("BLAST 資料庫資料夾")) if text else None:
+            feedback = path_problem_feedback(found)
+            self._database_reason = feedback.text
         elif text:
             try:
                 names = sorted(scan_databases(Path(text)))
@@ -225,7 +230,7 @@ class NgsPage(AnalysisPage):
                     )
                 else:
                     feedback = Feedback(
-                        FeedbackKind.OK, tr("找到 {count} 個資料庫", count=len(names))
+                        FeedbackKind.OK, tr("找到 {count} 個 BLAST 資料庫", count=len(names))
                     )
         combo.blockSignals(True)
         combo.set_items(names, names.index(wanted) if wanted in names else (0 if names else -1))
@@ -305,11 +310,11 @@ class NgsPage(AnalysisPage):
         worth = should_warm(size, memory)
         gib = 1024**3
         if memory is None:
-            logger.info(tr("取不到實體記憶體大小，照常預讀資料庫：{name}", name=name))
+            logger.info(tr("取不到實體記憶體大小，照常預讀 BLAST 資料庫：{name}", name=name))
         elif not worth:
             logger.info(
                 tr(
-                    "資料庫 {name} 共 {size:.1f} GB，超過實體記憶體 {memory:.1f} GB 的 {percent}%，略過預讀",
+                    "BLAST 資料庫 {name} 共 {size:.1f} GB，超過實體記憶體 {memory:.1f} GB 的 {percent}%，略過預讀",
                     name=name,
                     size=size / gib,
                     memory=memory / gib,
@@ -554,7 +559,7 @@ class NgsPage(AnalysisPage):
         sample_name = Path(samples.path()).name
         count = len(cast("NGSRun", self._run).samples) if self._run is not None else 0
         items = [
-            (tr("資料庫"), self.db_combo.currentText()),
+            (tr("BLAST 資料庫"), self.db_combo.currentText()),
             (tr("樣本"), tr("{name} · {count} 個", name=sample_name, count=count)),
             (tr("輸出"), self._output_name()),
             (tr("參數"), self.summary_text()),

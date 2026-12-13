@@ -38,6 +38,7 @@ from src.ngs import TAXDB_FILES, _alias_members
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
 from src.utils.i18n import join_items, tr
 from src.utils.logger_utils import get_logger
+from src.utils.path_utils import blast_path_problem
 from src.utils.subprocess_utils import describe_error, run_command
 from src.utils.tools import (
     ToolStatus,
@@ -140,10 +141,6 @@ def _list_message(header: str, items: Collection[str]) -> str:
     if len(items) > MESSAGE_LIST_LIMIT:
         shown.append(tr("  …另有 {count} 條", count=len(items) - MESSAGE_LIST_LIMIT))
     return "\n".join([header, *shown])
-
-
-def _is_ascii_path(path: Path) -> bool:
-    return str(path).isascii()
 
 
 def _mtime_text(path: Path) -> str:
@@ -919,7 +916,7 @@ class _BuildJob:
             logger.exception(tr("建庫過程中發生錯誤"))
             raise DatabaseJobError(
                 tr(
-                    "建庫失敗（步驟：{step}）\n輸入：FASTA {fasta}，資料庫名稱 {title}，輸出資料夾 {output}\n"
+                    "建庫失敗（步驟：{step}）\n輸入：FASTA {fasta}，BLAST 資料庫名稱 {title}，輸出資料夾 {output}\n"
                     "原因：{error}",
                     step=self.step,
                     fasta=self.request.fasta,
@@ -1071,7 +1068,7 @@ class _BuildJob:
             "".join(map_lines) + accession_map.read_text(encoding="utf-8"), encoding="utf-8"
         )
         self.step = tr("執行 makeblastdb")
-        self._say(tr("=== 步驟 3：建立資料庫 ==="), 0.8)
+        self._say(tr("=== 步驟 3：建立 BLAST 資料庫 ==="), 0.8)
         makeblastdb = tool_paths(self.run._tool_statuses)["makeblastdb"]
         # makeblastdb 的 -out 參數是資料庫的基礎名稱(不含副檔名)
         cmd = [
@@ -1111,8 +1108,8 @@ class _BuildJob:
         _check_cancel(self.cancel)
 
         # 步驟 4: 建庫成功才換掉輸出資料夾裡的同名檔案, 並放進 taxdb
-        self.step = tr("安裝資料庫與 taxdb")
-        self._say(tr("=== 步驟 4：安裝資料庫與 taxdb ==="), 0.95)
+        self.step = tr("安裝 BLAST 資料庫與 taxdb")
+        self._say(tr("=== 步驟 4：安裝 BLAST 資料庫與 taxdb ==="), 0.95)
         if request.allow_overwrite:
             for path in _existing_database_files(self.output_dir, self.title):
                 logger.warning(tr("覆蓋既有檔案：{path}", path=path))
@@ -1144,7 +1141,7 @@ class _BuildJob:
                 scan.total, from_table, from_accession, unmapped, len(distinct), no_name
             ),
         )
-        self._say(tr("資料庫建立完成：{path}", path=self.output_dir), 1.0)
+        self._say(tr("BLAST 資料庫建立完成：{path}", path=self.output_dir), 1.0)
         self.created.clear()  # 成功: 不再回收
         return BuildResult(
             database_name=self.title,
@@ -1188,7 +1185,7 @@ class _BuildJob:
             return f"{path} ({_mtime_text(path)})"
 
         return {
-            tr("資料庫名稱"): self.title,
+            tr("BLAST 資料庫名稱"): self.title,
             tr("序列 FASTA"): source(request.fasta),
             "accession2taxid": source(run._accession_file),
             "taxdb": source(request.taxdb),
@@ -1242,7 +1239,7 @@ def prepare_build(
             "title",
             tr("名稱不可用"),
             tr(
-                "資料庫名稱只能用英文字母、數字、底線與連字號，並以英文字母或數字開頭，"
+                "BLAST 資料庫名稱只能用英文字母、數字、底線與連字號，並以英文字母或數字開頭，"
                 "最長 60 字（目前：{title}）",
                 title=title or tr("空白"),
             ),
@@ -1255,15 +1252,8 @@ def prepare_build(
             tr("輸出資料夾不可用"),
             tr("輸出資料夾的路徑是檔案，不是資料夾：{path}", path=output_dir),
         )
-    elif not _is_ascii_path(output_dir):
-        add(
-            "output",
-            tr("路徑含非英文字元"),
-            tr(
-                "輸出資料夾路徑含中文或其他非 ASCII 字元，makeblastdb 無法處理：{path}",
-                path=output_dir,
-            ),
-        )
+    elif problem := blast_path_problem(output_dir, tr("輸出資料夾")):
+        add("output", *problem)
     elif not _creatable_dir(output_dir):
         add("output", tr("無法寫入"), tr("無法在此建立或寫入輸出資料夾：{path}", path=output_dir))
     elif NAME_PATTERN.fullmatch(title) and (
@@ -1275,9 +1265,12 @@ def prepare_build(
         else:
             add(
                 "output",
-                tr("已有同名資料庫"),
+                tr("已有同名 BLAST 資料庫"),
                 _list_message(
-                    tr("輸出資料夾已有名為 {title} 的資料庫，建庫會覆蓋這些檔案：", title=title),
+                    tr(
+                        "輸出資料夾已有名為 {title} 的 BLAST 資料庫，建庫會覆蓋這些檔案：",
+                        title=title,
+                    ),
                     names,
                 ),
                 names,
@@ -1289,12 +1282,6 @@ def prepare_build(
     fasta = request.fasta
     if not fasta.is_file():
         add("fasta", tr("找不到檔案"), tr("序列 FASTA 不存在：{path}", path=fasta))
-    elif not _is_ascii_path(fasta):
-        add(
-            "fasta",
-            tr("路徑含非英文字元"),
-            tr("FASTA 路徑含中文或其他非 ASCII 字元，makeblastdb 無法處理：{path}", path=fasta),
-        )
     else:
         _say(report, tr("檢查 FASTA 標頭…"))
         try:
@@ -1644,7 +1631,7 @@ def _inspect_source(source: DatabaseSource) -> tuple[list[Path], str, list[str]]
                 problems.append(tr("{name} 是蛋白質資料庫，只能合併核酸資料庫", name=member))
             else:
                 problems.append(
-                    tr("找不到資料庫 {name}（資料夾 {path}）", name=member, path=directory)
+                    tr("找不到 BLAST 資料庫 {name}（資料夾 {path}）", name=member, path=directory)
                 )
             return
         files.update(own)
@@ -1663,7 +1650,7 @@ def _inspect_source(source: DatabaseSource) -> tuple[list[Path], str, list[str]]
         for ext in ("nin", "nsq"):
             if f"{member}.{ext}".lower() not in lowered:
                 problems.append(
-                    tr("{name} 缺少 {ext} 檔案，資料庫不完整", name=member, ext=f".{ext}")
+                    tr("{name} 缺少 {ext} 檔案，BLAST 資料庫不完整", name=member, ext=f".{ext}")
                 )
 
     visit(name)
@@ -1715,16 +1702,9 @@ def prepare_merge(request: MergeRequest) -> "MergeRun":
             tr("資料夾不存在"),
             tr("輸出資料夾不存在，請重新選擇：{path}", path=output_dir),
         )
-    elif not _is_ascii_path(output_dir):
+    elif problem := blast_path_problem(output_dir, tr("輸出資料夾")):
         output_ok = False
-        add(
-            "output",
-            tr("路徑含非英文字元"),
-            tr(
-                "輸出資料夾路徑含中文或其他非 ASCII 字元，BLAST 工具無法處理：{path}",
-                path=output_dir,
-            ),
-        )
+        add("output", *problem)
     elif not os.access(output_dir, os.W_OK):
         output_ok = False
         add("output", tr("無法寫入"), tr("無法寫入輸出資料夾：{path}", path=output_dir))
@@ -1736,7 +1716,7 @@ def prepare_merge(request: MergeRequest) -> "MergeRun":
         add(
             "sources",
             tr("來源不足"),
-            tr("合併至少需要兩個資料庫（目前 {count} 個）", count=len(request.sources)),
+            tr("合併至少需要兩個 BLAST 資料庫（目前 {count} 個）", count=len(request.sources)),
         )
     duplicated = sorted({n for n in names if names.count(n) > 1})
     if duplicated:
@@ -1744,7 +1724,7 @@ def prepare_merge(request: MergeRequest) -> "MergeRun":
             "sources",
             tr("來源名稱重複"),
             tr(
-                "來源資料庫的名稱不可重複（複製到同一個資料夾後會互相覆蓋）：{names}",
+                "來源 BLAST 資料庫的名稱不可重複（複製到同一個資料夾後會互相覆蓋）：{names}",
                 names=join_items(duplicated),
             ),
             tuple(duplicated),
@@ -1754,7 +1734,7 @@ def prepare_merge(request: MergeRequest) -> "MergeRun":
         if source_problems:
             add(
                 "sources",
-                tr("來源資料庫不可用"),
+                tr("來源 BLAST 資料庫不可用"),
                 _list_message(tr("來源 {name} 不可用：", name=source.name), source_problems),
                 tuple(source_problems),
             )
@@ -1777,7 +1757,7 @@ def prepare_merge(request: MergeRequest) -> "MergeRun":
             "name",
             tr("名稱不可用"),
             tr(
-                "資料庫名稱只能用英文字母、數字、底線與連字號，並以英文字母或數字開頭，"
+                "BLAST 資料庫名稱只能用英文字母、數字、底線與連字號，並以英文字母或數字開頭，"
                 "最長 60 字（目前：{title}）",
                 title=name or tr("空白"),
             ),
@@ -1787,17 +1767,17 @@ def prepare_merge(request: MergeRequest) -> "MergeRun":
             add(
                 "name",
                 tr("名稱與來源相同"),
-                tr("合併後的名稱不可與來源資料庫同名：{name}", name=name),
+                tr("合併後的名稱不可與來源 BLAST 資料庫同名：{name}", name=name),
             )
         elif output_ok and (existing := _existing_database_files(output_dir, name)):
             existing_names = tuple(f.name for f in existing)
             if any(not n.lower().endswith(".nal") for n in existing_names):
                 add(
                     "name",
-                    tr("名稱已被資料庫使用"),
+                    tr("名稱已被 BLAST 資料庫使用"),
                     _list_message(
                         tr(
-                            "輸出資料夾已有名為 {name} 的資料庫檔案，不能覆蓋，請換一個名稱：",
+                            "輸出資料夾已有名為 {name} 的 BLAST 資料庫檔案，不能覆蓋，請換一個名稱：",
                             name=name,
                         ),
                         existing_names,
@@ -1810,9 +1790,9 @@ def prepare_merge(request: MergeRequest) -> "MergeRun":
             else:
                 add(
                     "name",
-                    tr("已有同名資料庫"),
+                    tr("已有同名 BLAST 資料庫"),
                     _list_message(
-                        tr("輸出資料夾已有名為 {name} 的合併資料庫，會被覆蓋：", name=name),
+                        tr("輸出資料夾已有名為 {name} 的合併 BLAST 資料庫，會被覆蓋：", name=name),
                         existing_names,
                     ),
                     existing_names,
@@ -1923,7 +1903,7 @@ class MergeRun:
         request, summary = self.request, self.summary
         output_dir, name = request.output_dir, request.name
         created: list[Path] = []
-        step = tr("複製資料庫")
+        step = tr("複製 BLAST 資料庫")
         try:
             # 要複製的 (來源檔, 目標檔)
             jobs: list[tuple[Path, Path]] = []
@@ -2002,7 +1982,7 @@ class MergeRun:
                 self._tool_statuses,
                 parameters={
                     tr("合併後的名稱"): name,
-                    tr("被合併的資料庫"): join_items(
+                    tr("被合併的 BLAST 資料庫"): join_items(
                         f"{info.name} ({info.directory})" for info in summary.sources
                     ),
                     tr("序列數"): sequences if sequences is not None else tr("未知"),
@@ -2030,7 +2010,7 @@ class MergeRun:
             raise
         except (OSError, subprocess.CalledProcessError) as e:
             _remove_all(created)
-            logger.exception(tr("合併資料庫時發生錯誤"))
+            logger.exception(tr("合併 BLAST 資料庫時發生錯誤"))
             raise DatabaseJobError(
                 tr(
                     "合併失敗（步驟：{step}）\n輸入：{sources}，合併後名稱 {name}，輸出資料夾 {output}\n"

@@ -63,6 +63,7 @@ from src.ui.analysis import (
     SectionHeader,
     StepRow,
     format_elapsed,
+    path_problem_feedback,
 )
 from src.ui.fish_lines import DB_BUILD, DB_MERGE, Say
 from src.ui.page_base import TAB_DATABASE, AnalysisPageBase, Shell, TabSpec
@@ -75,13 +76,18 @@ from src.ui.widgets import (
     GroupCard,
     Segment,
     chain_tab_order,
+    fit_wrapped_height,
     label,
 )
 from src.ui.worker import TaskRunner
 from src.utils.background import TaskCancelled
 from src.utils.i18n import N_, join_items, tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import get_database_examples_dir, open_with_default_app
+from src.utils.path_utils import (
+    blast_path_problem,
+    get_database_examples_dir,
+    open_with_default_app,
+)
 from src.utils.subprocess_utils import describe_error
 
 if TYPE_CHECKING:
@@ -120,31 +126,31 @@ BROWSE: dict[str, tuple[str, str, str]] = {
     "accession2taxid": (N_("選擇 accession2taxid"), N_("對應檔"), "*.gz *.txt *.accession2taxid"),
     "seq_table": (N_("選擇序列對照表"), N_("序列對照表"), "*.csv *.tsv *.txt *.xlsx"),
     "taxdb": (N_("選擇 taxdb.tar.gz"), N_("壓縮檔"), "*.tar.gz *.gz *.tgz"),
-    "source": (N_("選擇資料庫檔案"), N_("BLAST 資料庫"), "*.nal *.ndb *.nin"),
+    "source": (N_("選擇 BLAST 資料庫檔案"), N_("BLAST 資料庫"), "*.nal *.ndb *.nin"),
 }
 
 STEP_LABELS_BUILD = (
     ("1", N_("對應 taxid"), N_("對應 taxid")),
     ("2", N_("整理標頭"), N_("整理多重 accession 標頭")),
-    ("3", N_("建庫"), N_("建立資料庫")),
-    ("4", N_("安裝"), N_("安裝資料庫與 taxdb")),
+    ("3", N_("建庫"), N_("建立 BLAST 資料庫")),
+    ("4", N_("安裝"), N_("安裝 BLAST 資料庫與 taxdb")),
 )
 STEP_LABELS_MERGE = (
-    ("1", N_("複製"), N_("複製來源資料庫")),
+    ("1", N_("複製"), N_("複製來源 BLAST 資料庫")),
     ("2", N_("別名檔"), N_("產生別名檔")),
 )
 
 # 欄位下方的一行說明 (這是什麼、為什麼需要、去哪裡拿); 欄位有檢查結果時由結果取代
 HINTS: dict[str, str] = {
-    "fasta": N_("目標序列；NCBI Nucleotide 下載"),
-    "accession2taxid": N_("依 accession 查出 taxid；NCBI FTP 下載"),
+    "fasta": N_("目標序列；可至 NCBI NT 下載"),
+    "accession2taxid": N_("依 accession 查出 taxid；可至 NCBI Taxonomy FTP 下載"),
     "seq_table": N_("兩欄：序列編號、taxid（CSV、TSV 或 xlsx）"),
-    "taxdb": N_("taxid 轉學名；NCBI BLAST FTP 下載"),
+    "taxdb": N_("taxid 轉學名；可至 NCBI BLAST FTP 下載"),
     "title": N_("英文字母、數字、_ 與 -；NGS 頁選單的顯示名稱"),
     "output": N_("放建好的資料庫；路徑不可有中文"),
     "source": N_("選 .nal 或 .ndb 檔，或只有一個資料庫的資料夾"),
     "name": N_("不可和來源同名；NGS 頁顯示「(Combined) 名稱」"),
-    "merge_output": N_("放別名檔；來源會複製進來，需有 taxdb"),
+    "merge_output": N_("合併結果放這裡；不在這裡的來源會複製進來"),
 }
 
 
@@ -197,13 +203,14 @@ def parse_source(text: str) -> DatabaseSource | str:
             return tr("這個資料夾裡沒有 .nal / .ndb")
         if len(names) > 1:
             return tr(
-                "資料夾裡有 {count} 個資料庫，請選其中一個的 .nal 或 .ndb 檔", count=len(names)
+                "資料夾裡有 {count} 個 BLAST 資料庫，請選其中一個的 .nal 或 .ndb 檔",
+                count=len(names),
             )
         return DatabaseSource(path, names[0])
     if not path.exists():
         return tr("找不到檔案或資料夾")
     if path.suffix.lower() not in DATABASE_SUFFIXES:
-        return tr("要選資料庫檔案（.nal 或 .ndb）")
+        return tr("要選 BLAST 資料庫檔案（.nal 或 .ndb）")
     return DatabaseSource(path.parent, VOLUME_RE.sub("", path.stem))
 
 
@@ -223,7 +230,7 @@ def problem_feedback(problem: FieldProblem) -> Feedback:
     if problem.code == "exists":  # 後端的說明很長, 這裡只需要告訴使用者接下來會發生什麼
         return Feedback(
             FeedbackKind.WARNING,
-            tr("已有同名資料庫，開始時會問是否覆蓋"),
+            tr("已有同名 BLAST 資料庫，開始時會問是否覆蓋"),
             rest,
             toggle_text=tr("詳細"),
         )
@@ -363,7 +370,7 @@ class DatabasePage(AnalysisPageBase):
         bar.setContentsMargins(0, 0, 0, 0)
         bar.setSpacing(tokens.SPACE["sm"])
         self.segments: dict[str, Segment] = {}
-        for op, text in ((DB_BUILD, tr("建立資料庫")), (DB_MERGE, tr("合併資料庫"))):
+        for op, text in ((DB_BUILD, tr("建立 BLAST 資料庫")), (DB_MERGE, tr("合併 BLAST 資料庫"))):
             segment = Segment(text)
             segment.clicked.connect(lambda _checked=False, o=op: self._set_op(o))
             self.segments[op] = segment
@@ -378,16 +385,20 @@ class DatabasePage(AnalysisPageBase):
         build.setContentsMargins(0, 0, 0, 0)
         build.setSpacing(0)
         self.build_rows: dict[str, StepRow] = {
-            "fasta": StepRow(1, tr("序列 FASTA"), kind="file"),
-            "accession2taxid": StepRow(None, "accession2taxid", kind="file"),
+            "fasta": StepRow(1, tr("序列 FASTA"), kind="file", help_id="db-fasta"),
+            "accession2taxid": StepRow(
+                None, "accession2taxid", kind="file", help_id="db-accession2taxid"
+            ),
             "seq_table": StepRow(None, tr("序列對照表"), kind="file"),
-            "taxdb": StepRow(2, "taxdb", kind="file"),
-            "title": StepRow(3, tr("資料庫名稱"), kind="text", placeholder=tr("例：12S_fish")),
+            "taxdb": StepRow(2, "taxdb", kind="file", help_id="db-taxdb"),
+            "title": StepRow(
+                3, tr("BLAST 資料庫名稱"), kind="text", placeholder=tr("例：12S_fish")
+            ),
             "output": StepRow(None, tr("輸出資料夾"), kind="path"),
         }
         self.build_headers = [
             self._sequences_card(build),
-            self._card(build, tr("物種資訊"), ("taxdb",), help_id="db-taxdb"),
+            self._card(build, tr("物種資訊"), ("taxdb",)),
             self._card(build, tr("名稱與輸出資料夾"), ("title", "output"), help_id="db-output"),
         ]
         form.addWidget(self.build_view)
@@ -398,7 +409,7 @@ class DatabasePage(AnalysisPageBase):
         merge.setContentsMargins(0, 0, 0, 0)
         merge.setSpacing(0)
         self.merge_rows: dict[str, StepRow] = {}
-        self.merge_header = SectionHeader(tr("要合併的資料庫"), "db-merge-sources")
+        self.merge_header = SectionHeader(tr("要合併的 BLAST 資料庫"), "db-merge-sources")
         merge.addWidget(self.merge_header)
         merge.addSpacing(SIZE["section_gap"])
         self.sources_card = GroupCard()
@@ -500,7 +511,7 @@ class DatabasePage(AnalysisPageBase):
             return
         key = f"source{index}"
         row = StepRow(
-            1 if index == 1 else None, tr("來源資料庫 {number}", number=index), kind="file"
+            1 if index == 1 else None, tr("來源 BLAST 資料庫 {number}", number=index), kind="file"
         )
         self.merge_rows[key] = row
         self.sources_card.add_row(row)
@@ -572,7 +583,7 @@ class DatabasePage(AnalysisPageBase):
     # --- 頁面介面 (page_base) ---
 
     def mode_title(self) -> str:
-        return tr("資料庫")
+        return tr("BLAST 資料庫")
 
     def tabs(self) -> list[TabSpec]:
         return [TabSpec(TAB_DATABASE, tr("建立與合併"))]
@@ -697,15 +708,28 @@ class DatabasePage(AnalysisPageBase):
         self._sticky = None
         self._problems = ()
         self._general_error = ""
-        self._ok = {}
+        self._ok = self._path_feedbacks()
         self.plan_header.hide()
         self.plan.hide()
         self._refresh()
         if self._running or self._view != "form":
             return
-        if self._missing():
+        if self._missing() or self._ok:
             return
         self._debounce.start()
+
+    def _path_feedbacks(self) -> dict[str, Feedback]:
+        """欄位送出時就能判斷的路徑問題 (列代號 → 錯誤回饋): 不必等其他欄位填完, 也不必等背景檢查
+
+        BLAST 工具讀不到的路徑 (Windows 上含中文) 與後端 prepare_* 用同一個函式 (path_utils.blast_path_problem),
+        所以前端看到的原因就是按開始時後端會擋的原因。建庫與合併的輸出資料夾要檢查;
+        FASTA 與合併的來源不必 (見 blast_path_problem 的說明)。
+        """
+        text = self.text_of("output")
+        found = blast_path_problem(Path(text), tr("輸出資料夾")) if text else None
+        if found is None:
+            return {}
+        return {"output": path_problem_feedback(found)}
 
     # --- 缺什麼 ---
 
@@ -737,9 +761,9 @@ class DatabasePage(AnalysisPageBase):
             "fasta": tr("序列 FASTA"),
             "accession2taxid": "accession2taxid",
             "taxdb": "taxdb",
-            "title": tr("資料庫名稱"),
+            "title": tr("BLAST 資料庫名稱"),
             "output": tr("輸出資料夾"),
-            "sources": tr("來源資料庫"),
+            "sources": tr("來源 BLAST 資料庫"),
             "name": tr("合併後名稱"),
         }
         return [names[k] for k in missing]
@@ -818,7 +842,7 @@ class DatabasePage(AnalysisPageBase):
         except DatabasePreflightError as error:
             outcome = replace(outcome, error=error)
         except Exception as error:
-            logger.exception(tr("資料庫檢查發生未預期的錯誤"))
+            logger.exception(tr("BLAST 資料庫檢查發生未預期的錯誤"))
             outcome = replace(outcome, failure=error)
         try:
             self._signals.prepared.emit(outcome)
@@ -1103,10 +1127,7 @@ class DatabasePage(AnalysisPageBase):
     def _fit_own_note(self) -> None:
         """展開區塊的三行說明固定成寬度算出的高度 (外層版面不做 height-for-width, 同 StepRow._fit_note)"""
         width = self.width()  # 標籤佔滿頁面寬, 左右內距在標籤自己的 contentsMargins 裡
-        if width > 0:
-            height = self.own_note.heightForWidth(width)
-            if self.own_note.minimumHeight() != height:
-                self.own_note.setFixedHeight(height)
+        fit_wrapped_height(self.own_note, width)
 
     def _open_examples(self) -> None:
         try:
@@ -1315,10 +1336,10 @@ class DatabasePage(AnalysisPageBase):
         names = self.overwrite_names()
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle(tr("已有同名的資料庫"))
+        box.setWindowTitle(tr("已有同名的 BLAST 資料庫"))
         box.setText(
             tr(
-                "輸出資料夾已有同名的資料庫，繼續會覆蓋 {count} 個檔案：{names}",
+                "輸出資料夾已有同名的 BLAST 資料庫，繼續會覆蓋 {count} 個檔案：{names}",
                 count=len(names),
                 names=join_items(names[:5]) + ("…" if len(names) > 5 else ""),
             )
@@ -1379,7 +1400,7 @@ class DatabasePage(AnalysisPageBase):
         if self._run_op == DB_BUILD:
             items = [
                 (tr("序列 FASTA"), Path(self.text_of("fasta")).name),
-                (tr("資料庫名稱"), self.text_of("title")),
+                (tr("BLAST 資料庫名稱"), self.text_of("title")),
                 (tr("輸出"), output),
             ]
         else:
@@ -1613,7 +1634,7 @@ class DatabasePage(AnalysisPageBase):
             self.result_card.set_items(items, " · ".join(v for _l, v in items[:2]))
             self.result_note.setText(
                 tr(
-                    "在 NGS 頁選擇這個資料夾，資料庫選單會看到「{selector}」。",
+                    "在 NGS 頁選擇這個資料夾，「使用的 BLAST 資料庫」會看到「{selector}」。",
                     selector=result.selector,
                 )
             )

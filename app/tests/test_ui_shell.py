@@ -820,7 +820,7 @@ def test_database_is_a_primary_entry_next_to_ngs_and_sanger_stays_secondary(
     assert rail.title_label.text() == "資料庫"
     assert rail.entry_keys == ["ngs"], "資料庫頁: 主要入口是 NGS"
     assert rail.switch_item.text() == "切換到 Sanger"
-    assert window.header.crumb[0] == "資料庫"
+    assert window.header.crumb[0] == "BLAST 資料庫"
     QTest.mouseClick(rail.entry("ngs"), Qt.MouseButton.LeftButton)
     assert window.current_mode == "ngs"
     window.select_mode("sanger")

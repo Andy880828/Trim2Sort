@@ -86,6 +86,7 @@ from src.ui.widgets import (
     chain_tab_order,
     dropped_folder,
     dropped_path,
+    fit_wrapped_height,
     label,
     section_label,
 )
@@ -167,6 +168,18 @@ class Feedback:
 
 
 NO_FEEDBACK = Feedback()
+
+
+def path_problem_feedback(found: tuple[str, str]) -> Feedback:
+    """blast_path_problem 的 (標題, 說明) → 錯誤回饋: 第一行放在欄位下方, 其餘 (含路徑) 用「詳細」展開"""
+    _title, message = found
+    lines = [line.strip() for line in message.splitlines() if line.strip()]
+    return Feedback(
+        FeedbackKind.ERROR,
+        lines[0].rstrip(chr(0x3002) + "."),
+        tuple((line,) for line in lines[1:]),
+        toggle_text=tr("詳細"),
+    )
 
 
 def _font_metrics(px: int, weight: int = 400) -> QFontMetricsF:
@@ -350,6 +363,8 @@ class _StepFace(QWidget):
         width = SIZE["row_fb_icon"] + SIZE["row_fb_icon_gap"] + text_width(fb.text, 13)
         if self.row.toggle_button.isVisibleTo(self):
             width += SIZE["row_link_gap"] + self.row.toggle_button.sizeHint().width()
+        if self.row.help_button is not None:
+            width += SIZE["row_link_gap"] + SIZE["help_btn"]
         return width
 
     def place(self) -> None:
@@ -399,7 +414,8 @@ class _StepFace(QWidget):
             text_x = tx + SIZE["row_fb_icon"] + SIZE["row_fb_icon_gap"]
             link_w = row.toggle_button.sizeHint().width() if fb.detail_rows else 0
             link_room = link_w + SIZE["row_link_gap"] if fb.detail_rows else 0
-            room = max(80.0, limit - text_x - link_room)
+            help_room = SIZE["help_btn"] + SIZE["row_link_gap"] if row.help_button else 0
+            room = max(80.0, limit - text_x - link_room - help_room)
             self._fb_shown = _font_metrics(13).elidedText(
                 fb.text, Qt.TextElideMode.ElideRight, math.floor(room)
             )
@@ -414,6 +430,17 @@ class _StepFace(QWidget):
                     link_w,
                     row.toggle_button.sizeHint().height(),
                 )
+            if row.help_button is not None:  # 緊接在文字 (與「詳細」連結) 之後, 與回饋行垂直置中
+                after = (
+                    text_x + text_width(self._fb_shown, 13) + (link_room if fb.detail_rows else 0)
+                )
+                row.help_button.move(
+                    round(after + SIZE["row_link_gap"]),
+                    round(top + (SIZE["row_fb_lh"] - SIZE["help_btn"]) / 2),
+                )
+                row.help_button.show()
+        elif row.help_button is not None:
+            row.help_button.hide()
         self.update()
 
     def _block_h(self) -> int:
@@ -469,10 +496,12 @@ class StepRow(QWidget):
         kind: str = "path",
         placeholder: str | None = None,
         parent: QWidget | None = None,
+        help_id: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.number = number
         self.title = title
+        self.help_id = help_id
         self.state = BadgeState.TODO
         self._feedback = NO_FEEDBACK
         self.path_field: PathField | None = None
@@ -484,6 +513,11 @@ class StepRow(QWidget):
         outer.setSpacing(0)
         self.face = _StepFace(self)
         outer.addWidget(self.face)
+        # 列上的「?」: 緊接在回饋行文字之後 (位置由 _StepFace.place 算), 不佔版面; 卡片說明這一列
+        self.help_button: HelpButton | None = None
+        if help_id is not None:
+            self.help_button = HelpButton(help_id, self.face)
+            self.help_button.region = lambda: QRect(self.mapToGlobal(QPoint(0, 0)), self.size())
 
         if kind in ("path", "file", "text"):
             self.path_field = PathField(placeholder, parent=self.face)
@@ -529,11 +563,7 @@ class StepRow(QWidget):
     def _fit_note(self) -> None:
         """折行的說明固定成寬度算出的高度: 頁面的外層版面不做 height-for-width, 不固定的話第二行起會被下方元件蓋住"""
         width = self.width() - (SIZE["row_title_x"] - B) - (SIZE["row_pad"] - B)
-        note = self._detail_note
-        if width > 0 and note.wordWrap():
-            height = note.heightForWidth(width)
-            if note.minimumHeight() != height:
-                note.setFixedHeight(height)
+        fit_wrapped_height(self._detail_note, width)
 
     # --- 狀態 ---
 
@@ -601,6 +631,8 @@ class StepRow(QWidget):
         if self.dropdown is not None:
             chain.append(self.dropdown)
         chain.append(self.toggle_button)
+        if self.help_button is not None:
+            chain.append(self.help_button)
         return chain
 
     def browse_folder(self, title: str) -> str | None:
@@ -1247,7 +1279,7 @@ class AnalysisPage(AnalysisPageBase):
         form = QVBoxLayout(self.form_view)
         form.setContentsMargins(0, SIZE["block_gap"], 0, SIZE["block_gap"])
         form.setSpacing(0)
-        form.addWidget(SectionHeader(tr("樣本與資料庫"), self.help_samples or None))
+        form.addWidget(SectionHeader(tr("樣本與 BLAST 資料庫"), self.help_samples or None))
         form.addSpacing(SIZE["section_gap"])
         self.database_row = self.build_database_row()
         self.samples_row = StepRow(2, tr("樣本資料夾"))
@@ -1564,7 +1596,7 @@ class AnalysisPage(AnalysisPageBase):
     def missing_items(self) -> list[str]:
         items: list[str] = []
         if self.missing_database():
-            items.append(tr("資料庫"))
+            items.append(tr("BLAST 資料庫"))
         if self.samples_row.path_field and not self.samples_row.path_field.path():
             items.append(tr("樣本資料夾"))
         if self.outputs_row.path_field and not self.outputs_row.path_field.path():
@@ -1650,7 +1682,11 @@ class AnalysisPage(AnalysisPageBase):
         errors = self.field_errors()
         if not missing:
             return [("error", next(iter(errors.values())))]
-        names = {"database": tr("資料庫"), "samples": tr("樣本資料夾"), "outputs": tr("輸出資料夾")}
+        names = {
+            "database": tr("BLAST 資料庫"),
+            "samples": tr("樣本資料夾"),
+            "outputs": tr("輸出資料夾"),
+        }
         text = tr("還缺：{items}", items=join_items(missing))
         if not errors:
             return [("muted", text)]

@@ -908,8 +908,8 @@ def _db_exists(window: MainWindow) -> None:
             _problem(
                 "output",
                 "exists",
-                tr("已有同名資料庫"),
-                tr("輸出資料夾已有名為 12S_fish_v4 的資料庫，會被覆蓋："),
+                tr("已有同名 BLAST 資料庫"),
+                tr("輸出資料夾已有名為 12S_fish_v4 的 BLAST 資料庫，會被覆蓋："),
                 ("12S_fish_v4.ndb", "12S_fish_v4.nin", "12S_fish_v4.nsq"),
             ),
         )
@@ -974,15 +974,15 @@ def _db_merge_error(window: MainWindow) -> None:
             _problem(
                 "sources",
                 "invalid",
-                tr("來源資料庫不可用"),
-                tr("來源 12S_fish_v4 不可用：\n12S_fish_v4 缺少 .nsq 檔案，資料庫不完整"),
+                tr("來源 BLAST 資料庫不可用"),
+                tr("來源 12S_fish_v4 不可用：\n12S_fish_v4 缺少 .nsq 檔案，BLAST 資料庫不完整"),
             ),
             _problem(
                 "name",
                 "taken",
-                tr("名稱已被資料庫使用"),
+                tr("名稱已被 BLAST 資料庫使用"),
                 tr(
-                    "輸出資料夾已有名為 {name} 的資料庫檔案，不能覆蓋，請換一個名稱：",
+                    "輸出資料夾已有名為 {name} 的 BLAST 資料庫檔案，不能覆蓋，請換一個名稱：",
                     name="Mix_12S_v2",
                 ),
             ),
@@ -1085,8 +1085,8 @@ def _db_failed(window: MainWindow) -> None:
     cause = RuntimeError("makeblastdb: BLAST Database creation error")
     error = DatabaseJobError(
         tr(
-            "建庫失敗（步驟：{step}）\n輸入：FASTA {fasta}，資料庫名稱 {title}，輸出資料夾 {output}\n原因：{error}",
-            step=tr("建立資料庫"),
+            "建庫失敗（步驟：{step}）\n輸入：FASTA {fasta}，BLAST 資料庫名稱 {title}，輸出資料夾 {output}\n原因：{error}",
+            step=tr("建立 BLAST 資料庫"),
             fasta=DB_SHOWN["fasta"],
             title="12S_fish_v4",
             output=DB_SHOWN["output"],
@@ -1164,6 +1164,8 @@ HELP_SCREENS: dict[str, Callable[[MainWindow], None] | None] = {
     "results-sanger-table": _results_sanger("partial"),
     "results-sanger-file": _results_sanger("partial"),
     "db-sequences": _db_ready,
+    "db-fasta": _db_ready,
+    "db-accession2taxid": _db_ready,
     "db-own-sequences": _db_ready_table,
     "db-taxdb": _db_ready,
     "db-output": _db_ready,

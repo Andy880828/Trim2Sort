@@ -276,13 +276,28 @@ def test_prepare_build_existing_database_needs_explicit_overwrite(
     assert (inputs["out"] / "test_db.ndb").read_bytes() == b"old"  # 檢查階段不動檔案
 
 
-def test_prepare_build_rejects_non_ascii_paths(
-    tmp_path: Path, inputs: dict[str, Path], fake_tools: None
+def test_prepare_build_rejects_non_ascii_output_path_on_windows(
+    tmp_path: Path, inputs: dict[str, Path], fake_tools: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """makeblastdb 在中文路徑的資料夾開不了資料庫 (Windows 實測); 判斷與前端同一個函式"""
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
     request = _request(tmp_path, inputs, ["MN1"], output_dir=tmp_path / "輸出")
     with pytest.raises(DatabasePreflightError) as error:
         prepare_build(request)
     assert error.value.for_field("output")[0].title == "路徑含非英文字元"
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: False)
+    prepare_build(request).discard()  # 其他平台沒有實測到問題, 不擋
+
+
+def test_prepare_build_accepts_a_fasta_in_a_non_ascii_folder(
+    tmp_path: Path, inputs: dict[str, Path], fake_tools: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """實測 (BLAST+ 2.17.0, Windows): makeblastdb -in 讀中文路徑的 FASTA 正常, 不該被擋"""
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
+    folder = tmp_path / "序列"
+    folder.mkdir()
+    request = _request(tmp_path, inputs, ["MN1"], fasta=_fasta(folder / "資料.fasta", ["MN1"]))
+    prepare_build(request).discard()
 
 
 # ---------- 對不到 taxid: 全部列出並拒絕 ----------
@@ -474,7 +489,7 @@ def test_prepare_merge_checks_each_source(tmp_path: Path, fake_tools: None) -> N
     text = "\n".join(p.message for p in error.value.for_field("sources"))
     assert "prot 是蛋白質資料庫" in text
     assert "partial 缺少 .nsq" in text
-    assert "找不到資料庫 nothere" in text
+    assert "找不到 BLAST 資料庫 nothere" in text
     assert "good 是" not in text  # 好的來源不會被誤報
 
 
@@ -637,3 +652,19 @@ def test_example_files_contain_no_unpublished_sequences() -> None:
     """範例只放公開序列 (標頭是 NCBI 的 accession) 與示意用的 MyLab; 實驗室未發表的 LiaoLab 不可進 repo"""
     for path in get_database_examples_dir().iterdir():
         assert "liaolab" not in path.read_text(encoding="utf-8").lower(), path.name
+
+
+def test_prepare_merge_output_path_must_be_readable_by_blast_but_sources_need_not(
+    tmp_path: Path, fake_tools: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """輸出資料夾是 blastdb_aliastool 開資料庫的地方 (Windows 中文路徑會失敗, 實測); 來源只用 Python 複製, 中文路徑沒問題"""
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
+    _fake_db(tmp_path / "來源甲", "one")
+    _fake_db(tmp_path / "來源乙", "two", with_taxdb=False)
+    good = _merge_request(tmp_path, [("來源甲", "one"), ("來源乙", "two")])
+    prepare_merge(good)  # 來源在中文資料夾: 通過
+    bad_out = tmp_path / "輸出"
+    bad_out.mkdir()
+    with pytest.raises(DatabasePreflightError) as error:
+        prepare_merge(dataclasses.replace(good, output_dir=bad_out))
+    assert error.value.for_field("output")[0].title == "路徑含非英文字元"

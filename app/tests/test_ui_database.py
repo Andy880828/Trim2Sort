@@ -259,7 +259,7 @@ def test_empty_page_blocks_start_and_lists_what_is_missing(page: DatabasePage) -
     assert page.action.start_button.text() == "開始建庫"
     page.set_op(DB_MERGE)
     assert page.action.start_button.text() == "開始合併"
-    assert "來源資料庫" in page.action.status_text
+    assert "來源 BLAST 資料庫" in page.action.status_text
 
 
 def test_accession2taxid_is_required_only_without_a_sequence_table(
@@ -968,3 +968,41 @@ def test_english_problem_message_is_split_into_head_and_instruction() -> None:
     feedback = database_page.problem_feedback(problem)
     assert feedback.text == "2 sequences have no taxid, so nothing was built"
     assert feedback.detail_note == "Add them"
+
+
+# --- 路徑不可有中文: 欄位送出就檢查 (不等其他欄位, 不等背景檢查) ---
+
+
+@pytest.mark.parametrize("op", [DB_BUILD, DB_MERGE])
+def test_chinese_output_path_is_refused_as_soon_as_it_is_entered(
+    page: DatabasePage, backend: Backend, monkeypatch: pytest.MonkeyPatch, op: str
+) -> None:
+    """只填輸出資料夾 (其他欄位都空) 就要看到原因, 開始鈕不能按; 改成英文路徑後原因消失"""
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
+    page.fill(op, output="C:/資料庫輸出")
+    row = page._rows()["output"]
+    assert row.feedback.kind is FeedbackKind.ERROR
+    assert "中文" in row.feedback.text and "BLAST" in row.feedback.text
+    assert not page.is_ready()
+    assert not page.action.start_button.isEnabled()
+    page.fill(op, output="C:/db_output")
+    assert row.feedback.kind is not FeedbackKind.ERROR
+    assert backend.runs == []  # 檢查只靠欄位本身, 沒有動到後端
+
+
+def test_chinese_output_path_is_not_refused_off_windows(
+    page: DatabasePage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """限制與後端同一個判斷 (path_utils.blast_can_read): 只有 Windows 實測過會失敗"""
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: False)
+    page.fill(DB_BUILD, output="/資料庫輸出")
+    assert page._rows()["output"].feedback.kind is FeedbackKind.MUTED
+
+
+def test_chinese_fasta_path_is_not_refused(
+    page: DatabasePage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """實測 makeblastdb 讀得到中文路徑的 FASTA (它只讀檔, 不在那裡開資料庫), 所以不擋"""
+    monkeypatch.setattr("src.utils.path_utils.is_windows", lambda: True)
+    page.fill(DB_BUILD, fasta="C:/序列/資料.fasta")
+    assert page._rows()["fasta"].feedback.kind is FeedbackKind.MUTED

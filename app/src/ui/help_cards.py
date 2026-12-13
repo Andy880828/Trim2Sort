@@ -58,6 +58,17 @@ ACCESSION2TAXID_README = HelpLink(
 NCBI_TAXONOMY = HelpLink(
     N_("NCBI Taxonomy（用學名查 taxid）"), "https://www.ncbi.nlm.nih.gov/taxonomy"
 )
+NUCCORE = HelpLink(
+    N_("NCBI Nucleotide（查詢、下載 FASTA）"), "https://www.ncbi.nlm.nih.gov/nuccore"
+)
+# 檔案大小是 2026-12 查到的 (nucl_gb 2,744,185,590 位元組; taxdb.tar.gz 65,779,571 位元組), 只寫約數
+ACCESSION2TAXID_FILE = HelpLink(
+    N_("nucl_gb.accession2taxid.gz（約 2.7 GB）"),
+    "https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/accession2taxid/nucl_gb.accession2taxid.gz",
+)
+TAXDB_FILE = HelpLink(
+    N_("taxdb.tar.gz（約 66 MB）"), "https://ftp.ncbi.nlm.nih.gov/blast/db/taxdb.tar.gz"
+)
 FASTA_FORMAT = HelpLink(
     N_("NCBI FASTA 格式說明"), "https://www.ncbi.nlm.nih.gov/genbank/fastaformat/"
 )
@@ -68,7 +79,7 @@ FISHDB = HelpLink(N_("臺灣魚類資料庫"), "https://fishdb.sinica.edu.tw/")
 CARDS: dict[str, HelpEntry] = {
     # --- NGS 頁 ---
     "ngs-samples": HelpEntry(
-        N_("樣本與資料庫"),
+        N_("樣本與 BLAST 資料庫"),
         N_(
             "每個樣本要有成對的 R1／R2，樣本名稱取 R1 之前的部分，配不上對就不能開始。"
             "比對結果與學名都來自資料庫資料夾的 BLAST 資料庫；缺 taxdb 時學名是 N/A。"
@@ -182,11 +193,28 @@ CARDS: dict[str, HelpEntry] = {
     "db-sequences": HelpEntry(
         N_("序列與物種對照"),
         N_(
-            "FASTA 標頭要以 accession 開頭，程式用 accession2taxid 查出每條序列的 taxid；查不到的全部列出，不建庫。"
+            "每條序列都要對得到 taxid：FASTA 標頭以 accession 開頭，程式用 accession2taxid 查出 taxid；"
+            "查不到的全部列出，不建庫。"
             "「範例檔」開啟範例資料夾，可對照格式。"
             "自己定序的序列見「有自己定序的序列（沒有 accession）」。"
         ),
-        (FASTA_FORMAT, ACCESSION2TAXID_README),
+    ),
+    "db-fasta": HelpEntry(
+        N_("序列 FASTA"),
+        N_(
+            "要建庫的目標序列。到 NCBI Nucleotide 用查詢式找出目標基因與類群，例如 12S[Title] AND Actinopterygii[Organism]，"
+            "再 Send to → Complete Record → File → FASTA 下載。"
+            "標頭要以 accession 開頭，格式可對照「範例檔」。"
+        ),
+        (NUCCORE, FASTA_FORMAT),
+    ),
+    "db-accession2taxid": HelpEntry(
+        N_("accession2taxid"),
+        N_(
+            "依 FASTA 的 accession 查出 taxid。要下載 nucl_gb.accession2taxid.gz（非 WGS、TSA 的核酸序列紀錄），"
+            "不用解壓縮，直接選這個 .gz。檔案很大（約 2.7 GB），NCBI 每週更新。"
+        ),
+        (ACCESSION2TAXID_FILE, ACCESSION2TAXID_README),
     ),
     "db-own-sequences": HelpEntry(
         N_("自己定序的序列"),
@@ -198,28 +226,27 @@ CARDS: dict[str, HelpEntry] = {
         (NCBI_TAXONOMY,),
     ),
     "db-taxdb": HelpEntry(
-        N_("物種資訊"),
+        N_("taxdb"),
         N_(
-            "taxdb 是 NCBI 的物種名稱表，BLAST 用它把 taxid 轉成學名。"
-            "直接選 taxdb.tar.gz，不用解壓縮；建庫時會一起放進輸出資料夾。"
-            "沒有它，結果的學名是 N/A。"
+            "NCBI 的物種名稱表，BLAST 用它把 taxid 轉成學名；沒有它，結果的學名是 N/A。"
+            "要下載 taxdb.tar.gz（約 66 MB），不用解壓縮，直接選這個檔；建庫時會一起放進輸出資料夾。"
         ),
-        (BLASTDB_FTP,),
+        (TAXDB_FILE, BLASTDB_FTP),
     ),
     "db-output": HelpEntry(
         N_("名稱與輸出資料夾"),
         N_(
-            "名稱只能用英文字母、數字、底線與連字號，開頭須是字母或數字，最長 60 字，會顯示在 NGS 頁的資料庫選單。"
-            "輸出資料夾放資料庫與紀錄檔；它和 FASTA 的路徑都不可有中文等非英文字元。"
+            "名稱只能用英文字母、數字、底線與連字號，開頭須是字母或數字，最長 60 字，會顯示在 NGS 頁的「使用的 BLAST 資料庫」。"
+            "輸出資料夾放 BLAST 資料庫與紀錄檔；路徑不可有中文等非英文字元（Windows 上的 BLAST 讀不到），選好就會檢查。"
             "已有同名資料庫時，開始前會問是否覆蓋。"
         ),
     ),
     "db-merge-sources": HelpEntry(
-        N_("合併資料庫的方式"),
+        N_("合併 BLAST 資料庫的方式"),
         N_(
-            "合併不重建資料庫，只產生 .nal 別名檔與紀錄檔把來源串起來，來源檔案不變。"
-            "別名檔靠檔名找來源，所以來源要在輸出資料夾裡；不在的，開始時整個複製進來。"
-            "來源至少兩個、最多六個。"
+            "合併不重建資料庫，只在輸出資料夾寫一個 .nal 別名檔把來源串起來，之後 NGS 頁選這個資料夾。"
+            "別名檔靠檔名找來源，所以不在輸出資料夾裡的來源會整個複製進來，來源檔案不變。"
+            "輸出資料夾沒有 taxdb 時從來源複製，都沒有就不能合併。來源至少兩個、最多六個。"
         ),
         (BLASTDB_README,),
     ),
@@ -227,7 +254,7 @@ CARDS: dict[str, HelpEntry] = {
         N_("將要做什麼"),
         N_(
             "檢查通過後先列出會做的事：建庫列序列數、各來源的 taxid 數與磁碟空間，合併列要複製的檔案與容量。"
-            "確認後再按開始；取消或失敗時，建到一半的資料庫會清掉。"
+            "確認後再按開始；取消或失敗時，建到一半的 BLAST 資料庫會清掉。"
         ),
     ),
     "db-build-flow": HelpEntry(
@@ -235,7 +262,7 @@ CARDS: dict[str, HelpEntry] = {
         N_(
             "1 · 對應 taxid：從 accession2taxid 取出 FASTA 用到的 accession，寫成 makeblastdb 的 taxid 對照表。\n"
             "2 · 整理標頭：標頭有多個 accession（以分號連接）時，改用其中一個當 ID。\n"
-            "3 · 建庫：makeblastdb 建立資料庫。\n"
+            "3 · 建庫：makeblastdb 建立 BLAST 資料庫。\n"
             "4 · 安裝：把資料庫與 taxdb 放進輸出資料夾。"
         ),
         (BLAST_PAPER, BLASTDB_README),
@@ -243,7 +270,7 @@ CARDS: dict[str, HelpEntry] = {
     "db-merge-flow": HelpEntry(
         N_("合併的兩個步驟"),
         N_(
-            "1 · 複製：不在輸出資料夾的來源資料庫整個複製進來，必要時補上 taxdb。\n"
+            "1 · 複製：不在輸出資料夾的來源 BLAST 資料庫整個複製進來，必要時補上 taxdb。\n"
             "2 · 別名檔：blastdb_aliastool 產生 .nal，把來源串成一個資料庫。"
         ),
         (BLASTDB_README,),

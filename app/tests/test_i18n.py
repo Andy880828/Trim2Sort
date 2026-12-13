@@ -306,7 +306,7 @@ ALLOWED_CHINESE = json.loads(sys.argv[3])
 sys.path.insert(0, str(root / "scripts"))
 import ui_preview  # 擺畫面的函式與 STATES 與截圖工具共用
 
-from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtCore import QCoreApplication, Qt, qInstallMessageHandler
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QComboBox, QGroupBox, QLabel, QLineEdit,
@@ -349,6 +349,19 @@ ui_state.STATE_FILE = Path(sys.argv[2]) / "ui_state.json"
 i18n.set_language("en")
 app = QApplication([])
 apply_theme(app)
+
+# Qt 自己的警告 (Negative sizes、setTabOrder、QLayout、QPainter...) 平常只出現在 Log; 逐畫面收集, 記下是哪個畫面印的
+qt_messages = []
+current_state = ["(startup)"]
+
+
+def _collect_qt(_mode, _context, message):
+    qt_messages.append((current_state[0], message))
+
+
+qInstallMessageHandler(_collect_qt)
+current_state[0] = "(probe)"
+QLabel().setFixedHeight(-1)  # 對照: 蒐集器本身要收得到「Negative sizes」, 否則下面的「沒有警告」沒有意義
 CJK = re.compile(r"[㐀-鿿　-〿＀-￯]")
 ROLES = (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole)
 
@@ -396,6 +409,7 @@ painted_total = 0
 doc_chrome = set()  # 說明視窗上「本文與目錄以外」被掃到的文字: 排除規則不可誤放大, 這些一定要在
 offending = []
 for name in sorted(ui_preview.STATES):
+    current_state[0] = name
     window, target = ui_preview.open_state(name)
     if name.startswith(("guide", "changelog", "help-")):
         ui_preview.render_state(name, window, target)  # render 型的狀態 (說明視窗、說明卡片): 要真的開出來才掃得到
@@ -428,14 +442,20 @@ print(f"WIDGET_TEXTS={seen}")
 print(f"PAINTED_TEXTS={painted_total}")
 print(f"OFFENDING={sorted(set(offending))}")
 print(f"MISSING={sorted(set(missing_warnings))}")
+print(f"QT_MESSAGES={json.dumps(qt_messages, ensure_ascii=False)}")
 print(f"DOC_CHROME={json.dumps(sorted(doc_chrome), ensure_ascii=False)}")
 """
+
+
+_SCAN_RESULT: dict[str, str] = {}  # 整輪掃描約一分半: 同一個測試行程內只跑一次, 兩個測試共用
 
 
 def _run_widget_scan(tmp_path: Path) -> dict[str, str]:
     import subprocess
     import sys
 
+    if _SCAN_RESULT:
+        return _SCAN_RESULT
     result = subprocess.run(
         [
             sys.executable,
@@ -459,7 +479,10 @@ def _run_widget_scan(tmp_path: Path) -> dict[str, str]:
         check=False,
     )
     assert result.returncode == 0, result.stderr[-3000:]
-    return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    _SCAN_RESULT.update(
+        dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    )
+    return _SCAN_RESULT
 
 
 def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
@@ -488,3 +511,39 @@ def test_english_mode_shows_no_chinese_in_any_window(tmp_path: Path) -> None:
         assert any(expected in text for text in chrome), (
             f"說明視窗的 {expected!r} 沒被掃到: {chrome}"
         )
+
+
+# offscreen 平台自己印的訊息 (與程式無關): 它沒有視窗系統, 不支援 raise() 等, 也沒有字型目錄。
+# 真實視窗平台上這輪掃描沒有任何 Qt 訊息; 所以只放這幾個前綴, 不放 Qt 版面、繪圖類的警告。
+OFFSCREEN_PLATFORM_MESSAGES = (
+    "This plugin does not support raise()",
+    "This plugin does not support grabbing the keyboard",
+    "This plugin does not support propagateSizeHints()",
+    "QFontDatabase: Cannot find font directory",
+)
+
+
+def test_no_qt_warnings_in_any_state(tmp_path: Path) -> None:
+    """執行期稽核: 逐一擺出所有畫面時, Qt 不可印任何警告 (Negative sizes、setTabOrder、QLayout、QPainter...)
+
+    曾經的事故: 折行說明標籤沒有內容時 heightForWidth 回 -1, setFixedHeight(-1) 讓 Log 一直出現
+    「QWidget::setMinimumSize: Negative sizes (0,-1) are not possible」。
+    蒐集器有對照組 (掃描開頭故意印一則 Negative sizes), 收不到對照就代表蒐集失效; 允許清單的每一項也都要真的出現過。
+    """
+    lines = _run_widget_scan(tmp_path)
+    messages = [(state, text) for state, text in json.loads(lines["QT_MESSAGES"])]
+    probe = [text for state, text in messages if state == "(probe)"]
+    assert any("Negative sizes" in text for text in probe), f"蒐集器沒收到對照訊息: {messages[:5]}"
+    rest = [(state, text) for state, text in messages if state != "(probe)"]
+    unexplained = [
+        (state, text)
+        for state, text in rest
+        if not any(text.startswith(allowed) for allowed in OFFSCREEN_PLATFORM_MESSAGES)
+    ]
+    assert not unexplained, f"Qt 警告 (畫面, 訊息): {unexplained[:10]}"
+    dead = [
+        allowed
+        for allowed in OFFSCREEN_PLATFORM_MESSAGES
+        if not any(text.startswith(allowed) for _state, text in rest)
+    ]
+    assert not dead, f"允許清單有從未出現的死條目: {dead}"

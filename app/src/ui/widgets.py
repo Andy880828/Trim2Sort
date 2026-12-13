@@ -113,6 +113,19 @@ def label(text: str, role: str | None = None, wrap: bool = False) -> QLabel:
     return widget
 
 
+def fit_wrapped_height(note: QLabel, width: int) -> None:
+    """折行標籤固定成這個寬度下的高度 (外層版面不做 height-for-width, 不固定第二行起會被下方元件蓋住)
+
+    空標籤的 heightForWidth 回 -1 (沒有內容就沒有「高度隨寬度」); 此時不動高度, 否則
+    setFixedHeight(-1) 會讓 Qt 每次都在 Log 印出 Negative sizes 警告。
+    """
+    if width <= 0 or not note.wordWrap():
+        return
+    height = note.heightForWidth(width)
+    if height >= 0 and note.minimumHeight() != height:
+        note.setFixedHeight(height)
+
+
 def divider() -> QFrame:
     """1px 分隔線 (顏色依所在區域由 QSS 決定)"""
     line = QFrame()

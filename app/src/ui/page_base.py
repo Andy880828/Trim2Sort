@@ -34,7 +34,7 @@ MODE_DATABASE = "database"
 
 def mode_name(mode: str) -> str:
     """類型的顯示名稱 (標頭路徑的第一段、「切換到 …」): NGS 與 Sanger 是專有名詞, 資料庫要翻譯"""
-    return tr("資料庫") if mode == MODE_DATABASE else MODE_NAMES[mode]
+    return tr("BLAST 資料庫") if mode == MODE_DATABASE else MODE_NAMES[mode]
 
 
 # 分頁代碼 (導覽項目與標頭路徑的第二段)
