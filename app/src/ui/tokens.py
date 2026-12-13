@@ -205,6 +205,7 @@ SIZE = {
     "ghost_pad": 8,
     "ghost_gap": 6,
     "path_min_w": 110,
+    "path_min_w_tight": 70,  # 回饋行要完整顯示 (Feedback.keep_text) 時, 路徑欄最小寬度
     "path_h": 28,
     "link_h": 20,
     # 說明視窗 (doc_viewer.py)

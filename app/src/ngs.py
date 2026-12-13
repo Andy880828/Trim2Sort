@@ -33,6 +33,12 @@ from src.primers import (
     ngs_adapters,
     normalize_sequence,
 )
+from src.run_config import (
+    RecordedSample,
+    RunSettings,
+    absolute,
+    write_run_file,
+)
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
 from src.utils.excel_utils import (
     STAT_DUPE,
@@ -1455,6 +1461,23 @@ def _is_inside(path: Path, parent: Path) -> bool:
     return resolved == resolved_parent or resolved_parent in resolved.parents
 
 
+def versions_parameters(settings: RunSettings) -> dict[str, object]:
+    """versions.txt 的 [參數] 段; 與 run.json 同出自 RunSettings, 不另外組一遍"""
+    return {
+        tr("樣本數"): len(settings.samples),
+        tr("Primer 組合"): display_name(settings.primer_set),
+        tr("正向 Primer（5'→3'）"): settings.primer_set.forward,
+        tr("反向 Primer（5'→3'）"): settings.primer_set.reverse,
+        tr("品質門檻"): settings.quality_threshold,
+        tr("長度門檻"): settings.length_threshold,
+        tr("Identity 門檻（%）"): IDENTITY_THRESHOLD,
+        tr("BLAST 資料庫"): (
+            f"{get_database_name(settings.database_selector)} ({settings.database_dir})"
+        ),
+        tr("中文名對照表（ref）"): settings.ref_path or tr("未設定"),
+    }
+
+
 def prepare_ngs_run(request: NGSRequest) -> NGSRun:
     """開始分析前的檢查與準備, 通過後回傳可執行的 NGSRun
 
@@ -1511,7 +1534,6 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
         raise fail("tools", tr("工具檢查失敗"), problems)
 
     database_dir = request.database_dir
-    database_name = get_database_name(request.database_selector)
     problem = blast_database_problem(database_dir, request.database_selector)
     if problem is not None:
         raise fail("database", *problem)
@@ -1523,21 +1545,28 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
 
     # 複製一份設定: 分析期間使用者仍可能修改原本的設定
     config = copy.copy(request.config)
-    write_versions_file(
-        outputs_dir / "versions.txt",
-        tool_statuses,
-        parameters={
-            tr("樣本數"): len(samples),
-            tr("Primer 組合"): display_name(config.primer_set),
-            tr("正向 Primer（5'→3'）"): config.primer_set.forward,
-            tr("反向 Primer（5'→3'）"): config.primer_set.reverse,
-            tr("品質門檻"): config.quality_threshold,
-            tr("長度門檻"): config.length_threshold,
-            tr("Identity 門檻（%）"): IDENTITY_THRESHOLD,
-            tr("BLAST 資料庫"): f"{database_name} ({database_dir})",
-            tr("中文名對照表（ref）"): config.ref_path or tr("未設定"),
-        },
+    # versions.txt 與 run.json 的參數都由這一份產生 (src/run_config.py)
+    settings = RunSettings(
+        database_dir=absolute(database_dir),
+        database_selector=request.database_selector,
+        samples_dir=absolute(samples_dir),
+        outputs_dir=absolute(outputs_dir),
+        primer_set=config.primer_set,
+        quality_threshold=config.quality_threshold,
+        length_threshold=config.length_threshold,
+        tools=explicit,
+        ref_path=config.ref_path or None,
+        samples=tuple(RecordedSample(s.name, s.r1.name, s.r2.name) for s in samples),
     )
+    write_versions_file(
+        outputs_dir / "versions.txt", tool_statuses, parameters=versions_parameters(settings)
+    )
+    try:
+        write_run_file(settings)
+    except OSError as e:
+        raise fail(
+            "outputs", tr("無法寫入設定紀錄"), tr("無法寫入 run.json：{error}", error=e)
+        ) from e
 
     tools = tool_paths(tool_statuses)
     processor = NGSProcessor(

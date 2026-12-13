@@ -943,6 +943,10 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
+        self.use_ref(path)
+
+    def use_ref(self, path: str) -> None:
+        """改用指定的對照表 (手動選擇與載入 run.json 共用)"""
         self._ref_override = path
         logger.info(tr("改用手動選擇的對照表：{path}", path=path))
         self._refresh_ref()

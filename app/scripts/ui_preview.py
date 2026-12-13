@@ -48,6 +48,8 @@ from src.blastdb import (
     TableEntry,
 )
 from src.ngs import REPORT_HTML, AnalysisReport, SampleOutcome, SampleStatus, SpeciesShare
+from src.primers import PrimerSet
+from src.run_config import RecordedSample, RunSettings, write_run_file
 from src.sanger import SangerReport
 from src.ui import analysis, fish_lines, main_window, ngs_page, sanger_page, tokens
 from src.ui.analysis import AnalysisPage, BarMode, _RunInfo
@@ -252,6 +254,36 @@ def _ngs_partial(window: MainWindow) -> None:
 
 def _ngs_ready(window: MainWindow) -> None:
     _fill_ngs(window)
+
+
+def _ngs_run_json(window: MainWindow, *, load: bool = False, expand: bool = False) -> None:
+    """輸出資料夾裡有 run.json: 只顯示連結; load 時按下連結 (資料庫、Primer、樣本都對不上); expand 展開載入結果"""
+    page = _ngs(window)
+    root = Path(tempfile.mkdtemp(prefix="trim2sort_preview_data_"))
+    folders = _make_ngs_folders(root)
+    recorded = [RecordedSample(n, f"{n}_R1.fastq", f"{n}_R2.fastq") for n in STATIONS]
+    settings = RunSettings(
+        database_dir=folders["database_dir"],
+        database_selector="(Combined) 12S_old_v1" if load else folders["database"],
+        samples_dir=folders["samples"],
+        outputs_dir=folders["outputs"],
+        primer_set=PrimerSet("MiFish-U", "ACGTACGTAC", "TTGGCCAATT") if load else primers.MIFISH_U,
+        quality_threshold=25,
+        length_threshold=120,
+        ref_path=window.current_ref_path() or None,
+        samples=(*recorded[:-1], RecordedSample("ZB-9", "ZB-9_R1.fastq", "ZB-9_R2.fastq"))
+        if load
+        else tuple(recorded),
+    )
+    write_run_file(settings)
+    page.fill(outputs=folders["outputs"])
+    if load:
+        page.outputs_row.action_button.click()
+        # 載入會記住欄位 (和使用者改欄位一樣); 預覽不可把它留給之後的狀態 (Sanger 頁會帶入 NGS 頁記的資料庫資料夾)
+        ui_state.STATE_FILE.unlink(missing_ok=True)
+    if expand:
+        page.outputs_row.toggle_list()
+    _show_paths(page, SHOWN_PATHS)
 
 
 def _ngs_pairing_error(window: MainWindow) -> None:
@@ -1234,6 +1266,9 @@ STATES: dict[str, State] = {
     "ngs-partial": State(apply=_ngs_partial),
     "ngs-ready": State(apply=_ngs_ready),
     "ngs-ready-compact": State(size=COMPACT_SIZE, apply=_ngs_ready),
+    "ngs-run-json": State(apply=_ngs_run_json),
+    "ngs-run-json-loaded": State(apply=lambda w: _ngs_run_json(w, load=True)),
+    "ngs-run-json-detail": State(apply=lambda w: _ngs_run_json(w, load=True, expand=True)),
     "ngs-pairing-error": State(apply=_ngs_pairing_error),
     "ngs-preflight-error": State(apply=_ngs_preflight_error),
     "ngs-long-names": State(apply=_ngs_long_names),

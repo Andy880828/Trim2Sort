@@ -179,6 +179,11 @@ class Feedback:
     detail_headers: tuple[str, ...] = ()
     toggle_text: str = ""
     detail_note: str = ""  # 展開後清單上方的一行說明 (例如樣本名稱的共同後綴)
+    # 回饋行上的動作連結 (例如輸出資料夾裡有 run.json 時的「載入這次的設定」); 與 toggle 連結並排
+    action_text: str = ""
+    # 回饋行文字不可被省略 (一般最多佔 row_fb_share_pct, 其餘給路徑欄): 警告與連結並排時用
+    keep_text: bool = False
+    action_tip: str = ""  # 動作連結的完整說明 (連結文字短, 說明放 tooltip)
 
 
 NO_FEEDBACK = Feedback()
@@ -257,6 +262,11 @@ class Dropdown(QAbstractButton):
 
     def set_error(self, error: bool) -> None:
         self._error = error
+        self.update()
+
+    def set_placeholder(self, text: str) -> None:
+        """沒有選定值時顯示的文字 (有項目但沒選時與「沒有項目」不同)"""
+        self._placeholder = text
         self.update()
 
     # --- 選單 ---
@@ -377,6 +387,8 @@ class _StepFace(QWidget):
         width = SIZE["row_fb_icon"] + SIZE["row_fb_icon_gap"] + text_width(fb.text, 13)
         if self.row.toggle_button.isVisibleTo(self):
             width += SIZE["row_link_gap"] + self.row.toggle_button.sizeHint().width()
+        if fb.action_text:
+            width += SIZE["row_link_gap"] + self.row.action_button.sizeHint().width()
         if self.row.help_button is not None:
             width += SIZE["row_link_gap"] + SIZE["help_btn"]
         return width
@@ -401,14 +413,18 @@ class _StepFace(QWidget):
                 path_right = right - button_w - SIZE["row_path_gap"]
             title_w = text_width(row.title, 14)
             share = (w - tx) * SIZE["row_fb_share_pct"] / 100
+            path_min = SIZE["path_min_w"]
+            if row.feedback.keep_text:  # 文字與連結都要完整: 不受份額限制, 路徑欄讓出空間
+                share, path_min = float("inf"), SIZE["path_min_w_tight"]
+            row.path_field.setMinimumWidth(path_min)
             start = tx + max(title_w, min(self._fb_widths(), share)) + SIZE["row_val_gap"]
-            room = max(float(SIZE["path_min_w"]), path_right - start)
+            room = max(float(path_min), path_right - start)
             shown = row.path_field.text() or row.path_field.placeholderText()
             natural = math.ceil(text_width(shown, 12)) + 2 * (B + SPACE["xs"] + 1)
             if row.path_field.hasFocus():
                 width = min(max(room, 260.0), path_right - tx)
             else:
-                width = min(max(natural, SIZE["path_min_w"]), room)
+                width = min(max(natural, path_min), room)
             width = int(width)
             row.path_field.setGeometry(
                 path_right - width, (h - SIZE["path_h"]) // 2, width, SIZE["path_h"]
@@ -424,10 +440,19 @@ class _StepFace(QWidget):
         self.setToolTip("")
         if not fb.detail_rows:
             row.toggle_button.hide()
+        # 連結依序接在文字之後: 展開清單的連結、動作連結 (放不下時只省略文字, 連結一定保留)
+        links = [
+            b
+            for b, shown in (
+                (row.toggle_button, fb.detail_rows),
+                (row.action_button, fb.action_text),
+            )
+            if shown
+        ]
+        row.action_button.setVisible(bool(fb.action_text and fb.text))
         if fb.text:
             text_x = tx + SIZE["row_fb_icon"] + SIZE["row_fb_icon_gap"]
-            link_w = row.toggle_button.sizeHint().width() if fb.detail_rows else 0
-            link_room = link_w + SIZE["row_link_gap"] if fb.detail_rows else 0
+            link_room = sum(b.sizeHint().width() + SIZE["row_link_gap"] for b in links)
             help_room = SIZE["help_btn"] + SIZE["row_link_gap"] if row.help_button else 0
             room = max(80.0, limit - text_x - link_room - help_room)
             self._fb_shown = _font_metrics(13).elidedText(
@@ -436,18 +461,18 @@ class _StepFace(QWidget):
             self.setToolTip(fb.text if self._fb_shown != fb.text else "")  # 被省略的文字: 完整內容
             top = (h - self._block_h()) / 2 + SIZE["row_title_lh"] + SIZE["row_fb_gap"]
             self._fb_rect = QRectF(tx, top, 0, SIZE["row_fb_lh"])
-            if fb.detail_rows:
-                shown_w = text_width(self._fb_shown, 13)
-                row.toggle_button.setGeometry(
-                    round(text_x + shown_w + SIZE["row_link_gap"]),
+            link_x = text_x + text_width(self._fb_shown, 13)
+            for button in links:
+                link_x += SIZE["row_link_gap"]
+                button.setGeometry(
+                    round(link_x),
                     round(top) - 1,
-                    link_w,
-                    row.toggle_button.sizeHint().height(),
+                    button.sizeHint().width(),
+                    button.sizeHint().height(),
                 )
+                link_x += button.sizeHint().width()
             if row.help_button is not None:  # 緊接在文字 (與「詳細」連結) 之後, 與回饋行垂直置中
-                after = (
-                    text_x + text_width(self._fb_shown, 13) + (link_room if fb.detail_rows else 0)
-                )
+                after = text_x + text_width(self._fb_shown, 13) + link_room
                 row.help_button.move(
                     round(after + SIZE["row_link_gap"]),
                     round(top + (SIZE["row_fb_lh"] - SIZE["help_btn"]) / 2),
@@ -502,6 +527,7 @@ class StepRow(QWidget):
 
     committed = Signal(str)  # 路徑欄 Enter 或離開欄位 (內容改過)
     browse_clicked = Signal()
+    action_clicked = Signal()  # 回饋行的動作連結 (Feedback.action_text)
 
     def __init__(
         self,
@@ -548,6 +574,9 @@ class StepRow(QWidget):
         self.toggle_button = Button(tr("查看清單"), ButtonKind.LINK, parent=self.face)
         self.toggle_button.clicked.connect(self.toggle_list)
         self.toggle_button.hide()
+        self.action_button = Button("", ButtonKind.LINK, parent=self.face)
+        self.action_button.clicked.connect(self.action_clicked)
+        self.action_button.hide()
 
         self._list_holder = QWidget()
         holder = QVBoxLayout(self._list_holder)
@@ -608,6 +637,8 @@ class StepRow(QWidget):
         has_detail = bool(feedback.detail_rows)
         self.toggle_button.setVisible(has_detail)
         self.toggle_button.setText(feedback.toggle_text or tr("查看清單"))
+        self.action_button.setText(feedback.action_text)
+        self.action_button.setToolTip(feedback.action_tip)
         self._list_holder.hide()
         self._detail_note.setText(feedback.detail_note)
         self._detail_note.setVisible(bool(feedback.detail_note))
@@ -644,7 +675,7 @@ class StepRow(QWidget):
             chain += [self.path_field, self.browse_button]
         if self.dropdown is not None:
             chain.append(self.dropdown)
-        chain.append(self.toggle_button)
+        chain += [self.toggle_button, self.action_button]
         if self.help_button is not None:
             chain.append(self.help_button)
         return chain
@@ -1371,6 +1402,7 @@ class AnalysisPage(AnalysisPageBase):
         self.samples_row.browse_clicked.connect(self._browse_samples)
         self.outputs_row.committed.connect(lambda _text: self._on_outputs_changed())
         self.outputs_row.browse_clicked.connect(self._browse_outputs)
+        self.outputs_row.action_clicked.connect(self.on_outputs_action)
         self.ref_row.supplement_clicked.connect(self.shell.open_supplement)
         self.ref_row.replace_clicked.connect(self.shell.change_ref)
         self.params_row.clicked.connect(self._on_params_clicked)
@@ -1415,6 +1447,9 @@ class AnalysisPage(AnalysisPageBase):
 
     def outputs_note(self, folder: Path, sample_count: int | None) -> Feedback:
         raise NotImplementedError
+
+    def on_outputs_action(self) -> None:
+        """輸出資料夾列的動作連結 (outputs_note 回傳的 Feedback.action_text) 被按下"""
 
     def save_values(self) -> dict[str, str]:
         """要記住的欄位 (鍵見 ui_state 的 *_FOLDER_KEYS / *_TEXT_KEYS; 只含有值的)"""
@@ -1575,6 +1610,7 @@ class AnalysisPage(AnalysisPageBase):
         if text and source:
             status = tr("{status} · {extra}", status=feedback.text, extra=source)
             feedback = dataclasses.replace(feedback, text=status)
+        combo.set_placeholder(tr(self.database_choice_placeholder))
         combo.blockSignals(True)
         combo.set_items(names, names.index(wanted) if wanted in names else (0 if names else -1))
         combo.blockSignals(False)
@@ -1936,6 +1972,12 @@ class AnalysisPage(AnalysisPageBase):
             "{items}有問題", items=join_items(names[key] for key in names if key in errors)
         )
         return [("muted", f"{text} ·"), ("error", problem)]
+
+    def hold_notice(self, text: str, warning: bool = False) -> None:
+        """動作列保留一句說明 (可以開始時顯示), 使用者動任何欄位後清掉; 不改變是否能開始"""
+        icon = ("warn", tokens.WARNING) if warning else ("check", tokens.SUCCESS)
+        self._sticky = _Sticky(BarMode.READY, [("muted", text)], *icon)
+        self._after_eval()
 
     def _clear_notices(self) -> None:
         """使用者動了任何欄位: 清掉保留的訊息與開始前檢查留下的欄位錯誤"""

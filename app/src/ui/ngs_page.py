@@ -7,7 +7,9 @@ sample pairing feedback, previous-output warning, thresholds, database warm-up a
 
 from collections.abc import Callable
 import contextlib
+from dataclasses import dataclass, replace
 from enum import StrEnum
+import os
 from pathlib import Path
 import threading
 from typing import cast
@@ -32,6 +34,17 @@ from src.ngs import (
     should_warm,
     total_physical_memory,
     warm_database,
+)
+from src.primers import BUILTIN_SETS, PrimerSet, load_custom_primers, name_key
+from src.run_config import (
+    RecordedSample,
+    RunFile,
+    RunFileError,
+    RunSettings,
+    absolute,
+    compare_samples,
+    read_run_file,
+    run_file_path,
 )
 from src.ui.analysis import (
     NO_FEEDBACK,
@@ -65,6 +78,20 @@ SHORT_LABELS = {
     "I": N_("整理"),
 }
 BLAST_LETTER = "H"  # 預讀要等的步驟 (BLAST 比對)
+
+
+@dataclass(frozen=True)
+class _LoadNotice:
+    """載入 run.json 的結果 (顯示在輸出資料夾列; 使用者改輸出資料夾後清掉)
+
+    rows 是逐項的 (項目, 狀況); problems 是沒有套用或對不上的項數; failed 時 text 是原因, rows 為空。
+    """
+
+    folder: str
+    text: str
+    rows: tuple[tuple[str], ...] = ()
+    problems: int = 0
+    failed: bool = False
 
 
 def _after_name(filename: str, sample: str) -> str:
@@ -107,6 +134,7 @@ class NgsPage(AnalysisPage):
         self._warm_cancel: threading.Event | None = None
         self._warm_thread: threading.Thread | None = None
         self._warm_signals = _WarmSignals()
+        self._load_notice: _LoadNotice | None = None
         super().__init__(shell, parent)
         self._warm_signals.done.connect(self._on_warm_done)
         self.finish_init()
@@ -285,6 +313,42 @@ class NgsPage(AnalysisPage):
         )
 
     def outputs_note(self, folder: Path, sample_count: int | None) -> Feedback:
+        base = self._outputs_base_note(folder)
+        if base.kind is FeedbackKind.ERROR or not run_file_path(folder).is_file():
+            return base
+        notice = self._load_notice
+        if notice is None or notice.folder != absolute(folder):
+            # 舊結果警告照常顯示; 連結接在它後面 (沒有其他說明時才補一句)
+            if not base.text:
+                base = Feedback(FeedbackKind.MUTED, tr("有 run.json（上次的設定紀錄）"))
+            return replace(
+                base,
+                keep_text=True,
+                action_text=tr("載入"),
+                action_tip=tr("載入設定：把 run.json 記下的設定填回頁面，不會開始分析"),
+            )
+        if notice.failed:
+            detail = ((base.text,),) if base.text else ()
+            return Feedback(
+                FeedbackKind.WARNING,
+                notice.text,
+                detail,
+                toggle_text=tr("詳細"),
+                keep_text=True,
+                action_text=tr("載入"),
+                action_tip=tr("載入設定：把 run.json 記下的設定填回頁面，不會開始分析"),
+            )
+        # 載入過: 舊結果警告保留原文, 載入結果放進「詳細」清單; 沒有其他說明時以載入結果當文字
+        kind = FeedbackKind.WARNING if notice.problems else FeedbackKind.OK
+        return Feedback(
+            base.kind if base.text else kind,
+            base.text or notice.text,
+            notice.rows,
+            toggle_text=tr("詳細"),
+            keep_text=True,
+        )
+
+    def _outputs_base_note(self, folder: Path) -> Feedback:
         try:
             if find_previous_outputs(folder):
                 return Feedback(FeedbackKind.WARNING, tr("已有上次的結果，開始分析時會清除"))
@@ -293,6 +357,187 @@ class NgsPage(AnalysisPage):
         except OSError as error:
             return Feedback(FeedbackKind.ERROR, tr("無法讀取資料夾：{error}", error=error))
         return NO_FEEDBACK
+
+    def _on_outputs_changed(self) -> None:
+        self._load_notice = None
+        super()._on_outputs_changed()
+
+    # --- 載入 run.json ---
+
+    def on_outputs_action(self) -> None:
+        """輸出資料夾列的「載入這次的設定」: 把 run.json 的設定填回頁面 (不開始分析)"""
+        field_ = self.outputs_row.path_field
+        if self._running or field_ is None or not field_.path():
+            return
+        folder = Path(field_.path())
+        key = absolute(folder)
+        try:
+            run_file = read_run_file(run_file_path(folder))
+        except RunFileError as error:
+            logger.warning(tr("無法載入 {path}：{error}", path=run_file_path(folder), error=error))
+            self._load_notice = _LoadNotice(
+                key, tr("無法載入 run.json：{reason}", reason=error), failed=True
+            )
+            self._eval_outputs()
+            self._after_eval()
+            return
+        self._apply_run_file(run_file, key)
+
+    def _apply_run_file(self, run_file: RunFile, folder_key: str) -> None:
+        settings = run_file.settings
+        rows: list[tuple[str]] = []
+        problems: list[str] = []
+
+        def record(item: str, ok: str = "", problem: str = "") -> None:
+            # 清單是單欄的完整句子 (欄寬不夠時中間省略): 沒問題的寫「項目：內容」, 有問題的句子自己帶項目
+            rows.append((problem or tr("{item}：{value}", item=item, value=ok),))
+            if problem:
+                problems.append(problem)
+
+        self.fill(
+            samples=settings.samples_dir,
+            database_dir=settings.database_dir,
+            database=settings.database_selector,
+        )
+        self._apply_database(settings, record)
+        self._apply_samples(settings, record)
+        self._apply_primer(settings.primer_set, record)
+        self.config.quality_threshold = settings.quality_threshold
+        self.config.length_threshold = settings.length_threshold
+        record(tr("品質門檻"), str(settings.quality_threshold))
+        record(tr("長度門檻"), str(settings.length_threshold))
+        self._apply_tools(settings, record)
+        self._apply_ref(settings, record)
+
+        when = run_file.written_at.astimezone().strftime("%Y-%m-%d %H:%M")
+        text = tr("已載入 {time} 的設定", time=when)
+        if problems:
+            text = tr("已載入 {time} 的設定，{count} 項沒有套用", time=when, count=len(problems))
+        self._load_notice = _LoadNotice(folder_key, text, tuple(rows), len(problems))
+        logger.info(text)
+        for problem in problems:
+            logger.warning(tr("載入設定：{problem}", problem=problem))
+        self._eval_outputs()
+        self._save_state()
+        self._after_eval()
+        notice = tr("{text}（逐項見輸出資料夾列的「詳細」）", text=text) if problems else text
+        self.hold_notice(notice, warning=bool(problems))
+
+    def _apply_database(self, settings: RunSettings, record: Callable[..., None]) -> None:
+        item = tr("BLAST 資料庫")
+        if not Path(settings.database_dir).is_dir():
+            record(item, problem=tr("資料庫資料夾不存在：{path}", path=settings.database_dir))
+            return
+        names = [self.db_combo.itemText(i) for i in range(self.db_combo.count())]
+        if settings.database_selector in names:
+            record(item, settings.database_selector)
+            return
+        # 不可讓下拉停在別的資料庫上 (fill 找不到時會選第一個): 清成未選
+        self.db_combo.setCurrentIndex(-1)
+        self.db_combo.set_placeholder(tr("請重新選擇"))
+        record(
+            item,
+            problem=tr("找不到資料庫 {name}，請重新選擇", name=settings.database_selector),
+        )
+
+    def _apply_samples(self, settings: RunSettings, record: Callable[..., None]) -> None:
+        item = tr("樣本資料夾")
+        folder = Path(settings.samples_dir)
+        if not folder.is_dir():
+            record(item, problem=tr("樣本資料夾不存在：{path}", path=settings.samples_dir))
+            return
+        try:
+            current = tuple(
+                RecordedSample(s.name, s.r1.name, s.r2.name)
+                for s in pair_samples(list_sequence_files(folder))
+            )
+        except (SamplePairingError, OSError):
+            record(item, problem=tr("樣本資料夾無法配對，沒有核對樣本清單"))
+            return
+        diff = compare_samples(settings.samples, current)
+        if diff:
+            record(item, problem=tr("樣本與當時不同：{diff}", diff=diff))
+        else:
+            record(item, tr("已填入；樣本名稱與檔名和當時相同"))
+
+    def _apply_primer(self, recorded: PrimerSet, record: Callable[..., None]) -> None:
+        item = tr("Primer 組合")
+        key = name_key(recorded.name)
+        found = next(
+            (s for s in (*BUILTIN_SETS, *load_custom_primers().sets) if name_key(s.name) == key),
+            None,
+        )
+        chosen = PrimerSet("", recorded.forward, recorded.reverse)  # 未儲存的自訂組合
+        if not recorded.name:
+            record(item, tr("自訂（未儲存）"))
+        elif found is None:
+            record(
+                item,
+                problem=tr(
+                    "Primer 組合「{name}」不在清單裡，已用檔案裡的序列當成未儲存的自訂組合",
+                    name=recorded.name,
+                ),
+            )
+        elif (found.forward, found.reverse) != (recorded.forward, recorded.reverse):
+            record(
+                item,
+                problem=tr(
+                    "Primer 組合「{name}」名稱相同但序列不同，已用檔案裡的序列當成未儲存的自訂組合",
+                    name=recorded.name,
+                ),
+            )
+        else:
+            chosen = found
+            record(item, chosen.name)
+        self.config.primer_set = chosen
+        self._remembered_primer = chosen.name
+        self._missing_primer = ""
+
+    def _apply_tools(self, settings: RunSettings, record: Callable[..., None]) -> None:
+        item = tr("工具路徑")
+        applied: dict[str, str] = {}
+        for name, path in settings.tools.items():
+            if name not in self.settings_profile.tools:
+                record(item, problem=tr("不認得的工具 {name}，沒有套用", name=name))
+            elif not Path(path).is_file():
+                record(
+                    item,
+                    problem=tr("工具 {name} 的路徑不存在：{path}，沒有套用", name=name, path=path),
+                )
+            else:
+                applied[name] = path
+        self.tool_overrides = applied
+        if applied or not settings.tools:
+            record(
+                item, tr("手動指定 {count} 個", count=len(applied)) if applied else tr("自動偵測")
+            )
+
+    def _apply_ref(self, settings: RunSettings, record: Callable[..., None]) -> None:
+        item = tr("中文名對照表")
+        current = self.shell.current_ref_path()
+        wanted = settings.ref_path
+        if wanted is None:
+            if current:
+                record(
+                    item,
+                    problem=tr("當時沒有使用對照表，目前仍使用 {name}", name=Path(current).name),
+                )
+            else:
+                record(item, tr("當時沒有使用，目前也沒有"))
+        elif current and os.path.normcase(absolute(wanted)) == os.path.normcase(absolute(current)):
+            record(item, Path(wanted).name)
+        elif Path(wanted).is_file():
+            self.shell.use_ref(wanted)
+            record(item, tr("改用 {name}", name=Path(wanted).name))
+        else:
+            record(
+                item,
+                problem=tr(
+                    "對照表不存在：{path}，仍使用 {name}",
+                    path=wanted,
+                    name=Path(current).name if current else tr("（無）"),
+                ),
+            )
 
     # --- 設定 ---
 

@@ -707,6 +707,7 @@ SHELL_API = (
     "current_ref_path",
     "ref_status",
     "change_ref",
+    "use_ref",
     "open_supplement",
     "supplement_count",
     "tool_statuses",

@@ -8,6 +8,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from itertools import pairwise
+import json
 import os
 from pathlib import Path
 import threading
@@ -34,6 +35,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 from src import sanger as sanger_flow
 from src.ngs import AnalysisReport, NGSRequest, Sample, SampleOutcome, SampleStatus
 from src.primers import COI_F1R1, MIFISH_U, PrimerSet, save_custom_primers
+from src.run_config import RecordedSample, RunSettings, write_run_file
 from src.sanger import SangerConfig, SangerReport, SangerRequest
 from src.ui import analysis, fish_lines, main_window, ngs_page, sanger_page
 from src.ui.analysis import (
@@ -158,6 +160,9 @@ class FakeShell:
 
     def change_ref(self) -> None:
         self.ref_changes += 1
+
+    def use_ref(self, path: str) -> None:
+        self.ref_path = path
 
     def open_supplement(self) -> None:
         self.supplements_opened += 1
@@ -2648,3 +2653,245 @@ def test_chinese_database_folder_is_refused_when_it_is_entered(
     ngs.fill(database_dir=str(make_database(tmp_path / "db_ascii")))
     assert row.feedback.kind is FeedbackKind.OK
     assert not ngs.block_reasons()
+
+
+# --- 載入 run.json ---
+
+
+def _saved_run(folders: dict[str, str], **changes: object) -> RunSettings:
+    """用 folders 的路徑寫一份 run.json 到輸出資料夾, 回傳寫入的設定"""
+    values: dict[str, object] = {
+        "database_dir": folders["database_dir"],
+        "database_selector": folders["database"],
+        "samples_dir": folders["samples"],
+        "outputs_dir": folders["outputs"],
+        "primer_set": MIFISH_U,
+        "quality_threshold": 20,
+        "length_threshold": 150,
+        "tools": {},
+        "ref_path": None,
+        "samples": (
+            RecordedSample("SXT-3aL-1", "SXT-3aL-1_R1.fastq", "SXT-3aL-1_R2.fastq"),
+            RecordedSample("ZB-3aU-1", "ZB-3aU-1_R1.fastq", "ZB-3aU-1_R2.fastq"),
+        ),
+    }
+    values.update(changes)
+    Path(folders["outputs"]).mkdir(parents=True, exist_ok=True)
+    settings = RunSettings(**values)  # type: ignore[arg-type]
+    write_run_file(settings)
+    return settings
+
+
+def _load_into_fresh_page(page: NgsPage, folders: dict[str, str]) -> None:
+    """乾淨的頁面: 只選輸出資料夾, 再按連結"""
+    page.fill(outputs=folders["outputs"])
+    page.outputs_row.action_button.click()
+
+
+def _load_lines(page: NgsPage) -> list[str]:
+    """載入結果清單 (詳細) 的每一句: 沒問題的是「項目：內容」, 有問題的是自帶項目的完整句子"""
+    return [text for (text,) in page.outputs_row.feedback.detail_rows]
+
+
+def _has_line(page: NgsPage, *parts: str) -> bool:
+    return any(all(part in line for part in parts) for line in _load_lines(page))
+
+
+def test_run_json_link_shows_next_to_the_old_results_warning(
+    ngs: NgsPage, shell: FakeShell, folders: dict[str, str]
+) -> None:
+    shell.ref_path = ""
+    _saved_run(folders)
+    ngs.fill(outputs=folders["outputs"])
+    row = ngs.outputs_row
+    assert row.feedback.action_text == "載入"
+    assert row.feedback.text == "有 run.json（上次的設定紀錄）"
+    assert not row.action_button.isHidden()
+    (Path(folders["outputs"]) / "A_primer_trimming").mkdir()
+    ngs.fill(outputs=folders["outputs"])
+    assert row.feedback.kind is FeedbackKind.WARNING
+    assert row.feedback.text == "已有上次的結果，開始分析時會清除"
+    assert row.feedback.action_text and not row.action_button.isHidden()
+    # 沒有 run.json 的資料夾沒有連結
+    empty = Path(folders["outputs"]).parent / "other"
+    empty.mkdir()
+    ngs.fill(outputs=str(empty))
+    assert not ngs.outputs_row.feedback.action_text and ngs.outputs_row.action_button.isHidden()
+
+
+@pytest.mark.parametrize("custom", ["saved", "unsaved", "none"])
+def test_load_fills_the_page_the_same_as_before(
+    ngs: NgsPage,
+    shell: FakeShell,
+    folders: dict[str, str],
+    state_file: Path,
+    custom: str,
+) -> None:
+    shell.ref_path = ""
+    primer = {
+        "saved": PrimerSet("實驗室A", "ACGTACGT", "TTGGCCAA"),
+        "unsaved": PrimerSet("", "ACGTACGT", "TTGGCCAA"),
+        "none": COI_F1R1,
+    }[custom]
+    if custom == "saved":
+        save_custom_primers([primer], backup_first=False)
+    tool = Path(folders["outputs"]).parent / "cutadapt.exe"
+    tool.write_bytes(b"")
+    _saved_run(
+        folders,
+        primer_set=primer,
+        quality_threshold=27,
+        length_threshold=99,
+        tools={"cutadapt": str(tool)},
+    )
+    ngs.fill(outputs=folders["outputs"])
+    ngs.outputs_row.action_button.click()
+    assert ngs.samples_row.path_field is not None and ngs.database_row.path_field is not None
+    assert ngs.samples_row.path_field.path() == folders["samples"]
+    assert ngs.database_row.path_field.path() == folders["database_dir"]
+    assert ngs.db_combo.currentText() == folders["database"]
+    assert ngs.config.primer_set == primer
+    assert (ngs.config.quality_threshold, ngs.config.length_threshold) == (27, 99)
+    assert ngs.tool_overrides == {"cutadapt": str(tool)}
+    assert ngs.outputs_row.path_field is not None
+    assert ngs.outputs_row.path_field.path() == folders["outputs"]
+    # 全部對得上: 沒有任何一項沒套用, 動作列可以開始, 沒有自動開始
+    assert ngs.outputs_row.feedback.kind is FeedbackKind.OK
+    assert (
+        ngs.outputs_row.feedback.text.startswith("已載入 ")
+        and "沒有套用" not in ngs.outputs_row.feedback.text
+    )
+    assert ngs.action.mode is BarMode.READY and "已載入" in ngs.action.status_text
+    assert not ngs.is_running()
+    # 未儲存的自訂組合不寫進 ref/custom_primers.json
+    from src import primers
+
+    saved_names = [s.name for s in primers.load_custom_primers().sets]
+    assert saved_names == (["實驗室A"] if custom == "saved" else [])
+    # 載入後不再提供連結 (已載入); 改輸出資料夾後才回來
+    assert ngs.outputs_row.action_button.isHidden()
+
+
+def test_load_reports_a_missing_sample_folder_and_database(
+    ngs: NgsPage, shell: FakeShell, folders: dict[str, str]
+) -> None:
+    shell.ref_path = ""
+    _saved_run(folders, samples_dir=folders["samples"] + "_gone", database_selector="no_such_db")
+    _load_into_fresh_page(ngs, folders)
+    lines = _load_lines(ngs)
+    assert f"樣本資料夾不存在：{folders['samples']}_gone" in lines
+    assert "找不到資料庫 no_such_db，請重新選擇" in lines
+    assert ngs.outputs_row.feedback.kind is FeedbackKind.WARNING
+    assert "2 項沒有套用" in ngs.outputs_row.feedback.text
+    assert ngs.db_combo.currentIndex() == -1, "找不到的資料庫不可無聲換成清單裡第一個"
+    assert ngs.action.mode is BarMode.BLOCKED
+    # 其他欄位照常套用
+    assert "品質門檻：20" in lines
+
+
+def test_load_reports_a_missing_database_folder(
+    ngs: NgsPage, shell: FakeShell, folders: dict[str, str]
+) -> None:
+    shell.ref_path = ""
+    _saved_run(folders, database_dir=folders["database_dir"] + "_gone")
+    _load_into_fresh_page(ngs, folders)
+    assert _has_line(ngs, "資料庫資料夾不存在：")
+
+
+def test_load_reports_changed_samples(
+    ngs: NgsPage, shell: FakeShell, folders: dict[str, str]
+) -> None:
+    shell.ref_path = ""
+    _saved_run(
+        folders,
+        samples=(RecordedSample("OLD", "OLD_R1.fastq", "OLD_R2.fastq"),),
+    )
+    _load_into_fresh_page(ngs, folders)
+    assert _has_line(ngs, "樣本與當時不同：", "少了 1 個（OLD）", "多了 2 個")
+
+
+def test_load_primer_name_collisions_become_unsaved_custom_sets(
+    ngs: NgsPage, shell: FakeShell, folders: dict[str, str]
+) -> None:
+    shell.ref_path = ""
+    same_name_other_sequence = PrimerSet("MiFish-U", "ACGTACGT", "TTGGCCAA")
+    _saved_run(folders, primer_set=same_name_other_sequence)
+    _load_into_fresh_page(ngs, folders)
+    assert ngs.config.primer_set == PrimerSet("", "ACGTACGT", "TTGGCCAA")
+    assert _has_line(ngs, "Primer 組合「MiFish-U」", "名稱相同但序列不同")
+    assert ngs.params_row  # 參數列仍在, 摘要寫「自訂（未儲存）」
+    assert "自訂（未儲存）" in ngs.summary_text()
+    _saved_run(folders, primer_set=PrimerSet("不存在的組合", "ACGTACGT", "TTGGCCAA"))
+    ngs.fill(outputs=folders["outputs"])
+    ngs._on_outputs_changed()
+    ngs.outputs_row.action_button.click()
+    assert _has_line(ngs, "Primer 組合「不存在的組合」", "不在清單裡")
+    assert ngs.config.primer_set.name == ""
+
+
+def test_load_reports_tools_and_reference_that_do_not_exist(
+    ngs: NgsPage, shell: FakeShell, folders: dict[str, str]
+) -> None:
+    shell.ref_path = "ref_now.xlsx"
+    _saved_run(
+        folders,
+        tools={"blastn": "Z:/nowhere/blastn.exe", "weird": "x"},
+        ref_path="Z:/nowhere/ref.xlsx",
+    )
+    _load_into_fresh_page(ngs, folders)
+    assert _has_line(ngs, "工具 blastn 的路徑不存在")
+    assert _has_line(ngs, "不認得的工具 weird")
+    assert ngs.tool_overrides == {}
+    assert _has_line(ngs, "對照表不存在：", "仍使用 ref_now.xlsx")
+
+
+def test_load_switches_to_an_existing_reference_table(
+    ngs: NgsPage, shell: FakeShell, folders: dict[str, str], tmp_path: Path
+) -> None:
+    shell.ref_path = "ref_now.xlsx"
+    ref = tmp_path / "ref_old.xlsx"
+    ref.write_bytes(b"")
+    _saved_run(folders, ref_path=str(ref))
+    _load_into_fresh_page(ngs, folders)
+    assert shell.ref_path == str(ref)
+    assert "中文名對照表：改用 ref_old.xlsx" in _load_lines(ngs)
+
+
+def _refuses(ngs: NgsPage, folders: dict[str, str], expect: str) -> None:
+    before = (ngs.config.quality_threshold, ngs.config.primer_set)
+    _load_into_fresh_page(ngs, folders)
+    feedback = ngs.outputs_row.feedback
+    assert feedback.kind is FeedbackKind.WARNING and expect in feedback.text
+    # 不可載入一半: 欄位與設定都沒變
+    assert ngs.samples_row.path_field is not None and ngs.samples_row.path_field.path() == ""
+    assert (ngs.config.quality_threshold, ngs.config.primer_set) == before
+    assert not ngs.outputs_row.action_button.isHidden(), "修好檔案後可以再按一次"
+
+
+def test_load_refuses_broken_newer_and_foreign_files(
+    ngs: NgsPage, shell: FakeShell, folders: dict[str, str]
+) -> None:
+    shell.ref_path = ""
+    run_file = Path(folders["outputs"]) / "run.json"
+    _saved_run(folders)
+    good = json.loads(run_file.read_text(encoding="utf-8"))
+    run_file.write_text('{"format_version": 1,', encoding="utf-8")
+    _refuses(ngs, folders, "不是有效的 JSON")
+    run_file.write_text(json.dumps({**good, "format_version": 99}), encoding="utf-8")
+    _refuses(ngs, folders, "比這個程式認得的 1 新")
+    run_file.write_text(json.dumps({**good, "analysis": "sanger"}), encoding="utf-8")
+    _refuses(ngs, folders, "不是 NGS")
+    del good["parameters"]["quality_threshold"]
+    run_file.write_text(json.dumps(good), encoding="utf-8")
+    _refuses(ngs, folders, "parameters.quality_threshold")
+
+
+def test_english_load_texts(ngs: NgsPage, shell: FakeShell, folders: dict[str, str]) -> None:
+    shell.ref_path = ""
+    i18n.set_language("en")
+    _saved_run(folders, samples_dir=folders["samples"] + "_gone")
+    ngs.fill(outputs=folders["outputs"])
+    assert ngs.outputs_row.feedback.action_text == "Load"
+    ngs.outputs_row.action_button.click()
+    assert ngs.outputs_row.feedback.text.endswith("1 not applied")
+    assert _has_line(ngs, "Sample folder does not exist: ")

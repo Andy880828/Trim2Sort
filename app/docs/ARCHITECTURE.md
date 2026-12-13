@@ -78,6 +78,17 @@
 - **取捨的常數都在檔頭**：色盤（Paul Tol muted，排列順序讓相鄰色在色覺模擬與灰階下分得開，`tests/test_report.py` 會檢查）、改橫向長條的樣本數、累積曲線的排列次數與亂數種子。
 - **失敗不拖垮分析**：寫報告丟例外時 log 記完整錯誤，`AnalysisReport.warnings` 加「報告沒有產生」與原因；成功時 `AnalysisReport.report_html` 帶路徑，NGS 結果頁底部列的「報告」入口才出現。
 
+## 一次執行的設定紀錄（`src/run_config.py`）
+
+`run.json` 記「這次用什麼設定跑」，讓使用者重開程式後不必手抄門檻與路徑；與 `versions.txt`（給人看的環境與參數紀錄）同在輸出資料夾根目錄。
+
+- **單一資料來源**：`prepare_ngs_run()` 通過所有檢查、清完舊輸出後，只組一次 `RunSettings`，再由 `ngs.versions_parameters()` 產生 `versions.txt` 的參數、由 `write_run_file()` 產生 `run.json`。兩份檔案的參數不各自再組。
+- **寫入時機**：開始新一輪時覆蓋舊檔；分析失敗或取消時留著（記的是設定，不是結果）。檢查沒過就不動（上一次的檔仍在）。`run.json` 不在 `SUMMARY_FILES`，不會被開始時的清除刪掉。
+- **內容**：格式版本、程式版本與 commit、寫入時間（含時區）、分析類型（`ngs`）、輸入（資料庫資料夾與選項、樣本與輸出資料夾，絕對路徑）、參數（Primer 組合、門檻、手動指定的工具路徑、對照表）、樣本清單（名稱與 R1／R2 檔名，只供核對是不是同一批，不含內容或雜湊）。自動偵測到的工具路徑不寫；沒有對照表寫 `null`；未儲存的自訂 Primer 組合名稱寫 `null`。
+- **格式版本（`FORMAT_VERSION`）**：只增欄位時不改版本號（舊程式讀新檔會忽略不認得的欄位）；改了既有欄位的意義或刪欄位時加一。檔案版本比程式認得的新、不是合法 JSON、缺必要欄位、型別不對或分析類型不是 `ngs` 時，`read_run_file()` 整份拒絕並指出原因與欄位，不載入一半。
+- **載入**：只在輸出資料夾列的回饋行出現「載入」連結（資料夾含 `run.json` 時；`Feedback.action_text`），不佔版面也不開始分析。套用邏輯在 `ui/ngs_page.py`：欄位、Primer 組合、門檻、工具路徑、對照表（`Shell.use_ref()`）逐項套用，對不上的（資料夾不在、找不到資料庫、Primer 組合不在清單或同名不同序列、樣本與當時不同、工具或對照表不存在）逐項寫進「詳細」清單與動作列，不換成預設值；Primer 對不上時用檔案裡的序列當成未儲存的自訂組合，不寫入 `ref/custom_primers.json`。
+- **Sanger 還沒有**：`analysis` 欄位為日後的 Sanger 設定預留；現在 Sanger 不寫也不載入，NGS 頁會拒絕分析類型不是 `ngs` 的檔案。
+
 ## 建庫與合併（`src/blastdb.py`）
 
 建庫與合併屬於「資料庫製作」，是獨立於 NGS／Sanger 的功能領域，所以有自己的模組；`scripts/make_blastndb_helper.py` 只剩命令列參數與結束碼。

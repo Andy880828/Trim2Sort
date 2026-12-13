@@ -141,6 +141,10 @@ class Shell(Protocol):
         """跳出檔案選擇框更換對照表; 選定後外殼會呼叫每一頁的 on_ref_changed()"""
         ...
 
+    def use_ref(self, path: str) -> None:
+        """改用指定的對照表 (載入 run.json 用; 與 change_ref 同一個套用點), 並呼叫每一頁的 on_ref_changed()"""
+        ...
+
     def open_supplement(self) -> None:
         """用預設程式開啟補充表 (不存在就先建立空表)"""
         ...
