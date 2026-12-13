@@ -146,10 +146,10 @@ HINTS: dict[str, str] = {
     "accession2taxid": N_("依 accession 查出 taxid；可至 NCBI Taxonomy FTP 下載"),
     "seq_table": N_("兩欄：序列編號、taxid（CSV、TSV 或 xlsx）"),
     "taxdb": N_("taxid 轉學名；可至 NCBI BLAST FTP 下載"),
-    "title": N_("英文字母、數字、_ 與 -；NGS 頁選單的顯示名稱"),
+    "title": N_("英文字母、數字、_ 與 -；分析頁選單的顯示名稱"),
     "output": N_("放建好的資料庫；路徑不可有中文"),
     "source": N_("選 .nal 或 .ndb 檔，或只有一個資料庫的資料夾"),
-    "name": N_("不可和來源同名；NGS 頁顯示「(Combined) 名稱」"),
+    "name": N_("不可和來源同名；分析頁顯示「(Combined) 名稱」"),
     "merge_output": N_("合併結果放這裡；不在這裡的來源會複製進來"),
 }
 
@@ -1634,7 +1634,7 @@ class DatabasePage(AnalysisPageBase):
             self.result_card.set_items(items, " · ".join(v for _l, v in items[:2]))
             self.result_note.setText(
                 tr(
-                    "在 NGS 頁選擇這個資料夾，「使用的 BLAST 資料庫」會看到「{selector}」。",
+                    "在 NGS 或 Sanger 的分析頁選擇這個資料夾，「使用的 BLAST 資料庫」會看到「{selector}」。",
                     selector=result.selector,
                 )
             )
