@@ -9,6 +9,7 @@ None 代表「沒有算」, 顯示 NOT_COUNTED, 絕不顯示成 0。開檔集中
 """
 # (欄名與介面句子用全形標點)
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import logging
 import math
@@ -152,6 +153,100 @@ def common_suffix(names: list[str] | tuple[str, ...]) -> str:
     if len(suffix) < SUFFIX_MIN_LEN or any(not h for h in heads) or len(set(heads)) != len(heads):
         return ""
     return suffix
+
+
+ELLIPSIS = "\u2026"
+
+
+def _shared_len(a: str, b: str) -> int:
+    """兩個字串從頭算起相同的字數"""
+    n = 0
+    for x, y in zip(a, b, strict=False):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def name_overlaps(names: Sequence[str]) -> list[tuple[tuple[int, int], ...]]:
+    """每個名稱與其他名稱的 (共同前綴長, 共同後綴長), 只留互不被涵蓋的組合 (依前綴長遞增)
+
+    省略樣本名時, 對每一組 (p, s) 都要保住前 p+1 個字或後 s+1 個字, 才分得出那個名稱。
+    """
+    result: list[tuple[tuple[int, int], ...]] = []
+    reversed_names = [name[::-1] for name in names]
+    for i, name in enumerate(names):
+        pairs = {
+            (_shared_len(name, other), _shared_len(reversed_names[i], reversed_names[j]))
+            for j, other in enumerate(names)
+            if j != i and other != name
+        }
+        frontier: list[tuple[int, int]] = []
+        best_suffix = -1
+        for prefix, suffix in sorted(pairs, reverse=True):  # 前綴長遞減; 後綴更長的才不被涵蓋
+            if suffix > best_suffix:
+                frontier.append((prefix, suffix))
+                best_suffix = suffix
+        result.append(tuple(reversed(frontier)))
+    return result
+
+
+def elide_distinct(
+    name: str, overlaps: tuple[tuple[int, int], ...], room: float, width: Callable[[str], float]
+) -> str:
+    """在 room 像素內顯示樣本名; 放不下時省略, 但保住和其他名稱不同的那一段
+
+    overlaps 是 name_overlaps 算出的這個名稱的組合。顯示成「前段…後段」, 每一組 (p, s) 都要
+    前段含第 p 個字 (第一個不同的字) 或後段長過 s。前段從頭開始放得下就從頭開始, 否則從
+    第一個不同的字所在的段落 (底線之後) 開始, 前面加省略號。剩下的空間依序給後段、前段的尾端、
+    前段的開頭。
+    """
+    if width(name) <= room:
+        return name
+    size = len(name)
+
+    def shown(x: int, a: int, b: int) -> str:
+        head = (ELLIPSIS if x else "") + name[x:a]
+        return head + ELLIPSIS + (name[size - b :] if b else "")
+
+    # 每個選項: (前段起點的上限, 前段終點, 後段長); 起點超過上限就會看不到第一個不同的字
+    options: list[tuple[int, int, int]] = []
+    for a in (0, *(p + 1 for p, _ in overlaps)):
+        b = max((s + 1 for p, s in overlaps if p >= a), default=0)
+        if a + b >= size:
+            continue
+        need_head = [p for p, s in overlaps if s >= b]  # 後段分不出來的, 靠前段
+        options.append((min(need_head, default=a), a, b))
+    if not options:  # 與另一個名稱只差在中間, 前後都保不住: 退回 Qt 的中段省略
+        return QFontMetricsF(theme.font_px(tokens.TYPE["table_body"].px)).elidedText(
+            name, Qt.TextElideMode.ElideMiddle, room
+        )
+
+    def start_of(limit: int) -> int:
+        """前段起點: 第一個不同的字所在段落的開頭 (底線之後)"""
+        return name.rfind(SUFFIX_SEP, 0, limit) + 1 if limit else 0
+
+    fits = [o for o in options if width(shown(0, o[1], o[2])) <= room]
+    if fits:
+        _limit, a, b = min(fits, key=lambda o: (width(shown(0, o[1], o[2])), -o[1]))
+        x = 0
+    else:
+        limit, a, b = min(options, key=lambda o: width(shown(start_of(o[0]), o[1], o[2])))
+        x = start_of(limit)
+        while x < limit and width(shown(x, a, b)) > room:  # 最窄: 前段只留第一個不同的字之後
+            x += 1
+        if width(shown(x, a, b)) > room:
+            return shown(x, a, b)
+    boundary = name.find(SUFFIX_SEP, a)
+    if a and boundary > a and boundary + b < size and width(shown(x, boundary, b)) <= room:
+        a = boundary  # 前段補到底線邊界 (完整的樣本代碼)
+    while a + b + 1 < size and width(shown(x, a, b + 1)) <= room:
+        b += 1
+    while a + b + 1 < size and width(shown(x, a + 1, b)) <= room:
+        a += 1
+    while x and width(shown(x - 1, a, b)) <= room:
+        x -= 1
+    return shown(x, a, b)
 
 
 def percent_text(part: int | None, total: int | None) -> str:
@@ -350,6 +445,8 @@ class ResultsModel(QAbstractTableModel):
         self._columns = columns
         self.narrow = False  # 窄表格: OTU 與物種合欄 (由表格設定)
         self.suffix = common_suffix([o.sample for o in outcomes]) if trim_suffix else ""
+        self._overlaps: list[tuple[tuple[int, int], ...]] | None = None  # 省略時要保住的段落
+        self._shown: dict[tuple[int, int], str] = {}  # (列, 可用寬) → 省略後的樣本名
 
     @property
     def columns(self) -> tuple[Column, ...]:
@@ -369,6 +466,21 @@ class ResultsModel(QAbstractTableModel):
         """樣本欄顯示名 (去掉共同後綴); 開檔、複製、Log 一律用 outcome.sample"""
         name = self._outcomes[row].sample
         return name[: -len(self.suffix)] if self.suffix else name
+
+    def shown_name(self, row: int, room: float) -> str:
+        """樣本欄在 room 像素內實際畫出的文字: 放不下時省略, 但同一張表裡兩兩不同"""
+        key = (row, int(room))
+        if key not in self._shown:
+            if self._overlaps is None:
+                self._overlaps = name_overlaps(
+                    [self.display_name(r) for r in range(len(self._outcomes))]
+                )
+            body = tokens.TYPE["table_body"]
+            metrics = QFontMetricsF(theme.font_px(body.px, body.weight))
+            self._shown[key] = elide_distinct(
+                self.display_name(row), self._overlaps[row], int(room), metrics.horizontalAdvance
+            )
+        return self._shown[key]
 
     def set_narrow(self, narrow: bool) -> None:
         if narrow != self.narrow:
@@ -646,11 +758,9 @@ class ResultsDelegate(QStyledItemDelegate):
                 style.text, body.weight, h=row_h,
             )  # fmt: skip
         elif column is COL_SAMPLE:
-            name = table.source().display_name(table.source_row(index))
-            paint.draw_text(
-                painter, left, top, name, body.px, tokens.INK, body.weight, h=row_h,
-                elide=rect.width() - RES["sample_elide_gap"],
-            )  # fmt: skip
+            room = rect.width() - RES["sample_elide_gap"]
+            name = table.source().shown_name(table.source_row(index), room)
+            paint.draw_text(painter, left, top, name, body.px, tokens.INK, body.weight, h=row_h)
         elif column is COL_READS and outcome.status is not SampleStatus.OK:
             self._paint_reason(painter, rect, outcome)
         elif column in (COL_READS, COL_OTUS, COL_SPECIES, COL_NOHIT, COL_REASON):
@@ -1020,8 +1130,8 @@ class ResultsTable(QTableView):
         width = self.visualRect(index).width()
         body = tokens.TYPE["table_body"]
         if column is COL_SAMPLE:
-            room = width - RES["sample_elide_gap"]
-            if paint.text_width(self.source().display_name(self.source_row(index)), body.px) > room:
+            source, row = self.source(), self.source_row(index)
+            if source.shown_name(row, width - RES["sample_elide_gap"]) != source.display_name(row):
                 return outcome.sample  # 完整名稱 (含共同後綴)
         elif column is COL_TOP and outcome.top_species:
             layout = layout_species(

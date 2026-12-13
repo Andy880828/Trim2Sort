@@ -14,7 +14,7 @@ tests/test_i18n.py 的英文模式稽核也用 STATES 逐一擺出畫面 (open_s
 import argparse
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 import json
 import logging
 import os
@@ -49,7 +49,7 @@ from src.blastdb import (
 )
 from src.ngs import AnalysisReport, SampleOutcome, SampleStatus, SpeciesShare
 from src.sanger import SangerReport
-from src.ui import fish_lines, main_window, ngs_page, tokens
+from src.ui import fish_lines, main_window, ngs_page, sanger_page, tokens
 from src.ui.analysis import AnalysisPage, BarMode, _RunInfo
 from src.ui.database_page import (
     BUILD_STEP_STARTS,
@@ -73,6 +73,7 @@ from src.utils.path_utils import get_window_icon_path
 from src.utils.tools import AppVersion, ToolStatus
 
 PREVIEW_TOOLS = ("cutadapt", "vsearch", "blastn")
+PREVIEW_TOOL_DIR = Path(r"D:\Trim2Sort\app\dependencies\bin")  # 設定對話框顯示的工具位置 (示意)
 SETTLE_MS = 400  # 建好視窗後等動畫與排版穩定再截圖
 COMPACT_SIZE = "1093x545"
 DEFAULT_SIZE = "1040x660"
@@ -139,10 +140,20 @@ SHOWN_PATHS = {
     "outputs": r"D:\eDNA_Data\out_1203",
 }
 SANGER_SHOWN_PATHS = {
-    "samples": r"D:\Sanger\ab1_1210",
+    "samples": r"D:\Sanger\ab1_1213",
     "outputs": r"D:\Sanger\out",
 }
 DB_NAME = "12S_fish_v3"
+# 示意資料的日期與規模: 對照表、Sanger 準備／執行／結果都用同一組, 連著看才對得上
+PREVIEW_REF_NAME = "ref_20261213.xlsx"
+PREVIEW_REF_DATE = datetime(2026, 12, 13, 9, 0)
+SANGER_SAMPLES = tuple(
+    f"{station}_{strand}"
+    for station in ("SXT-3aL-1", "SXT-3aL-2", "SXT-3aU-1", "ZB-3aU-1", "ZB-3aU-2", "ZB-3aL-1")
+    for strand in ("F", "R")
+)  # 正反向各一個 ab1; 結果頁沒有結果的樣本從這裡挑
+SANGER_COUNT = len(SANGER_SAMPLES)
+SANGER_REPORT_NAME = "12.13_N=12"  # 月.日_N=樣本數 (與 sanger.py 的結果檔命名同格式)
 
 
 def _make_ngs_folders(root: Path, suffix: str = "", broken: bool = False) -> dict[str, str]:
@@ -173,10 +184,10 @@ def _make_ngs_folders(root: Path, suffix: str = "", broken: bool = False) -> dic
 
 
 def _make_sanger_folders(root: Path) -> dict[str, str]:
-    samples = root / "ab1_1210"
+    samples = root / "ab1_1213"
     samples.mkdir(parents=True, exist_ok=True)
-    for i in range(1, 25):
-        (samples / f"SXT-{i:02d}.ab1").write_bytes(b"")
+    for name in SANGER_SAMPLES:
+        (samples / f"{name}.ab1").write_bytes(b"")
     outputs = root / "out"
     outputs.mkdir(parents=True, exist_ok=True)
     return {"samples": str(samples), "outputs": str(outputs), "database": "Teleostei-12S"}
@@ -277,7 +288,7 @@ def _enter_running(
     base = 1000.0
     now = base + elapsed
     page._now = lambda: now
-    count = 24 if isinstance(page, SangerPage) else len(STATIONS)
+    count = SANGER_COUNT if isinstance(page, SangerPage) else len(STATIONS)
     page._run = _FakeRun(count)
     page._info = _RunInfo(
         count=count,
@@ -408,8 +419,8 @@ def _select_custom(dialog: SettingsDialog) -> None:
     dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findText(PREVIEW_PRIMER["name"]))
 
 
-def _arm_delete(dialog: SettingsDialog) -> None:
-    """已儲存的組合按了一次「刪除」: 按鈕變成「確定刪除？」, 再按才刪"""
+def _mark_delete(dialog: SettingsDialog) -> None:
+    """已儲存的組合按了「刪除」: 清單裡不見, 訊息旁有「復原」, 按「確定」才真的刪"""
     _select_custom(dialog)
     dialog.delete_button.click()
 
@@ -454,7 +465,7 @@ RESULT_OUT = Path(SHOWN_PATHS["outputs"]) / "I_sorted_blasts"
 RESULT_ERROR = (
     "BLAST Database error: No alias or index file found for nucleotide database\n"
     "[12S_fish_v3] in search path [D:\\eDNA_Data\\db\\12S::]\n"
-    "Command: blastn -query site1_ZOTU.fasta -db 12S_fish_v3 -outfmt 6 -max_target_seqs 3\n"
+    "Command: blastn -query SXT-3aL-1_ZOTU.fasta -db 12S_fish_v3 -outfmt 6 -max_target_seqs 3\n"
     "Exit code: 2"
 )
 
@@ -515,10 +526,12 @@ def _ngs_report_of(kind: str) -> AnalysisReport:
 
 def _sanger_report_of(kind: str) -> SangerReport:
     unmatched = ("SXT-3aL-1_F", "SXT-3aL-1_R", "ZB-3aU-2_F") if kind == "partial" else ()
-    total = 12
+    assert set(unmatched) <= set(SANGER_SAMPLES)
+    total = SANGER_COUNT
+    outputs = Path(SANGER_SHOWN_PATHS["outputs"])
     return SangerReport(
-        total, total - len(unmatched), unmatched, Path(SANGER_SHOWN_PATHS["outputs"]) / "12.12_N=12.xlsx",
-        Path(SANGER_SHOWN_PATHS["outputs"]) / "12.12_N=12_zh.xlsx", (),
+        total, total - len(unmatched), unmatched, outputs / f"{SANGER_REPORT_NAME}.xlsx",
+        outputs / f"{SANGER_REPORT_NAME}_zh.xlsx", (),
     )  # fmt: skip
 
 
@@ -609,11 +622,28 @@ def _fish_clicked(window: MainWindow) -> None:
 
 
 def _log_open(window: MainWindow) -> None:
-    logger = logging.getLogger("preview")
-    logger.info("Sample info line: started")
-    logger.warning("Sample warning line: reference table is old")
-    logger.error("Sample error line: could not read file")
-    window.log_panel.set_open(True, animate=False)
+    """Log 面板展開: 換成固定的示意紀錄 (不帶出本機路徑與真實 log), 內容與預設畫面一致"""
+    panel = window.log_panel
+    version = fake_startup().app_version
+    lines = [
+        ("src.ui.main_window", tr(
+            "Trim2Sort 版本：{label} branch={branch} behind={behind} 本機修改={modified}",
+            label=version.label, branch=version.branch, behind=version.behind, modified=[],
+        )),
+        ("src.utils.tools", tr("工具全部就緒（{count} 個）", count=len(PREVIEW_TOOLS))),
+        ("src.utils.path_utils", tr(
+            "找到最新的 ref 檔案：{path}", path=rf"D:\Trim2Sort\ref\{PREVIEW_REF_NAME}"
+        )),
+    ]  # fmt: skip
+    panel.edit.clear()
+    panel._lines = 0
+    for second, (name, message) in enumerate(lines):
+        record = logging.makeLogRecord(
+            {"name": name, "levelno": logging.INFO, "levelname": "INFO", "msg": message}
+        )
+        record.created = (PREVIEW_REF_DATE + timedelta(minutes=41, seconds=2 + second)).timestamp()
+        panel._append(logging.INFO, panel._handler.format(record))
+    panel.set_open(True, animate=False)
 
 
 def _menu_pixmap(window: MainWindow, open_menu: Callable[[], None]) -> QPixmap:
@@ -1213,7 +1243,7 @@ STATES: dict[str, State] = {
         prepare=_primers_saved, render=lambda w: _dialog_pixmap(w, False, _select_custom)
     ),
     "settings-delete": State(
-        prepare=_primers_saved, render=lambda w: _dialog_pixmap(w, False, _arm_delete)
+        prepare=_primers_saved, render=lambda w: _dialog_pixmap(w, False, _mark_delete)
     ),
     "settings-new": State(
         prepare=_primers_saved, render=lambda w: _dialog_pixmap(w, False, _new_custom)
@@ -1234,6 +1264,14 @@ def parse_size(text: str) -> tuple[int, int]:
     return int(width), int(height)
 
 
+class _PreviewClock(datetime):
+    """Sanger 頁算結果檔名用的時鐘: 固定在示意資料的日期"""
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> "_PreviewClock":
+        return cls.fromtimestamp(PREVIEW_REF_DATE.timestamp(), tz)
+
+
 def open_state(name: str, size: str | None = None) -> tuple[MainWindow, QWidget]:
     """建立主視窗並擺到指定狀態; 回傳 (主視窗, 要截圖或稽核的元件)
 
@@ -1243,9 +1281,9 @@ def open_state(name: str, size: str | None = None) -> tuple[MainWindow, QWidget]
     """
     temp = Path(tempfile.mkdtemp(prefix="trim2sort_preview_"))
     primers.CUSTOM_FILE = temp / "ref" / "custom_primers.json"  # 不讀寫真的 ref/
-    ref_file = temp / "ref_20261212.xlsx"
+    ref_file = temp / PREVIEW_REF_NAME
     ref_file.write_bytes(b"")
-    env = PreviewEnv(str(ref_file), datetime.now() - timedelta(days=3), temp)
+    env = PreviewEnv(str(ref_file), PREVIEW_REF_DATE, temp)
     state = STATES[name]
     if state.prepare:
         state.prepare(env)
@@ -1255,6 +1293,9 @@ def open_state(name: str, size: str | None = None) -> tuple[MainWindow, QWidget]
     mock.patch.object(ngs_page, "warm_database", lambda *_a, **_k: 0).start()
     mock.patch.object(main_window, "read_reference_date", lambda _path: env.generated_at).start()
     mock.patch.object(main_window, "count_supplement_rows", lambda _path: 1).start()
+    mock.patch.object(sanger_page, "datetime", _PreviewClock).start()  # 結果檔名的「月.日」固定
+    # 設定對話框的工具路徑: 示意路徑 (不帶出本機的真實資料夾)
+    mock.patch.object(ngs_page, "find_tool", lambda name: PREVIEW_TOOL_DIR / f"{name}.exe").start()
     window = MainWindow(startup=state.startup() if state.startup else fake_startup())
     width, height = parse_size(size or state.size or DEFAULT_SIZE)
     window.setGeometry(20, 20, width, height)

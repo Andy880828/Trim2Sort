@@ -70,49 +70,50 @@ CARDS: dict[str, HelpEntry] = {
     "ngs-samples": HelpEntry(
         N_("樣本與資料庫"),
         N_(
-            "每個樣本需要成對的 R1／R2 檔案，樣本名稱取 R1 之前的部分，配不上對的檔案會擋下分析。"
-            "資料庫資料夾放 BLAST 資料庫，比對結果與學名都來自它；缺 taxdb 檔時學名會是 N/A。"
-            "輸出資料夾裡上一次的步驟資料夾（A 到 I）會在開始時清除，其他檔案不動。"
+            "每個樣本要有成對的 R1／R2，樣本名稱取 R1 之前的部分，配不上對就不能開始。"
+            "比對結果與學名都來自資料庫資料夾的 BLAST 資料庫；缺 taxdb 時學名是 N/A。"
+            "開始時會清除輸出資料夾裡上次的步驟資料夾（A 到 I），其他檔案不動。"
         ),
         (BLASTDB_README, BLAST_PAPER),
     ),
     "ngs-settings": HelpEntry(
         N_("分析設定"),
         N_(
-            "「參數」可改 Primer 組合、門檻與工具路徑；只有 Primer 組合會記住，門檻與工具關閉程式後回到預設。"
-            "中文名來自「中文名對照表」，以臺灣的魚為主：物種在表裡，帶出表上的中文名與科（表上空白的照樣空白）；"
-            "不在表裡，由屬名補科；屬也查不到就全部空白。"
+            "「參數」可改 Primer 組合、門檻與工具路徑；關閉程式後只記住 Primer 組合。"
+            "中文名來自「中文名對照表」（以臺灣的魚為主）：物種在表裡，帶出表上的中文名與科，表上空白的照樣空白；不在表裡，由屬名補科；屬也查不到就全部空白。"
         ),
         (FISHDB, TAICOL, FISHBASE),
     ),
     "ngs-primer": HelpEntry(
         N_("Primer 與門檻"),
         N_(
-            "cutadapt 依 Primer 剪掉兩端，找不到 Primer 的讀序丟棄。正反向都填訂購或文獻上的 5'→3' 序列（5.0 以前反向要填反向互補，現在不用）；按「儲存」存進 ref/custom_primers.json。"
-            "品質門檻：從第一個品質等於或低於此值（Phred）的鹼基起截斷。長度門檻：截斷後短於此長度的序列捨棄。"
+            "cutadapt 剪掉兩端 Primer，沒有的讀序丟棄。"
+            "正反向都填訂購或文獻上的 5'→3'（5.0 起反向不再填反向互補）。"
+            "品質門檻用 Phred 值，長度看截斷後。"
+            "命名的組合按「確定」後存進 ref/custom_primers.json。"
         ),
         (CUTADAPT_GUIDE, VSEARCH_REPO, MIFISH_PAPER),
     ),
     "ngs-tools": HelpEntry(
         N_("外部工具"),
         N_(
-            "分析用到三個外部程式：cutadapt 修剪 Primer，VSEARCH 合併與去噪，blastn 比對。"
-            "cutadapt 隨程式安裝，VSEARCH 與 BLAST+ 在啟動時自動下載，開始前都會檢查；"
-            "要用自己安裝的版本時，按「選擇」指定路徑。"
+            "分析用三個外部程式：cutadapt 修剪 Primer，VSEARCH 合併與去噪，blastn 比對。"
+            "cutadapt 隨程式安裝，VSEARCH 與 BLAST+ 在啟動時自動下載，開始前都會檢查。"
+            "要用自己安裝的版本，按「選擇」指定路徑。"
         ),
         (CUTADAPT_GUIDE, VSEARCH_REPO, BLAST_PAPER),
     ),
     "ngs-flow": HelpEntry(
         N_("九個步驟"),
         N_(
-            "A · Primer：cutadapt 剪掉 Primer，找不到 Primer 的讀序丟棄。\n"
-            "B · 合併：VSEARCH 把成對的 R1、R2 依重疊區接成一條。\n"
-            "C · 品質：從第一個品質等於或低於門檻的鹼基起截斷。\n"
+            "A · Primer：cutadapt 剪 Primer，沒有的讀序丟棄。\n"
+            "B · 合併：VSEARCH 依重疊區把 R1、R2 接成一條。\n"
+            "C · 品質：從第一個品質 ≤ 門檻的鹼基起截斷。\n"
             "D · 長度：只留長度達門檻的序列。\n"
-            "E · 去重：完全相同的序列併成一筆，記下次數。\n"
-            "F · ZOTU：去除定序錯誤與嵌合體，序列至少出現 8 次才保留。\n"
-            "G · OTU 表：合併後的讀序以 97% 相似度對回 ZOTU，計算每條的讀數。\n"
-            "H · BLAST：每條 ZOTU 與資料庫比對，取前三筆。\n"
+            "E · 去重：完全相同的序列併成一筆並計次。\n"
+            "F · ZOTU：去定序錯誤與嵌合體，少於 8 次的捨棄。\n"
+            "G · OTU 表：合併讀序依 97% 相似對回 ZOTU 計數。\n"
+            "H · BLAST：每條 ZOTU 比對資料庫，取前三筆。\n"
             "I · 整理：合併比對與讀數，輸出 Excel。"
         ),
         (CUTADAPT_GUIDE, VSEARCH_PAPER, UNOISE_PAPER),
@@ -121,35 +122,35 @@ CARDS: dict[str, HelpEntry] = {
     "results-ngs-table": HelpEntry(
         N_("結果表怎麼看"),
         N_(
-            "每列是一個樣本。讀數是結果檔 Reads 欄的總和，OTU 是不重複的 ZOTU 數，"
-            "物種是代表列（Identity 達 97%）的不同學名數，不含 N/A。"
-            "百分比的分母是該樣本的總讀數。NO HIT 是 BLAST 沒有任何比對的讀數比例；「—」代表沒有算，不是 0。"
+            "每列一個樣本。"
+            "讀數是結果檔 Reads 欄的總和；OTU 是不重複的 ZOTU 數；物種是代表列（Identity 達 97%）的不同學名數，不含 N/A。"
+            "百分比以該樣本的總讀數為分母；NO HIT 是 BLAST 沒有任何比對的讀數比例。"
+            "「—」是沒有算，不是 0。"
         ),
     ),
     "results-ngs-file": HelpEntry(
         N_("結果檔的欄位"),
         N_(
-            "每個樣本一個 xlsx，有對照表時另有含中文名的 _zh_added 版本。"
+            "每個樣本一個 xlsx；有對照表時另有含中文名的 _zh_added 版本。"
             "Identity 是與資料庫序列的相似度，Ratio 是佔總讀數的比例。"
-            "Stat 空白為代表列（Identity 達 97%）；*DUPE* 是另一物種也達 97%，兩者無法區分；"
-            "*FILTERED* 未達 97%；*NO HIT* 是 BLAST 沒有任何比對。"
+            "Stat 空白是代表列（Identity 達 97%）；*DUPE*：另一物種也達 97%，無法區分；*FILTERED*：未達 97%；*NO HIT*：BLAST 沒有任何比對。"
         ),
     ),
     # --- Sanger 頁 ---
     "sanger-samples": HelpEntry(
         N_("樣本與資料庫"),
         N_(
-            "選資料庫同時決定使用的 Primer 組合；資料庫固定放在 Trim2Sort 資料夾底下，缺少時開始前會說明。"
-            "樣本資料夾放 .ab1 檔，樣本編號取自檔名（去掉 _Primer-Added），編號重複就不能開始。"
+            "選資料庫同時決定 Primer 組合。"
+            "資料庫固定放在 Trim2Sort 資料夾底下，缺少時開始前會說明。"
+            "樣本資料夾放 .ab1 檔；樣本編號取自檔名（去掉 _Primer-Added），編號重複就不能開始。"
         ),
         (MIFISH_PAPER,),
     ),
     "sanger-settings": HelpEntry(
         N_("分析設定"),
         N_(
-            "「參數」只顯示這次使用的 Primer 組合與品質修剪門檻，Sanger 不能在這裡調整。"
-            "中文名來自「中文名對照表」：物種在表裡，帶出表上的中文名與科（表上空白的照樣空白）；"
-            "不在表裡，由屬名補科；屬也查不到就全部空白。"
+            "「參數」只顯示這次的 Primer 組合與品質修剪門檻，Sanger 不能在這裡調整。"
+            "中文名來自「中文名對照表」：物種在表裡，帶出表上的中文名與科，表上空白的照樣空白；不在表裡，由屬名補科；屬也查不到就全部空白。"
         ),
         (FISHDB, TAICOL, FISHBASE),
     ),
@@ -158,7 +159,7 @@ CARDS: dict[str, HelpEntry] = {
         N_(
             "1 · 讀取 ab1：取出序列與品質值。\n"
             "2 · 修剪：cutadapt 剪掉 Primer（兩個方向、頭尾各一處）與兩端品質低於 30 的鹼基。\n"
-            "3 · BLAST：每個樣本與資料庫比對，只取一筆。\n"
+            "3 · BLAST：每個樣本比對資料庫，只取一筆。\n"
             "4 · 整理：輸出 Excel；沒有結果的樣本列在最前面，只有編號。"
         ),
         (CUTADAPT_GUIDE, BLAST_PAPER),
@@ -166,70 +167,74 @@ CARDS: dict[str, HelpEntry] = {
     "results-sanger-table": HelpEntry(
         N_("結果表怎麼看"),
         N_(
-            "表格只列出沒有結果的樣本；原因可能是修剪後沒有序列，或 BLAST 沒有比對結果，表上不區分。"
-            "有比對結果的樣本在結果檔裡；全部都有結果時，這裡不列樣本。"
+            "表格只列出沒有結果的樣本：修剪後沒有序列，或 BLAST 沒有比對，表上不區分。"
+            "有結果的樣本在結果檔裡；全部都有結果時，這裡不列樣本。"
         ),
     ),
     "results-sanger-file": HelpEntry(
         N_("結果檔的欄位"),
         N_(
             "檔名是「月.日_N=樣本數」，另有含中文名的 _zh 版本；同一天同樣本數再跑會加上時間。"
-            "每個樣本取一筆比對，欄位為 No、Identity、Coverage、Scientific_name、Accession_number 與 bp（修剪後的序列長度）。"
+            "每個樣本一筆比對，欄位：No、Identity、Coverage、Scientific_name、Accession_number、bp（修剪後的長度）。"
         ),
     ),
     # --- 資料庫頁 ---
     "db-sequences": HelpEntry(
         N_("序列與物種對照"),
         N_(
-            "FASTA 的標頭要以 accession 開頭；程式用 accession2taxid 查出每條序列的 taxid，查不到的會全部列出並拒絕建庫。"
-            "「範例檔」開啟範例資料夾，可對照檔案的格式。自己定序的序列見「有自己定序的序列（沒有 accession）」。"
+            "FASTA 標頭要以 accession 開頭，程式用 accession2taxid 查出每條序列的 taxid；查不到的全部列出，不建庫。"
+            "「範例檔」開啟範例資料夾，可對照格式。"
+            "自己定序的序列見「有自己定序的序列（沒有 accession）」。"
         ),
         (FASTA_FORMAT, ACCESSION2TAXID_README),
     ),
     "db-own-sequences": HelpEntry(
         N_("自己定序的序列"),
         N_(
-            "這類序列沒有 accession，查不到 taxid，要用序列對照表指定：兩欄，序列編號（FASTA 標頭 > 後、第一個空白前的部分）與 taxid。"
-            "taxid 到 NCBI Taxonomy 用學名查；填好後，學名會列在「確認學名」，請逐筆核對。"
+            "這類序列沒有 accession，查不到 taxid，要用序列對照表指定。"
+            "表有兩欄：序列編號（FASTA 標頭 > 後、第一個空白前）與 taxid；taxid 到 NCBI Taxonomy 用學名查。"
+            "填好後學名列在「確認學名」，請逐筆核對。"
         ),
         (NCBI_TAXONOMY,),
     ),
     "db-taxdb": HelpEntry(
         N_("物種資訊"),
         N_(
-            "taxdb 是 NCBI 的物種名稱表，BLAST 用它把 taxid 轉成學名。選 taxdb.tar.gz 即可，不用解壓縮；"
-            "建庫時會一起放進輸出資料夾。沒有它，結果的學名會是 N/A。"
+            "taxdb 是 NCBI 的物種名稱表，BLAST 用它把 taxid 轉成學名。"
+            "直接選 taxdb.tar.gz，不用解壓縮；建庫時會一起放進輸出資料夾。"
+            "沒有它，結果的學名是 N/A。"
         ),
         (BLASTDB_FTP,),
     ),
     "db-output": HelpEntry(
         N_("名稱與輸出資料夾"),
         N_(
-            "資料庫名稱會顯示在 NGS 頁的資料庫選單，只能用英文字母、數字、底線與連字號，開頭要是英文字母或數字，最長 60 字。"
-            "輸出資料夾放建好的資料庫與紀錄檔；它和 FASTA 的路徑都不可有中文等非英文字元。"
+            "名稱只能用英文字母、數字、底線與連字號，開頭須是字母或數字，最長 60 字，會顯示在 NGS 頁的資料庫選單。"
+            "輸出資料夾放資料庫與紀錄檔；它和 FASTA 的路徑都不可有中文等非英文字元。"
             "已有同名資料庫時，開始前會問是否覆蓋。"
         ),
     ),
     "db-merge-sources": HelpEntry(
         N_("合併資料庫的方式"),
         N_(
-            "合併不重建資料庫，只產生一個 .nal 別名檔與紀錄檔，把來源串成一個，來源檔案不會被改動。"
-            "別名檔靠檔名找來源，所以來源必須放在輸出資料夾裡；不在的，開始時會整個複製進來。至少兩個、最多六個來源。"
+            "合併不重建資料庫，只產生 .nal 別名檔與紀錄檔把來源串起來，來源檔案不變。"
+            "別名檔靠檔名找來源，所以來源要在輸出資料夾裡；不在的，開始時整個複製進來。"
+            "來源至少兩個、最多六個。"
         ),
         (BLASTDB_README,),
     ),
     "db-plan": HelpEntry(
         N_("將要做什麼"),
         N_(
-            "檢查通過後，開始前先列出會做的事：建庫是序列數、各來源的 taxid 數與磁碟空間，"
-            "合併是要複製的檔案與容量。確認後再按開始；取消或失敗時，建到一半的資料庫會清掉。"
+            "檢查通過後先列出會做的事：建庫列序列數、各來源的 taxid 數與磁碟空間，合併列要複製的檔案與容量。"
+            "確認後再按開始；取消或失敗時，建到一半的資料庫會清掉。"
         ),
     ),
     "db-build-flow": HelpEntry(
         N_("建庫的四個步驟"),
         N_(
-            "1 · 對應 taxid：從 accession2taxid 只取出 FASTA 用得到的 accession，寫成 makeblastdb 的 taxid 對照表。\n"
-            "2 · 整理標頭：標頭含多個 accession（以分號連接）時，改用其中一個當 ID。\n"
+            "1 · 對應 taxid：從 accession2taxid 取出 FASTA 用到的 accession，寫成 makeblastdb 的 taxid 對照表。\n"
+            "2 · 整理標頭：標頭有多個 accession（以分號連接）時，改用其中一個當 ID。\n"
             "3 · 建庫：makeblastdb 建立資料庫。\n"
             "4 · 安裝：把資料庫與 taxdb 放進輸出資料夾。"
         ),

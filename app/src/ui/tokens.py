@@ -46,6 +46,7 @@ SELECTION = YELLOW_TINT  # 選取文字底; INK 在其上 > 11
 EDGE = "#2A2C32"  # 面板外框、標頭與動作列分界 (裝飾)
 SEP = "#24262B"  # 面板內列分隔 (裝飾)
 CONTROL_EDGE = "#3A3D45"  # 按鈕框、未到步驟框、捲軸; 1.6 (按鈕靠文字辨識)
+SCROLL_ON_RAISED = "#4A4E57"  # 對話框 (RAISED 底) 的捲軸把手; 1.8, 不低於頁面捲軸的 1.6
 INPUT_EDGE = "#6E7480"  # 欄位 hover 框; 對 PANEL 3.6 (非文字 3:1)
 CONTROL_HOVER = "#2C2F36"  # 次要按鈕與 ghost hover
 CONTROL_PRESS = "#33363D"  # 次要按鈕 pressed
@@ -293,7 +294,7 @@ SIZE = {
     "dialog_w": 560,
     "dialog_title_h": 52,
     "dialog_pad": 16,
-    "dialog_row_h": 40,
+    "dialog_row_h": 36,  # 40 → 36: 選已儲存的自訂組合時 (多一列名稱), 1040x660 仍一次看完
     "dialog_label_x": 14,
     "dialog_control_x": 140,  # 控制項左緣距面板左緣
     "dialog_error_h": 22,

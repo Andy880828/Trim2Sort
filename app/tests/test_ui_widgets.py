@@ -739,6 +739,51 @@ def test_every_manuscript_section_is_present_and_the_dropped_one_is_not() -> Non
     assert not any("數字偏怪" in text or "NO HIT 偏多" in text for text in F.LINES.values())
 
 
+def test_milestone_labels_stay_centred_unless_they_would_leave_the_card_inset() -> None:
+    """里程碑標籤置中在圓點下方; 第一個或最後一個太寬時只往內推到貼齊內距線, 不凸到卡片邊框"""
+    left, right = 16.0, 616.0
+    assert paint.milestone_label_center(31, 24, left, right) == 31  # 放得下: 維持置中
+    assert paint.milestone_label_center(31, 56, left, right) == left + 28  # 第一個太寬: 左緣貼齊
+    assert (
+        paint.milestone_label_center(601, 46, left, right) == right - 23
+    )  # 最後一個太寬: 右緣貼齊
+    assert paint.milestone_label_center(300, 200, left, right) == 300  # 中間的不受影響
+    assert paint.milestone_label_center(31, 900, left, right) == (left + right) / 2  # 區塊比標籤窄
+
+
+def test_milestones_draw_every_label_inside_the_block(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """實際的繪製路徑: 每個標籤 (含粗體的目前步驟) 的左右緣都在區塊內, 放得下的仍以圓點為中心"""
+    widths = {"對應 taxid": 55.0, "整理標頭": 48.0, "建庫": 24.0, "別名檔的長標籤": 90.0}
+    drawn: list[tuple[str, float]] = []
+
+    def fake_draw_text(_p, x, _y, text, *_args, **kwargs):
+        if kwargs.get("align") == "c" and text in widths:
+            drawn.append((text, x))
+        return widths.get(text, 10.0)
+
+    monkeypatch.setattr(paint, "text_width", lambda text, *_a, **_k: widths[text])
+    monkeypatch.setattr(paint, "draw_text", fake_draw_text)
+    image = QImage(700, 120, QImage.Format.Format_ARGB32_Premultiplied)
+    painter = QPainter(image)
+    x, w = 16.0, 600.0
+    labels = [(str(i + 1), name) for i, name in enumerate(widths)]
+    for current in range(len(labels)):
+        drawn.clear()
+        paint.milestones(painter, x, 46, w, labels, current)
+        assert [name for name, _ in drawn] == list(widths)
+        for name, cx in drawn:
+            half = widths[name] / 2
+            assert cx - half >= x and cx + half <= x + w, (name, cx)
+        edge = paint.MILESTONE["halo_r"]
+        gap = (w - 2 * edge) / (len(labels) - 1)
+        assert drawn[1][1] == x + edge + gap and drawn[2][1] == x + edge + 2 * gap  # 中間兩個置中
+        assert drawn[0][1] == x + widths["對應 taxid"] / 2  # 第一個: 左緣貼齊內距線
+        assert drawn[3][1] == x + w - widths["別名檔的長標籤"] / 2  # 最後一個: 右緣貼齊
+    painter.end()
+
+
 def test_wrap_never_starts_a_line_with_fullwidth_punctuation() -> None:
     for width in range(60, 200, 7):
         for line in paint.wrap(

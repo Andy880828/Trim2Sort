@@ -32,7 +32,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from src.ngs import AnalysisReport, NGSRequest, Sample, SampleOutcome, SampleStatus
-from src.primers import COI_F1R1, MIFISH_U, PrimerSet
+from src.primers import COI_F1R1, MIFISH_U, PrimerSet, save_custom_primers
 from src.sanger import SangerReport
 from src.ui import analysis, fish_lines, main_window, ngs_page, sanger_page
 from src.ui.analysis import (
@@ -1194,7 +1194,7 @@ def test_settings_builtin_locks_primers_and_new_keeps_the_draft(app: QApplicatio
     assert dialog.forward_edit.isReadOnly()
     assert dialog.forward_edit.property("plain") is True  # 固定的 Primer 畫成純文字
     assert dialog.forward_edit.toolTip() == ""
-    assert dialog.rows["name"].isHidden() and dialog.save_button.isHidden()
+    assert dialog.rows["name"].isHidden() and dialog.delete_button.isHidden()
     assert dialog.rows["reverse"].note_holder.isHidden()  # 內建: 不顯示填法說明
     items = [dialog.mode_combo.itemText(i) for i in range(dialog.mode_combo.count())]
     assert items == ["MiFish-U", "COI F1/R1", "新增自訂…"]
@@ -1204,6 +1204,7 @@ def test_settings_builtin_locks_primers_and_new_keeps_the_draft(app: QApplicatio
     assert not dialog.forward_edit.isReadOnly()
     assert not dialog.rows["name"].isHidden() and dialog.delete_button.isHidden()
     assert "5'→3'" in dialog.rows["reverse"].note.text()
+    assert dialog.name_edit.placeholderText() == "不填名稱就只用這一次，不儲存"
     dialog.forward_edit.setText("ACGT")
     dialog.mode_combo.setCurrentIndex(0)
     assert dialog.forward_edit.text() == MIFISH_U.forward
@@ -1211,8 +1212,14 @@ def test_settings_builtin_locks_primers_and_new_keeps_the_draft(app: QApplicatio
     assert dialog.forward_edit.text() == "ACGT"  # 切回新增: 使用者輸入還在
 
 
-def test_settings_restore_defaults(app: QApplication) -> None:
+def test_settings_restore_defaults(app: QApplication, custom_primers_file: Path) -> None:
+    """還原預設: 組合、門檻回到預設, 並捨棄還沒確定的組合變更; 已儲存的組合 (檔案) 不動"""
+    save_custom_primers([PrimerSet(*MIFISH_E)], backup_first=False)
+    before = custom_primers_file.read_bytes()
     dialog = make_dialog(app)
+    select_named(dialog, "MiFish-E")
+    dialog.name_edit.setText("改過的名稱")
+    dialog.delete_button.click()
     select_new(dialog)
     dialog.quality_edit.setText("x")
     assert not dialog.ok_button.isEnabled()
@@ -1220,6 +1227,10 @@ def test_settings_restore_defaults(app: QApplication) -> None:
     assert dialog.values() == default_values()
     assert dialog.ok_button.isEnabled()
     assert dialog.selected() is MIFISH_U
+    assert [s.name for s in dialog.custom_sets()] == ["MiFish-E"]  # 刪除與改名都捨棄
+    assert dialog.undo_button.isHidden() and dialog.message_text() == ""
+    dialog.accept()
+    assert custom_primers_file.read_bytes() == before
 
 
 def _file_sets(path: Path) -> list[dict[str, str]]:
@@ -1233,68 +1244,146 @@ def _file_sets(path: Path) -> list[dict[str, str]]:
 MIFISH_E = ("MiFish-E", "GTTGGTAAATCTCGTGCCAGC", "CATAGTGGGGTATCTAATCCTAGTTTG")
 
 
-def test_settings_add_save_rename_overwrite_delete_and_reopen(
+def fill_new(dialog: SettingsDialog, name: str, forward: str, reverse: str) -> None:
+    select_new(dialog)
+    dialog.name_edit.setText(name)
+    dialog.forward_edit.setText(forward)
+    dialog.reverse_edit.setText(reverse)
+
+
+def test_settings_new_named_set_is_written_only_on_ok(
     app: QApplication, custom_primers_file: Path
 ) -> None:
-    """經過對話框物件 (不是只測資料層): 新增、儲存、改名、覆蓋、刪除與復原, 重開後清單與檔案一致"""
+    """新增有名稱: 對話框開著時不寫檔, 按「確定」才寫, 這次也用它 (有名稱)"""
     dialog = make_dialog(app)
     dialog.show()
-    select_new(dialog)
-    assert not dialog.save_button.isEnabled()  # 名稱空白: 不能存, 但可以直接跑
-    dialog.name_edit.setText("  MiFish-E ")
-    dialog.forward_edit.setText(MIFISH_E[1].lower())
-    dialog.reverse_edit.setText(MIFISH_E[2])
-    assert dialog.save_button.isEnabled()
-    dialog.save_button.click()
+    fill_new(dialog, "  MiFish-E ", MIFISH_E[1].lower(), MIFISH_E[2])
+    assert not custom_primers_file.exists(), "確定前不可寫檔"
+    assert [s.name for s in dialog.custom_sets()] == ["MiFish-E"]  # 按確定後會有的組合
+    dialog.accept()
+    assert dialog.result() == QDialog.DialogCode.Accepted
     assert _file_sets(custom_primers_file) == [
         {"name": "MiFish-E", "forward": MIFISH_E[1], "reverse": MIFISH_E[2]}
     ]
-    assert dialog.selected() == PrimerSet(*MIFISH_E)
-    assert dialog.message_text() == "已儲存「MiFish-E」"
-    assert not dialog.save_button.isEnabled()  # 與檔案相同: 沒有東西可存
-    assert dialog.values().primer_set == PrimerSet(*MIFISH_E)  # 已儲存: 有名稱
-
-    # 與內建同名: 名稱下方是錯誤, 不能存
-    dialog.name_edit.setText("mifish-u")
-    assert dialog.error_text("name") == "不可與內建組合同名"
-    assert not dialog.save_button.isEnabled()
-    # 改名
-    dialog.name_edit.setText("E 組")
-    dialog.save_button.click()
-    assert [s["name"] for s in _file_sets(custom_primers_file)] == ["E 組"]
-
-    # 再新增一組, 名稱與既有的相同 (不分大小寫): 先提醒「會取代」, 存了才取代
-    select_new(dialog)
-    dialog.name_edit.setText("e 組")
-    dialog.forward_edit.setText("ACGTACGT")
-    dialog.reverse_edit.setText("TTTTGGGG")
-    assert dialog.error_text("name") == "會取代既有的「E 組」"
-    assert dialog.save_button.isEnabled()
-    dialog.save_button.click()
-    assert _file_sets(custom_primers_file) == [
-        {"name": "e 組", "forward": "ACGTACGT", "reverse": "TTTTGGGG"}
-    ]
-    assert dialog.mode_combo.count() == 4
-
-    # 刪除: 第一次只換成「確定刪除？」, 改動任何東西就取消; 第二次才刪
-    dialog.delete_button.click()
-    assert dialog.delete_button.text() == "確定刪除？"
-    dialog.forward_edit.setText("ACGTACGTA")
-    assert dialog.delete_button.text() == "刪除"
-    dialog.forward_edit.setText("ACGTACGT")
-    dialog.delete_button.click()
-    dialog.delete_button.click()
-    assert _file_sets(custom_primers_file) == []
-    assert dialog.selected() is None and dialog.name_edit.text() == "e 組"  # 欄位留著
-    assert dialog.message_text() == "已刪除「e 組」；要復原，按「儲存」"
-    dialog.save_button.click()  # 復原
-    assert [s["name"] for s in _file_sets(custom_primers_file)] == ["e 組"]
-    dialog.close()
+    assert dialog.values().primer_set == PrimerSet(*MIFISH_E)
 
     reopened = make_dialog(app)
     items = [reopened.mode_combo.itemText(i) for i in range(reopened.mode_combo.count())]
-    assert items == ["MiFish-U", "COI F1/R1", "e 組", "新增自訂…"]
+    assert items == ["MiFish-U", "COI F1/R1", "MiFish-E", "新增自訂…"]
     reopened.close()
+
+
+def test_settings_new_unnamed_set_is_used_once_and_not_written(
+    app: QApplication, custom_primers_file: Path
+) -> None:
+    dialog = make_dialog(app)
+    fill_new(dialog, "", "ACGT", "TTGA")
+    assert dialog.ok_button.isEnabled() and dialog.error_text("name") == ""
+    dialog.accept()
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert not custom_primers_file.exists()
+    assert dialog.values().primer_set == PrimerSet("", "ACGT", "TTGA")  # 沒有名稱 = 只用這一次
+
+
+def test_settings_edit_then_cancel_keeps_the_file_bytes(
+    app: QApplication, custom_primers_file: Path
+) -> None:
+    """修改、改名、新增、刪除後按「取消」: 檔案逐位元組不變"""
+    save_custom_primers([PrimerSet(*MIFISH_E), PrimerSet("B", "ACGT", "TTGA")], backup_first=False)
+    before = custom_primers_file.read_bytes()
+    dialog = make_dialog(app)
+    dialog.show()
+    select_named(dialog, "MiFish-E")
+    dialog.name_edit.setText("E 組")
+    dialog.forward_edit.setText("ACGTACGT")
+    select_named(dialog, "B")
+    dialog.delete_button.click()
+    fill_new(dialog, "C", "ACGT", "TTGA")
+    dialog.reject()
+    assert dialog.result() == QDialog.DialogCode.Rejected
+    assert custom_primers_file.read_bytes() == before
+
+
+def test_settings_edit_rename_and_replace_are_written_on_ok(
+    app: QApplication, custom_primers_file: Path
+) -> None:
+    save_custom_primers([PrimerSet(*MIFISH_E), PrimerSet("B", "ACGT", "TTGA")], backup_first=False)
+    dialog = make_dialog(app)
+    dialog.show()
+    select_named(dialog, "MiFish-E")
+    assert dialog.rows["reverse"].note_holder.isHidden()  # 已儲存的組合不顯示填法說明
+    # 與內建同名: 錯誤, 「確定」停用; 名稱空白: 已儲存的組合不可沒有名稱
+    dialog.name_edit.setText("mifish-u")
+    assert dialog.error_text("name") == "不可與內建組合同名"
+    assert not dialog.ok_button.isEnabled()
+    dialog.name_edit.setText(" ")
+    assert dialog.error_text("name") == "名稱不可空白" and not dialog.ok_button.isEnabled()
+    # 改名成另一個組合的名稱 (不分大小寫): 先提醒「會取代」, 按確定才取代
+    dialog.name_edit.setText("b")
+    assert dialog.error_text("name") == "會取代既有的「B」"
+    assert dialog.ok_button.isEnabled()
+    dialog.forward_edit.setText("GGGG")
+    dialog.accept()
+    assert _file_sets(custom_primers_file) == [
+        {"name": "b", "forward": "GGGG", "reverse": MIFISH_E[2]}
+    ]
+    assert dialog.values().primer_set == PrimerSet("b", "GGGG", MIFISH_E[2])
+
+
+def test_settings_invalid_edit_on_another_set_stops_ok_and_is_shown(
+    app: QApplication, custom_primers_file: Path
+) -> None:
+    """改壞了一組再切到別組按「確定」: 不寫也不關, 選回改壞的那一組並顯示錯誤"""
+    save_custom_primers([PrimerSet(*MIFISH_E)], backup_first=False)
+    before = custom_primers_file.read_bytes()
+    dialog = make_dialog(app)
+    dialog.show()
+    select_named(dialog, "MiFish-E")
+    dialog.forward_edit.setText("GT!!")
+    dialog.mode_combo.setCurrentIndex(0)
+    assert dialog.ok_button.isEnabled()
+    dialog.accept()
+    assert dialog.isVisible() and custom_primers_file.read_bytes() == before
+    assert dialog.selected() == PrimerSet(*MIFISH_E) and dialog.error_text("forward")
+    dialog.close()
+
+
+def test_settings_delete_is_marked_until_ok_and_can_be_undone(
+    app: QApplication, custom_primers_file: Path
+) -> None:
+    save_custom_primers([PrimerSet(*MIFISH_E), PrimerSet("B", "ACGT", "TTGA")], backup_first=False)
+    before = custom_primers_file.read_bytes()
+    # 刪除 → 取消: 還在
+    dialog = make_dialog(app)
+    dialog.show()
+    select_named(dialog, "MiFish-E")
+    dialog.delete_button.click()
+    assert dialog.mode_combo.findText("MiFish-E") < 0  # 清單裡立刻不見
+    assert dialog.selected() is MIFISH_U  # 開啟時選的組合 (預設) 還在: 選它
+    assert dialog.message_text() == "已刪除「MiFish-E」，按「確定」後生效"
+    assert not dialog.undo_button.isHidden()
+    assert custom_primers_file.read_bytes() == before
+    dialog.reject()
+    assert custom_primers_file.read_bytes() == before
+    # 刪除 → 復原: 回到清單並選到它
+    dialog = make_dialog(app)
+    dialog.show()
+    select_named(dialog, "MiFish-E")
+    dialog.delete_button.click()
+    dialog.undo_button.click()
+    assert dialog.selected() == PrimerSet(*MIFISH_E)
+    assert dialog.undo_button.isHidden() and dialog.message_text() == ""
+    dialog.accept()
+    assert custom_primers_file.read_bytes() == before  # 沒有變更: 不改寫
+    # 刪除 → 確定: 不在了
+    dialog = make_dialog(app, values=SettingsValues(PrimerSet(*MIFISH_E), 20, 150, {}))
+    dialog.show()
+    assert dialog.selected() == PrimerSet(*MIFISH_E)
+    dialog.delete_button.click()
+    assert dialog.selected() is MIFISH_U  # 開啟時選的就是被刪的: 改選預設
+    dialog.accept()
+    assert [s["name"] for s in _file_sets(custom_primers_file)] == ["B"]
+    assert dialog.values().primer_set is MIFISH_U
 
 
 @pytest.mark.parametrize(
@@ -1328,23 +1417,22 @@ def test_settings_broken_file_is_shown_kept_and_backed_up_before_rewrite(
     assert not dialog.rows["mode"].note_holder.isHidden()
     select_named(dialog, "COI F1/R1")  # 換組合: 檔案的問題仍然顯示
     assert problem in dialog.message_text()
-    dialog.close()
-    assert custom_primers_file.read_text(encoding="utf-8") == content  # 存檔前不改寫
+    assert "備份" not in dialog.message_text()  # 沒有變更: 不會寫, 也不提備份
+    dialog.accept()  # 沒有變更就按確定: 不改寫
+    assert custom_primers_file.read_text(encoding="utf-8") == content
+    assert not custom_primers_file.with_name("custom_primers.json.bak").exists()
 
     dialog = make_dialog(app)
-    select_new(dialog)
-    dialog.name_edit.setText("New")
-    dialog.forward_edit.setText("ACGT")
-    dialog.reverse_edit.setText("TTGA")
-    dialog.save_button.click()
+    fill_new(dialog, "New", "ACGT", "TTGA")
+    assert "原檔先備份為 custom_primers.json.bak" in dialog.message_text()  # 寫之前先說
+    assert custom_primers_file.read_text(encoding="utf-8") == content
+    dialog.accept()
     backup = custom_primers_file.with_name("custom_primers.json.bak")
     assert backup.read_text(encoding="utf-8") == content  # 原檔先備份
     assert [s["name"] for s in _file_sets(custom_primers_file)] == [*loaded, "New"]
-    assert "已備份為 custom_primers.json.bak" in dialog.message_text()
-    dialog.close()
 
 
-def test_settings_save_failure_is_shown_and_list_unchanged(
+def test_settings_save_failure_is_shown_and_dialog_stays_open(
     app: QApplication, custom_primers_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fail(*_a: object, **_k: object) -> None:
@@ -1352,13 +1440,12 @@ def test_settings_save_failure_is_shown_and_list_unchanged(
 
     monkeypatch.setattr("src.ui.settings_dialog.save_custom_primers", fail)
     dialog = make_dialog(app)
-    select_new(dialog)
-    dialog.name_edit.setText("X")
-    dialog.forward_edit.setText("ACGT")
-    dialog.reverse_edit.setText("TTGA")
-    dialog.save_button.click()
-    assert dialog.message_text() == "無法儲存自訂 Primer：denied"
-    assert dialog.custom_sets() == [] and dialog.selected() is None
+    dialog.show()
+    fill_new(dialog, "X", "ACGT", "TTGA")
+    dialog.accept()
+    assert dialog.isVisible() and dialog.result() != QDialog.DialogCode.Accepted
+    assert dialog.message_text().startswith("無法儲存自訂 Primer：denied")
+    assert not custom_primers_file.exists()
     dialog.close()
 
 
@@ -1408,8 +1495,6 @@ def test_thresholds_and_unsaved_primers_are_not_remembered(
 def test_primer_set_name_is_remembered_and_restored(
     app: QApplication, state_file: Path, shell: FakeShell, custom_primers_file: Path
 ) -> None:
-    from src.primers import save_custom_primers
-
     save_custom_primers([PrimerSet(*MIFISH_E)], backup_first=False)
     page = NgsPage(shell)  # type: ignore[arg-type]
     try:
@@ -2149,8 +2234,8 @@ def test_real_font_layout_pages_and_dialog(tmp_path: Path) -> None:
         cut = [c for c in info["cut"] if c[0] != "path"]
         assert cut == [], (name, cut)
     for language, (plain, one, many) in result["dialog"].items():
-        # 900x540 的主視窗放不下完整表單: 對話框不頂到視窗邊 (上下各留 dialog_window_gap), 內容區改成捲動
-        assert plain[0] <= 540 - 2 * SIZE["dialog_window_gap"] and plain[1], (language, plain)
+        # 選內建組合時 900x540 也一次看完 (列高 36 之後放得下): 不頂到視窗邊, 內容區不用捲動
+        assert plain[0] <= 540 - 2 * SIZE["dialog_window_gap"] and not plain[1], (language, plain)
         height, _scrolls, ok_bottom = one
         assert height <= SIZE["dialog_max_h"] and ok_bottom <= height, (language, one)
         # 900x540: 對話框上下各留 dialog_window_gap, 放不下時只有內容區捲動 (標題與按鈕固定)

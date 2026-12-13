@@ -112,7 +112,7 @@ BLASTDB: dict[str, str] = {
     "有無法使用的列": "Rows that cannot be used",
     "輸出資料夾已有名為 {name} 的資料庫檔案，不能覆蓋，請換一個名稱：": "{name} already exists in the output folder; choose another name:",
     "未知": "Unknown",
-    "有 {count} 條序列對不到 taxid，未建庫。若是自己定序的序列，請展開「有自己定序的序列（沒有 accession）」，在序列對照表補上這些編號；否則請確認它們是正確的 accession：": '{count} sequences have no taxid, so no database was built. If they are your own sequences, open "I have my own sequences (no accession)" and add these IDs to the sequence table; otherwise check that they are valid accessions:',
+    "有 {count} 條序列對不到 taxid，未建庫。若是自己定序的序列，請展開「有自己定序的序列（沒有 accession）」，在序列對照表補上這些編號；否則請確認它們是正確的 accession：": '{count} sequences have no taxid; not built. If they are your own sequences, open "I have my own sequences (no accession)" and add these IDs to the sequence table; otherwise check that they are valid accessions:',
     "輸出資料夾已有名為 {title} 的資料庫，建庫會覆蓋這些檔案：": "The output folder already has a database named {title}; building will overwrite these files:",
     "序列對照表有 {count} 列無法使用：": "{count} rows of the sequence table cannot be used:",
     "序列對照表有 {count} 個序列編號重複出現：": "{count} sequence IDs appear more than once in the sequence table:",

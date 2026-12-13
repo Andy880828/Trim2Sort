@@ -245,6 +245,12 @@ def _parse_entry(raw: object, taken: set[str]) -> PrimerSet:
     return PrimerSet(name, forward, reverse)
 
 
+def backup_path(path: Path | None = None) -> Path:
+    """檔案有問題時, 改寫前的備份位置 (原檔名加 .bak)"""
+    path = path or CUSTOM_FILE
+    return path.with_name(path.name + ".bak")
+
+
 def save_custom_primers(
     sets: Sequence[PrimerSet], backup_first: bool, path: Path | None = None
 ) -> Path | None:
@@ -256,7 +262,7 @@ def save_custom_primers(
     path = path or CUSTOM_FILE
     backup: Path | None = None
     if backup_first and path.exists():
-        backup = path.with_name(path.name + ".bak")
+        backup = backup_path(path)
         shutil.copy2(path, backup)
         logger.info(tr("自訂 Primer 檔有問題，改寫前已備份：{path}", path=backup))
     data = {

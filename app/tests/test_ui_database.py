@@ -6,6 +6,7 @@
 """
 
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 import os
 from pathlib import Path
 import threading
@@ -46,6 +47,7 @@ from src.ui.database_page import (
     step_for_fraction,
 )
 from src.ui.fish_lines import DB_BUILD, DB_MERGE
+from src.ui.paint import BadgeState
 from src.ui.theme import apply_theme
 from src.ui.worker import TaskRunner
 from src.utils import i18n
@@ -258,6 +260,23 @@ def test_empty_page_blocks_start_and_lists_what_is_missing(page: DatabasePage) -
     page.set_op(DB_MERGE)
     assert page.action.start_button.text() == "開始合併"
     assert "來源資料庫" in page.action.status_text
+
+
+def test_accession2taxid_is_required_only_without_a_sequence_table(
+    page: DatabasePage, backend: Backend
+) -> None:
+    """S7: 沒選序列對照表時 accession2taxid 列進「還缺」、編號圓不算完成、不送檢查; 選了表就不算缺"""
+    fill_build(page, accession2taxid="")
+    assert page.action.status_text == "還缺：accession2taxid"
+    assert page.build_rows["fasta"].state is BadgeState.NOW
+    time.sleep(0.5)
+    QCoreApplication.processEvents()
+    assert backend.build_requests == [], "缺必填欄位時不可送後端檢查"
+    page.fill(DB_BUILD, seq_table="table.tsv")
+    assert "還缺" not in page.action.status_text
+    assert page.build_rows["fasta"].state is not BadgeState.NOW
+    ready(page)
+    assert backend.build_requests[-1].accession2taxid is None
 
 
 def test_partial_page_does_not_call_backend(page: DatabasePage, backend: Backend) -> None:
@@ -714,6 +733,11 @@ def test_merge_flow_shows_copy_size_and_ngs_hint(
     page.action.start_button.click()
     wait_until(lambda: page._view == "result")
     assert "(Combined) Mix" in page.result_note.text() and "NGS" in page.result_note.text()
+    # 動作列與建庫同型「數量 → 產物」, 不是「選單名稱 → 資料夾名稱」(兩邊同名)
+    assert "100 條序列 → Mix" in page.action.status_text
+    assert page._result_detail() == "100 條序列 → Mix"
+    page._result = replace(result, sequences=None)  # 讀不到序列數: 寫來源數, 不湊 0
+    assert page._result_detail() == "2 個來源 → Mix"
     assert not page.open_report_button.isVisibleTo(page.result_view)
     assert page.say().line_id == "dbm-done-1"
 

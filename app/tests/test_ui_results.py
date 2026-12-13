@@ -43,8 +43,10 @@ from src.ui.results_view import (
     ResultsView,
     abbreviate_genus,
     common_suffix,
+    elide_distinct,
     format_elapsed,
     layout_species,
+    name_overlaps,
     percent_text,
     species_name,
 )
@@ -424,6 +426,56 @@ def test_elided_sample_name_gets_a_tooltip_with_the_full_name(
     )
     assert view.table.tooltip_for(index_of(view, name)) == name
     assert view.table.tooltip_for(index_of(view, "B2")) == ""  # 沒被省略就沒有 tooltip
+
+
+MIDDLE_SITES = ("A01", "A02", "B01", "B12")
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        # 只有中段不同 (共同前綴與共同後綴都很長)
+        [f"PROJ2026-Kenting_{site}_BXA66618-1231_L1" for site in MIDDLE_SITES],
+        # 混批: 同一個測站出現在兩批 (只差在批號與 lane), 不同測站只差在中段
+        [
+            f"PROJ2026-Kenting_{site}{batch}"
+            for site in MIDDLE_SITES
+            for batch in (SUFFIX, "_BXB77001-0108_L2")
+        ],
+    ],
+)
+def test_elided_sample_names_stay_distinct_at_the_minimum_width(
+    make: Factory, tmp_path: Path, names: list[str]
+) -> None:
+    """V1: 最小欄寬下省略後的樣本名兩兩不同, 且都保住各自的測站代碼; 完整名稱在 tooltip"""
+    view = make(ngs_report(tmp_path, outcomes=tuple(ok(n, tmp_path) for n in names), warnings=()))
+    model = view.results_model
+    room = RES["sample_min"] - RES["sample_elide_gap"]
+    shown = {model.display_name(r): model.shown_name(r, room) for r in range(model.rowCount())}
+    assert all(text != full for full, text in shown.items()), "名稱要長到在最小欄寬下會被省略"
+    assert len(set(shown.values())) == len(names), shown
+    for full, text in shown.items():
+        site = next(s for s in MIDDLE_SITES if f"_{s}" in full)
+        assert site in text, (full, text)
+        width = paint.text_width(
+            text, tokens.TYPE["table_body"].px, tokens.TYPE["table_body"].weight
+        )
+        assert width <= room, (text, width)
+
+
+def test_elide_distinct_keeps_the_differing_part_by_character_count() -> None:
+    """純函式: 以字數當寬度, 確認保住的段落 (前段補到底線邊界, 後段補滿剩下的空間)"""
+    names = [
+        "SXT-3aL-1_BXA66618-1231_L1",
+        "SXT-3aL-2_BXA66618-1231_L1",
+        "SXT-3aL-1_BXB77001-0108_L2",
+    ]
+    overlaps = name_overlaps(names)
+    shown = [elide_distinct(n, o, 16, len) for n, o in zip(names, overlaps, strict=True)]
+    assert len(set(shown)) == 3 and all(len(s) <= 16 for s in shown), shown
+    assert shown[0].startswith("SXT-3aL-1") and shown[1].startswith("SXT-3aL-2")
+    assert shown[0].endswith("L1") and shown[2].endswith("L2"), shown
+    assert elide_distinct("SHORT", (), 16, len) == "SHORT"
 
 
 # --- 百分比與分母 ---

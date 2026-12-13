@@ -95,7 +95,9 @@ DEFAULT_SOURCES = 2
 GIB = 1024**3
 MIB = 1024**2
 # 動作列與蝦虎要用的欄位代號 (依序是「還缺」的列出順序)
-BUILD_REQUIRED = ("fasta", "taxdb", "title", "output")
+# accession2taxid 只在沒選序列對照表時必填 (選了表, 每條序列是否都有著落由後端檢查時判斷)
+BUILD_REQUIRED = ("fasta", "accession2taxid", "taxdb", "title", "output")
+ACCESSION_OPTIONAL_WITH = "seq_table"
 MERGE_REQUIRED = ("sources", "name", "output")
 # 編號圓: 列代號 → 它所屬的區段 (同一區段的列都沒有錯誤且必填的有填, 編號圓才是完成)
 BUILD_GROUPS: dict[str, tuple[str, ...]] = {
@@ -717,16 +719,23 @@ class DatabasePage(AnalysisPageBase):
     def _missing(self) -> list[str]:
         """必填欄位中還沒填的欄位代號 (空白才算; 有錯的不算缺)"""
         if self._op == DB_BUILD:
-            return [k for k in BUILD_REQUIRED if not self.text_of(k)]
+            return [k for k in self._build_required() if not self.text_of(k)]
         missing = []
         if len(self._filled_sources()) < DEFAULT_SOURCES:
             missing.append("sources")
         missing += [k for k in ("name", "output") if not self.text_of(k)]
         return missing
 
+    def _build_required(self) -> tuple[str, ...]:
+        """建庫的必填欄位 (依「還缺」的列出順序); 選了序列對照表時 accession2taxid 不算必填"""
+        if self.text_of(ACCESSION_OPTIONAL_WITH):
+            return tuple(k for k in BUILD_REQUIRED if k != "accession2taxid")
+        return BUILD_REQUIRED
+
     def _missing_names(self, missing: list[str]) -> list[str]:
         names = {
             "fasta": tr("序列 FASTA"),
+            "accession2taxid": "accession2taxid",
             "taxdb": "taxdb",
             "title": tr("資料庫名稱"),
             "output": tr("輸出資料夾"),
@@ -1113,7 +1122,8 @@ class DatabasePage(AnalysisPageBase):
         rows = self._rows()
         if self._op == DB_BUILD:
             groups: dict[str, tuple[str, ...]] = BUILD_GROUPS
-            needs = {"fasta": ("fasta",), "taxdb": ("taxdb",), "title": ("title", "output")}
+            required = self._build_required()
+            needs = {key: tuple(k for k in keys if k in required) for key, keys in groups.items()}
         else:
             groups = {
                 "source1": tuple(k for k in rows if k.startswith("source")),
@@ -1545,11 +1555,19 @@ class DatabasePage(AnalysisPageBase):
                 name=result.database_name,
             )
         if isinstance(result, MergeResult):
+            # 與建庫同型「數量 → 產物」; 讀不到序列數 (None) 時改寫來源數, 不湊 0
+            if result.sequences is not None:
+                return tr(
+                    "{count} 條序列 {arrow} {name}",
+                    count=count_text(result.sequences),
+                    arrow=ARROW,
+                    name=result.name,
+                )
             return tr(
-                "{selector} {arrow} {name}",
-                selector=result.selector,
+                "{count} 個來源 {arrow} {name}",
+                count=len(result.members),
                 arrow=ARROW,
-                name=result.output_dir.name,
+                name=result.name,
             )
         return ""
 
@@ -1668,7 +1686,7 @@ class DatabasePage(AnalysisPageBase):
         self.result_view.setVisible(self._view == "result")
 
     def _db_required(self) -> int:
-        return len(BUILD_REQUIRED if self._op == DB_BUILD else MERGE_REQUIRED)
+        return len(self._build_required() if self._op == DB_BUILD else MERGE_REQUIRED)
 
     def _unmapped_count(self) -> int:
         for problem in self._problems:

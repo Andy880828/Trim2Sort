@@ -626,16 +626,12 @@ def test_cards_stay_inside_the_window_and_off_their_title(
 
 
 # 區塊上下都放不下整張卡片、退回貼著「?」的卡片 (組合: 卡片): 視窗矮 (540) 而區塊高。
-# 流程卡的區塊是整個進度面板; ngs-primer 的區塊是設定對話框的整組欄位; 英文字寬較大, 卡片較高。
-# 新增卡片或改版面讓清單變動時, 先確認是正常的退回再改這份清單。
+# 卡片內文已精簡到資訊不減的最短 (2026-12 逐則改寫, 7 則減為 2 則), 剩下的兩則在英文 900x540 差:
+# ngs-flow 51px (九步驟已一步一段, 區塊是整個進度面板), ngs-primer 22px (區塊是設定對話框的整組欄位)。
+# 兩則退回後都不必捲動。新增卡片或改版面讓清單變動時, 先確認是正常的退回再改這份清單。
 EXPECTED_FALLBACKS = {
-    "zh:900x540:help-ngs-flow",
-    "zh:900x540:help-ngs-primer",
     "en:900x540:help-ngs-flow",
     "en:900x540:help-ngs-primer",
-    "en:900x540:help-ngs-samples",
-    "en:900x540:help-ngs-settings",
-    "en:900x540:help-sanger-settings",
 }
 
 
@@ -645,3 +641,13 @@ def test_cards_use_their_region_unless_it_cannot_fit(layout_result: dict[str, di
     assert len(with_region) >= len(layout_result) - 4 * len(SCAN_COMBOS), "大部分卡片都該有區塊"
     fallbacks = {k for k, v in with_region.items() if not v["used_region"]}
     assert fallbacks == EXPECTED_FALLBACKS, sorted(fallbacks ^ EXPECTED_FALLBACKS)
+
+
+# 內文要在卡片裡捲動的組合 (卡片連貼著「?」都放不下): 目前沒有; 變多會紅, 變少要把這裡清掉
+EXPECTED_SCROLLS: set[str] = set()
+
+
+def test_cards_need_no_scrolling_in_the_scanned_windows(layout_result: dict[str, dict]) -> None:
+    """中文 1040x660、中文與英文 900x540 下, 每則卡片都一次看完 (不在卡片內捲動)"""
+    scrolls = {k for k, v in layout_result.items() if v["scrolls"]}
+    assert scrolls == EXPECTED_SCROLLS, sorted(scrolls ^ EXPECTED_SCROLLS)

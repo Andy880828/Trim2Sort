@@ -3,8 +3,9 @@
 NGS settings dialog: primer sets, thresholds and tool paths.
 
 門檻與工具只在這次執行有效; Primer 組合可以命名存檔 (ref/custom_primers.json, 讀寫在 src/primers.py),
-頁面記住上次選的組合名稱。對話框不直接改 NGSConfig, 確定後由頁面讀 values() 套用;
-「儲存」「刪除」則當下就寫檔 (按「取消」也不會復原)。
+頁面記住上次選的組合名稱。對話框不直接改 NGSConfig, 確定後由頁面讀 values() 套用。
+組合的新增、修改、改名、刪除都只改對話框裡的工作副本; 按「確定」才一次寫檔, 按「取消」或關閉
+則檔案與目前設定都不變 (使用者決定: 取消要真的能反悔)。
 驗證沿用 ngs.validate_config_values, 輸入時即時檢查, 錯誤顯示在對應欄位下方, 有錯時「確定」停用。
 外觀: 深色、無框、分組面板; 高度不超過舊螢幕可用高度 (SIZE["dialog_max_h"])。
 """
@@ -33,6 +34,7 @@ from src.primers import (
     BUILTIN_SETS,
     CustomPrimers,
     PrimerSet,
+    backup_path,
     check_name,
     find_builtin,
     load_custom_primers,
@@ -62,6 +64,7 @@ FILL_HINT = N_(
     "正反向都照訂購或文獻上的 5'→3' 序列填，反向互補由程式處理；可含簡併鹼基（如 R、Y、N）。"
 )
 NEW_ITEM = N_("新增自訂…")  # 「Primer 組合」下拉的最後一項
+NEW_NAME_HINT = N_("不填名稱就只用這一次，不儲存")  # 「新增自訂…」名稱欄的提示文字 (欄位空白時顯示)
 # 檔案有問題時最多逐筆列出幾筆 (其餘寫「另有 n 筆」, 完整原因都在 log)
 MAX_PROBLEM_LINES = 3
 # 工具狀態
@@ -104,6 +107,21 @@ def tool_state(text: str, auto_path: str) -> str:
     if text == auto_path:
         return TOOL_AUTO
     return TOOL_MANUAL if Path(text).is_file() else TOOL_MISSING
+
+
+@dataclass
+class _Draft:
+    """對話框裡的一組已儲存組合 (工作副本): 欄位上的文字與是否標記刪除; original 是檔案裡的樣子"""
+
+    original: PrimerSet
+    name: str
+    forward: str
+    reverse: str
+    deleted: bool = False
+
+    @classmethod
+    def of(cls, primer_set: PrimerSet) -> "_Draft":
+        return cls(primer_set, primer_set.name, primer_set.forward, primer_set.reverse)
 
 
 class _Scrim(QWidget):
@@ -193,7 +211,11 @@ class _FieldRow(QWidget):
         note_layout.setContentsMargins(
             SIZE["dialog_control_x"] - B, 0, SIZE["dialog_label_x"], SPACE["sm"]
         )
-        note_layout.addWidget(self.note)
+        note_layout.addWidget(self.note, 1)
+        # 訊息後面的連結 (目前只有刪除後的「復原」); 沒有時隱藏
+        self.note_action = Button("", ButtonKind.LINK)
+        self.note_action.hide()
+        note_layout.addWidget(self.note_action, 0, Qt.AlignmentFlag.AlignTop)
         self.note_holder = note_holder
         note_holder.hide()
         outer.addWidget(note_holder)
@@ -229,10 +251,10 @@ class SettingsDialog(QDialog):
 
     「Primer 組合」下拉: 內建組合、已儲存的自訂組合、最後一項「新增自訂…」。
     - 內建: 序列唯讀 (只是文字)。
-    - 已儲存的自訂: 可改名稱與序列;「儲存」寫回 (名稱改成另一個自訂組合的名稱時, 先在名稱下方顯示
-      「會取代既有的…」再取代), 「刪除」按一次變成「確定刪除？」, 再按才刪; 刪除後欄位保留原值、
-      切到「新增自訂…」, 直接按「儲存」就能復原。
-    - 新增自訂: 名稱與序列;「儲存」後出現在清單。不儲存直接按「確定」也可以, 只用在這一次執行。
+    - 已儲存的自訂: 可改名稱與序列, 按「確定」後更新 (名稱改成另一個自訂組合的名稱時, 名稱下方先顯示
+      「會取代既有的…」); 「刪除」只是標記, 清單裡立刻不見, 訊息旁有「復原」, 按「確定」才真的刪。
+    - 新增自訂: 填了名稱, 按「確定」後存成這個名稱; 沒填名稱就只用這一次、不儲存。
+    所有變更在按「確定」時一次寫檔 (有變才寫); 「取消」或關閉不寫任何東西。
     """
 
     def __init__(
@@ -254,14 +276,16 @@ class SettingsDialog(QDialog):
         self._defaults = default_values()
         self._scrim: _Scrim | None = None
         store = load_custom_primers()
-        self._custom: list[PrimerSet] = list(store.sets)
+        self._loaded: tuple[PrimerSet, ...] = store.sets  # 檔案裡的樣子 (比對有沒有變、還原預設)
+        self._custom: list[_Draft] = [_Draft.of(s) for s in store.sets]
         self._needs_backup = store.needs_backup
         self._draft = ("", "", "")  # 「新增自訂…」的名稱與序列: 切到別的組合再切回來時還在
-        self._delete_armed = False
-        self._last_backup: Path | None = None
-        # 檔案的問題一直顯示到下一次存檔 (存檔時原檔會先備份, 問題才算處理掉)
+        self._deleted: list[_Draft] = []  # 標記刪除的順序 (「復原」從最後一筆起)
+        self._initial = current.primer_set  # 刪掉選著的組合時改選它 (它也被刪了就選預設)
+        # 檔案的問題一直顯示到對話框關閉 (按「確定」寫檔時原檔會先備份, 問題才算處理掉)
         self._problems = self._problems_text(store) if store.problems else ""
-        self._message = (notice, "warning") if notice else self._base_message()
+        # 一次性的訊息 (找不到上次的組合、寫檔失敗); 換組合時清掉
+        self._message = (notice, "warning") if notice else ("", "")
 
         outer = self._outer = QVBoxLayout(self)
         outer.setContentsMargins(margin, margin, margin, margin)
@@ -303,8 +327,6 @@ class SettingsDialog(QDialog):
 
         self.mode_combo = QComboBox()
         self.mode_combo.setFixedHeight(SIZE["field_h"])
-        self.save_button = Button(tr("儲存"), ButtonKind.SMALL)
-        self.save_button.clicked.connect(self.save_primer_set)
         self.delete_button = Button(tr("刪除"), ButtonKind.SMALL)
         self.delete_button.clicked.connect(self.delete_primer_set)
         mode_control = QWidget()
@@ -312,7 +334,6 @@ class SettingsDialog(QDialog):
         mode_layout.setContentsMargins(0, 0, 0, 0)
         mode_layout.setSpacing(SPACE["sm"])
         mode_layout.addWidget(self.mode_combo, 1)
-        mode_layout.addWidget(self.save_button)
         mode_layout.addWidget(self.delete_button)
         self.name_edit = QLineEdit()
         self.name_edit.setFixedHeight(SIZE["field_h"])
@@ -348,7 +369,14 @@ class SettingsDialog(QDialog):
         for name in NGS_TOOLS:
             tools.add_row(self._tool_row(name, current))
         root.addWidget(tools)
-        root.addSpacing(SIZE["dialog_group_gap"])
+        root.addSpacing(SIZE["section_gap"])
+        self.undo_button = self.rows["mode"].note_action
+        self.undo_button.setText(tr("復原"))
+        self.undo_button.clicked.connect(self.undo_delete)
+        # 放不下時內容區捲動: 捲軸在對話框底色上要與頁面捲軸一樣看得見
+        self._scroll.verticalScrollBar().setStyleSheet(
+            f"QScrollBar::handle {{ background: {tokens.SCROLL_ON_RAISED}; }}"
+        )
 
         # 按鈕列
         footer = QWidget()
@@ -443,33 +471,54 @@ class SettingsDialog(QDialog):
         self._validate_live()
 
     def restore_defaults(self) -> None:
-        """還原預設 (只改對話框內的欄位, 按確定才生效; 已儲存的自訂組合不受影響)"""
+        """還原預設: Primer 組合、門檻與工具回到預設, 並捨棄這次還沒確定的組合變更 (新增、修改、刪除)
+
+        已儲存的組合不受影響 (檔案只在按「確定」時寫, 還原後沒有變更可寫)。
+        """
+        self._custom = [_Draft.of(s) for s in self._loaded]
+        self._deleted = []
+        self._draft = ("", "", "")
+        self._message = ("", "")
         self.set_values(self._defaults)
 
     # --- Primer 組合 ---
 
+    def _live(self) -> list[_Draft]:
+        """下拉清單裡的自訂組合 (沒有標記刪除的)"""
+        return [d for d in self._custom if not d.deleted]
+
     def entries(self) -> list[PrimerSet | None]:
-        """下拉清單的內容, 與項目一一對應: 內建、已儲存的自訂、None (新增自訂)"""
-        return [*BUILTIN_SETS, *self._custom, None]
+        """下拉清單的內容, 與項目一一對應: 內建、自訂 (檔案裡的樣子)、None (新增自訂)"""
+        return [*BUILTIN_SETS, *(d.original for d in self._live()), None]
 
     def selected(self) -> PrimerSet | None:
-        """目前選的組合 (None: 新增自訂)"""
+        """目前選的組合 (自訂組合回傳檔案裡的樣子; None: 新增自訂)"""
         index = self.mode_combo.currentIndex()
         entries = self.entries()
         return entries[index] if 0 <= index < len(entries) else None
 
-    def custom_sets(self) -> list[PrimerSet]:
-        """已儲存的自訂組合 (與檔案內容一致)"""
-        return list(self._custom)
+    def _selected_draft(self) -> _Draft | None:
+        """目前選的自訂組合的工作副本 (內建或新增自訂時 None)"""
+        index = self.mode_combo.currentIndex() - len(BUILTIN_SETS)
+        live = self._live()
+        return live[index] if 0 <= index < len(live) else None
 
-    def _rebuild_combo(self, select: PrimerSet | None) -> None:
-        """重建下拉並選到 select (依名稱找, 找不到或 None 時選「新增自訂…」)"""
+    def custom_sets(self) -> list[PrimerSet]:
+        """按「確定」後檔案裡會有的組合 (目前欄位上的修改也算; 無效的修改照檔案原樣)"""
+        return self._pending_sets()
+
+    def _rebuild_combo(self, select: PrimerSet | _Draft | None) -> None:
+        """重建下拉並選到 select (內建依名稱找, 自訂依工作副本找; 找不到或 None 時選「新增自訂…」)"""
         self.mode_combo.blockSignals(True)
         self.mode_combo.clear()
         for entry in self.entries():
             self.mode_combo.addItem(entry.name if entry is not None else tr(NEW_ITEM))
         index = len(self.entries()) - 1
-        if select is not None and select.saved:
+        if isinstance(select, _Draft):
+            live = self._live()
+            if select in live:
+                index = len(BUILTIN_SETS) + live.index(select)
+        elif select is not None and select.saved:
             key = name_key(select.name)
             index = next(
                 (i for i, e in enumerate(self.entries()) if e and name_key(e.name) == key), index
@@ -478,21 +527,21 @@ class SettingsDialog(QDialog):
         self.mode_combo.blockSignals(False)
         self._load_selection()
 
-    def _base_message(self) -> tuple[str, str]:
-        return (self._problems, "warning") if self._needs_backup else ("", "")
-
     def _on_mode_changed(self) -> None:
-        self._message = self._base_message()
+        self._message = ("", "")
         self._load_selection()
         self._validate_live()
 
     def _load_selection(self) -> None:
-        """依選到的組合填欄位與決定哪些可編輯"""
-        self._disarm_delete()
+        """依選到的組合填欄位 (自訂組合填工作副本上的文字) 與決定哪些可編輯"""
         entry = self.selected()
-        name, forward, reverse = (
-            self._draft if entry is None else (entry.name, entry.forward, entry.reverse)
-        )
+        draft = self._selected_draft()
+        if entry is None:
+            name, forward, reverse = self._draft
+        elif draft is not None:
+            name, forward, reverse = draft.name, draft.forward, draft.reverse
+        else:
+            name, forward, reverse = entry.name, entry.forward, entry.reverse
         for edit, text in (
             (self.name_edit, name),
             (self.forward_edit, forward),
@@ -507,155 +556,162 @@ class SettingsDialog(QDialog):
             set_prop(edit, "plain", locked)  # 固定的 Primer 只是文字, 不畫欄位框
             edit.setFocusPolicy(Qt.FocusPolicy.NoFocus if locked else Qt.FocusPolicy.StrongFocus)
         self.rows["name"].setVisible(not locked)
-        self.save_button.setVisible(not locked)
-        self.delete_button.setVisible(entry is not None and not entry.builtin)
-        self.rows["reverse"].set_note("" if locked else tr(FILL_HINT))
+        self.name_edit.setPlaceholderText(tr(NEW_NAME_HINT) if entry is None else "")
+        self.delete_button.setVisible(draft is not None)
+        # 填法說明只在新增時顯示 (已儲存的組合是填好的; 省下的兩行讓 1040x660 不用捲動)
+        self.rows["reverse"].set_note(tr(FILL_HINT) if entry is None else "")
 
     def _on_edited(self) -> None:
+        texts = (self.name_edit.text(), self.forward_edit.text(), self.reverse_edit.text())
+        draft = self._selected_draft()
         if self.selected() is None:
-            self._draft = (
-                self.name_edit.text(),
-                self.forward_edit.text(),
-                self.reverse_edit.text(),
-            )
-        self._disarm_delete()
+            self._draft = texts
+        elif draft is not None:
+            draft.name, draft.forward, draft.reverse = texts
         self._validate_live()
 
-    def _disarm_delete(self) -> None:
-        self._delete_armed = False
-        self.delete_button.setText(tr("刪除"))
-
-    def _edited_set(self) -> PrimerSet | None:
-        """欄位上的序列組成的組合 (名稱空白 = 未儲存); 序列無效時 None"""
+    @staticmethod
+    def _sequences(forward: str, reverse: str) -> tuple[str, str] | None:
+        """整理後的正反向序列; 任一無效時 None"""
         try:
-            forward = normalize_sequence(N_("正向 Primer"), self.forward_edit.text())
-            reverse = normalize_sequence(N_("反向 Primer"), self.reverse_edit.text())
+            return (
+                normalize_sequence(N_("正向 Primer"), forward),
+                normalize_sequence(N_("反向 Primer"), reverse),
+            )
         except ValueError:
             return None
-        return PrimerSet("", forward, reverse)
+
+    def _draft_set(self, draft: _Draft) -> PrimerSet | None:
+        """工作副本組成的組合; 名稱或序列無效時 None。與檔案相同時回傳檔案裡的那一個"""
+        sequences = self._sequences(draft.forward, draft.reverse)
+        if sequences is None or self._name_error(draft.name, saved=True):
+            return None
+        edited = PrimerSet(check_name(draft.name), *sequences)
+        return draft.original if edited == draft.original else edited
 
     def primer_set(self) -> PrimerSet | None:
-        """按「確定」會用的組合: 內建或與檔案相同的自訂組合原樣回傳, 其餘是未儲存的自訂組合"""
+        """按「確定」會用的組合: 內建原樣; 自訂與命名的新增組合有名稱; 沒填名稱的新增組合名稱空白"""
         entry = self.selected()
         if entry is not None and entry.builtin:
             return entry
-        edited = self._edited_set()
-        if edited is None:
+        draft = self._selected_draft()
+        if draft is not None:
+            return self._draft_set(draft)
+        name, forward, reverse = self._draft
+        sequences = self._sequences(forward, reverse)
+        if sequences is None or self._name_error(name, saved=False):
             return None
-        if (
-            entry is not None
-            and (edited.forward, edited.reverse) == (entry.forward, entry.reverse)
-            and self.name_edit.text().strip() == entry.name
-        ):
-            return entry
-        return edited
+        return PrimerSet(check_name(name) if name.strip() else "", *sequences)
 
-    def _name_problem(self) -> tuple[str, bool]:
-        """名稱欄的訊息與是否只是提醒 (會取代既有組合); 名稱空白不算錯 (不存檔也能跑)"""
-        entry = self.selected()
-        text = self.name_edit.text()
-        if (entry is not None and entry.builtin) or not text.strip():
-            return "", False  # 內建組合沒有名稱欄
+    def _name_error(self, text: str, saved: bool) -> str:
+        """名稱的錯誤 (擋「確定」); saved: 已儲存的組合名稱不可空白 (新增時空白 = 只用這一次)"""
+        if not text.strip() and not saved:
+            return ""
         try:
             name = check_name(text)
         except ValueError as error:
-            return str(error), False
+            return str(error)
         if find_builtin(name) is not None:
-            return tr("不可與內建組合同名"), False
-        other = self._other_custom(name)
-        if other is not None:
-            return tr("會取代既有的「{name}」", name=other.name), True
-        return "", False
+            return tr("不可與內建組合同名")
+        return ""
 
-    def _other_custom(self, name: str) -> PrimerSet | None:
-        """名稱相同 (不分大小寫) 的另一個已儲存組合 (不含目前正在編輯的那一個)"""
-        current = self.selected()
-        key = name_key(name)
-        return next((s for s in self._custom if name_key(s.name) == key and s is not current), None)
-
-    def can_save(self) -> bool:
-        """「儲存」是否可按: 名稱與序列有效, 而且與已儲存的內容不同"""
+    def _name_problem(self) -> tuple[str, bool]:
+        """名稱欄的訊息與是否只是提醒 (會取代既有組合)"""
         entry = self.selected()
         if entry is not None and entry.builtin:
-            return False
-        problem, warning = self._name_problem()
-        if not self.name_edit.text().strip() or (problem and not warning):
-            return False
-        edited = self._edited_set()
-        if edited is None:
-            return False
-        if entry is None:
-            return True
-        return (check_name(self.name_edit.text()), edited.forward, edited.reverse) != (
-            entry.name,
-            entry.forward,
-            entry.reverse,
-        )
+            return "", False  # 內建組合沒有名稱欄
+        draft = self._selected_draft()
+        text = self.name_edit.text()
+        error = self._name_error(text, saved=draft is not None)
+        if error:
+            return error, False
+        if not text.strip():
+            return "", False
+        other = self._other_custom(check_name(text))
+        if other is not None:
+            return tr("會取代既有的「{name}」", name=other.name.strip()), True
+        return "", False
 
-    def save_primer_set(self) -> None:
-        """儲存目前的名稱與序列 (新增、修改、改名; 同名的另一個組合會被取代, 名稱下方已先提醒)"""
-        if not self.can_save():
-            return
-        edited = self._edited_set()
-        assert edited is not None
-        name = check_name(self.name_edit.text())
-        saved = PrimerSet(name, edited.forward, edited.reverse)
-        current = self.selected()
-        replaced = self._other_custom(name)
-        updated: list[PrimerSet] = []
-        for s in self._custom:
-            if s is current:
-                updated.append(saved)
-            elif s is not replaced:
-                updated.append(s)
-            elif current is None:
-                updated.append(saved)  # 新增時與既有的同名: 取代在原位置
-        if current is None and replaced is None:
-            updated.append(saved)
-        if not self._write(updated):
-            return
-        if current is None:
-            self._draft = ("", "", "")
-        backup = self._last_backup
-        self._message = (
-            (tr("已儲存「{name}」", name=name), "meta")
-            if backup is None
-            else (
-                tr("已儲存「{name}」；原檔有問題，已備份為 {file}", name=name, file=backup.name),
-                "warning",
+    def _other_custom(self, name: str) -> _Draft | None:
+        """名稱相同 (不分大小寫) 的另一個自訂組合 (不含目前正在編輯的那一個與標記刪除的)"""
+        current = self._selected_draft()
+        key = name_key(name)
+        return next((d for d in self._live() if name_key(d.name) == key and d is not current), None)
+
+    def _pending_sets(self) -> list[PrimerSet]:
+        """按「確定」後要寫進檔案的組合 (依清單順序)
+
+        修改過或新增的組合與另一個沒修改的同名時, 取代它 (新增的放在被取代者的位置)。
+        修改無效的組合照檔案原樣 (確定前會先選到它並顯示錯誤, 不會走到這裡)。
+        """
+        items: list[tuple[PrimerSet, bool]] = []
+        for draft in self._live():
+            edited = self._draft_set(draft)
+            items.append(
+                (draft.original, False)
+                if edited is None
+                else (edited, edited is not draft.original)
             )
-        )
-        self._rebuild_combo(saved)
-        self._validate_live()
+        if self.selected() is None:
+            new = self.primer_set()
+            if new is not None and new.saved:
+                items.append((new, True))
+        result: list[PrimerSet] = []
+        index: dict[str, int] = {}
+        for primer_set, changed in items:
+            key = name_key(primer_set.name)
+            if key in index:
+                if changed:
+                    result[index[key]] = primer_set
+                continue
+            index[key] = len(result)
+            result.append(primer_set)
+        return result
+
+    def _dirty(self) -> bool:
+        """這次有沒有要寫進檔案的變更"""
+        return tuple(self._pending_sets()) != self._loaded
 
     def delete_primer_set(self) -> None:
-        """刪除: 第一次按只把按鈕換成「確定刪除？」, 再按一次才刪; 刪除後可按「儲存」復原"""
-        entry = self.selected()
-        if entry is None or entry.builtin:
+        """刪除: 只標記 (清單裡立刻不見, 訊息旁有「復原」), 按「確定」才從檔案移除"""
+        draft = self._selected_draft()
+        if draft is None:
             return
-        if not self._delete_armed:
-            self._delete_armed = True
-            self.delete_button.setText(tr("確定刪除？"))
+        draft.deleted = True
+        self._deleted.append(draft)
+        self._message = ("", "")
+        keep = self._initial
+        if (
+            keep.saved
+            and not keep.builtin
+            and not any(name_key(d.original.name) == name_key(keep.name) for d in self._live())
+        ):
+            keep = self._defaults.primer_set  # 開啟時選的組合也被刪了: 改選預設
+        self._rebuild_combo(keep)
+        self._validate_live()
+
+    def undo_delete(self) -> None:
+        """復原最後一筆標記刪除的組合並選到它"""
+        if not self._deleted:
             return
-        if not self._write([s for s in self._custom if s is not entry]):
-            return
-        self._draft = (entry.name, entry.forward, entry.reverse)  # 欄位留著: 按「儲存」就復原
-        self._message = (tr("已刪除「{name}」；要復原，按「儲存」", name=entry.name), "meta")
-        self._rebuild_combo(None)
+        draft = self._deleted.pop()
+        draft.deleted = False
+        self._message = ("", "")
+        self._rebuild_combo(draft)
         self._validate_live()
 
     def _write(self, sets: list[PrimerSet]) -> bool:
-        """寫檔; 失敗時把原因顯示在組合下方並回傳 False (清單不變)"""
-        self._last_backup = None
+        """寫檔; 失敗時把原因顯示在組合下方並回傳 False (對話框不關)"""
         try:
-            self._last_backup = save_custom_primers(sets, backup_first=self._needs_backup)
+            backup = save_custom_primers(sets, backup_first=self._needs_backup)
         except OSError as error:
             logger.error(tr("無法儲存自訂 Primer：{error}", error=error))
             self._message = (tr("無法儲存自訂 Primer：{error}", error=error), "warning")
             self._validate_live()
+            self._scroll.ensureWidgetVisible(self.rows["mode"])  # 訊息在最上面: 捲下去時拉回來
             return False
-        self._custom = list(sets)
-        self._needs_backup = False
+        if backup is not None:
+            logger.warning(tr("原檔有問題，已備份為 {file}", file=backup))
         return True
 
     @staticmethod
@@ -668,9 +724,30 @@ class SettingsDialog(QDialog):
             lines.append(tr("· 另有 {count} 筆，詳見 Log", count=extra))
         return "\n".join(lines)
 
+    def _compose_message(self) -> tuple[str, str]:
+        """「Primer 組合」下方的訊息與樣式: 一次性訊息、檔案問題 (與寫入前會先備份)、標記刪除"""
+        lines: list[str] = []
+        warning = False
+        text, role = self._message
+        if text:
+            lines.append(text)
+            warning = role == "warning"
+        if self._needs_backup:
+            lines.append(self._problems)
+            if self._dirty():
+                lines.append(
+                    tr("按「確定」會改寫檔案，原檔先備份為 {file}", file=backup_path().name)
+                )
+            warning = True
+        if self._deleted:
+            lines.append(
+                tr("已刪除「{name}」，按「確定」後生效", name=self._deleted[-1].original.name)
+            )
+        return "\n".join(lines), ("warning" if warning else "meta")
+
     def message_text(self) -> str:
-        """「Primer 組合」下方目前的訊息 (檔案問題、找不到上次的組合、儲存或刪除的結果)"""
-        return self._message[0]
+        """「Primer 組合」下方目前的訊息 (找不到上次的組合、寫檔失敗、檔案問題、標記刪除)"""
+        return self._compose_message()[0]
 
     def tool_overrides(self) -> dict[str, str]:
         """手動指定的工具路徑 (與自動偵測相同或空白的不算)"""
@@ -691,7 +768,7 @@ class SettingsDialog(QDialog):
             self.length_edit.text(),
         )
         primer = self.primer_set()
-        assert primer is not None  # 序列已通過驗證
+        assert primer is not None  # 序列與名稱已通過驗證
         return SettingsValues(primer, quality, length, self.tool_overrides())
 
     # --- 驗證 ---
@@ -699,7 +776,7 @@ class SettingsDialog(QDialog):
     def validate(self) -> dict[str, str]:
         """逐欄驗證, 回傳 {欄位: 錯誤訊息}; 其他欄位用預設值代入, 所以每個訊息只對應一個欄位
 
-        名稱只影響「儲存」, 不擋「確定」, 所以不在這裡。
+        名稱的錯誤另外由 _name_problem 檢查 (也擋「確定」)。
         """
         d = self._defaults
         dp = d.primer_set
@@ -733,16 +810,28 @@ class SettingsDialog(QDialog):
             set_prop(edit, "error", key in problems)
         name_problem, warning = self._name_problem()
         self.rows["name"].set_error(name_problem, warning)
-        set_prop(self.name_edit, "error", bool(name_problem) and not warning)
-        text, role = self._message
-        self.rows["mode"].set_note(text, role or "meta")
-        self.save_button.setEnabled(self.can_save())
-        self.ok_button.setEnabled(not problems)
+        name_blocks = bool(name_problem) and not warning
+        set_prop(self.name_edit, "error", name_blocks)
+        text, role = self._compose_message()
+        self.rows["mode"].set_note(text, role)
+        self.undo_button.setVisible(bool(self._deleted))
+        self.ok_button.setEnabled(not problems and not name_blocks)
         self._fit_height()
 
     def accept(self) -> None:
-        """確定: 驗證通過才關閉 (確定鈕有錯時本來就停用, 這裡擋的是 Enter 鍵)"""
-        if self.validate():
+        """確定: 驗證通過才寫檔 (有變更時) 並關閉; 寫檔失敗時不關, 原因顯示在組合下方
+
+        沒選著、但修改後無效的自訂組合: 先選到它 (欄位顯示錯誤), 不寫也不關。
+        """
+        if self.validate() or (self._name_problem()[0] and not self._name_problem()[1]):
+            return
+        for draft in self._live():
+            if draft is not self._selected_draft() and self._draft_set(draft) is None:
+                self._rebuild_combo(draft)
+                self._validate_live()
+                self._scroll.ensureWidgetVisible(self.rows["mode"])
+                return
+        if self._dirty() and not self._write(self._pending_sets()):
             return
         super().accept()
 

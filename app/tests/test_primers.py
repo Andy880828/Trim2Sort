@@ -115,6 +115,7 @@ def test_backup_only_when_asked_and_before_rewriting(custom_primers_file: Path) 
     _write(custom_primers_file, "{broken")
     backup = save_custom_primers([PrimerSet("A", "ACGT", "TTGA")], backup_first=True)
     assert backup == custom_primers_file.with_name("custom_primers.json.bak")
+    assert backup == primers.backup_path()  # 對話框寫檔前說的備份檔名與實際相同 (同一個決定點)
     assert backup.read_text(encoding="utf-8") == "{broken"
     assert load_custom_primers().sets == (PrimerSet("A", "ACGT", "TTGA"),)
 

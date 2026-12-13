@@ -90,20 +90,20 @@ PAGES: dict[str, str] = {
     "Primer 與門檻": "Primers and thresholds",
     "Primer 組合": "Primer set",
     "新增自訂…": "New custom set…",
-    "儲存": "Save",
     "刪除": "Delete",
-    "確定刪除？": "Confirm delete",
+    "復原": "Undo",
+    "不填名稱就只用這一次，不儲存": "Leave blank to use once without saving",
     "正反向都照訂購或文獻上的 5'→3' 序列填，反向互補由程式處理；可含簡併鹼基（如 R、Y、N）。": (
         "Enter both primers 5'→3', as ordered or published; the program handles the reverse "
         "complement. Degenerate bases (e.g. R, Y, N) are allowed."
     ),
     "不可與內建組合同名": "Cannot use the name of a built-in set",
     "會取代既有的「{name}」": 'Will replace the existing "{name}"',
-    "已儲存「{name}」": 'Saved "{name}"',
-    "已儲存「{name}」；原檔有問題，已備份為 {file}": (
-        'Saved "{name}"; the old file had problems and was backed up as {file}'
+    "已刪除「{name}」，按「確定」後生效": 'Deleted "{name}"; takes effect when you click OK',
+    "按「確定」會改寫檔案，原檔先備份為 {file}": (
+        "OK rewrites the file; the original is first backed up as {file}"
     ),
-    "已刪除「{name}」；要復原，按「儲存」": 'Deleted "{name}"; to undo, press Save',
+    "原檔有問題，已備份為 {file}": "The original file had problems; backed up as {file}",
     "無法儲存自訂 Primer：{error}": "Cannot save the custom primers: {error}",
     "自訂 Primer 檔有問題，以下沒有載入（檔案保留原狀）：": (
         "The custom primer file has problems. Not loaded (the file is left as is):"
@@ -158,15 +158,15 @@ PAGES: dict[str, str] = {
     "再加一個來源": "Add another source",
     "例：12S_fish": "e.g. 12S_fish",
     "例：Mix_12S": "e.g. Mix_12S",
-    "目標序列；NCBI Nucleotide 下載": "Target sequences; download from NCBI Nucleotide",
-    "依 accession 查出 taxid；NCBI FTP 下載": "Finds each taxid from the accession; download from NCBI FTP",
+    "目標序列；NCBI Nucleotide 下載": "Target sequences; from NCBI Nucleotide",
+    "依 accession 查出 taxid；NCBI FTP 下載": "Accession to taxid; from NCBI FTP",
     "兩欄：序列編號、taxid（CSV、TSV 或 xlsx）": "Two columns: sequence ID, taxid (CSV, TSV or xlsx)",
-    "taxid 轉學名；NCBI BLAST FTP 下載": "Taxid to species name; download from NCBI BLAST FTP",
+    "taxid 轉學名；NCBI BLAST FTP 下載": "Taxid to species name; from NCBI BLAST FTP",
     "英文字母、數字、_ 與 -；NGS 頁選單的顯示名稱": "Letters, digits, _ and -; shown in the NGS page menu",
-    "放建好的資料庫；路徑不可有中文": "Where the database goes; the path cannot contain Chinese",
+    "放建好的資料庫；路徑不可有中文": "Holds the database; no Chinese in the path",
     "選 .nal 或 .ndb 檔，或只有一個資料庫的資料夾": "Pick a .nal or .ndb file, or a folder with one database",
     "不可和來源同名；NGS 頁顯示「(Combined) 名稱」": 'Must differ from the sources; the NGS page shows "(Combined) name"',
-    "放別名檔；來源會複製進來，需有 taxdb": "Where the alias file goes; sources are copied in; taxdb required",
+    "放別名檔；來源會複製進來，需有 taxdb": "Alias file and copied sources; needs taxdb",
     "找不到檔案或資料夾": "File or folder not found",
     "要選資料庫檔案（.nal 或 .ndb）": "Select a database file (.nal or .ndb)",
     "資料夾裡有 {count} 個資料庫，請選其中一個的 .nal 或 .ndb 檔": "The folder has {count} databases. Pick the .nal or .ndb file of one",
@@ -177,7 +177,7 @@ PAGES: dict[str, str] = {
     "第 1 列（{header}）視為標題列，已略過": "Row 1 ({header}) is treated as a header and skipped",
     "{count} 條序列由序列對照表指定": "{count} sequences set by the sequence table",
     "確認學名": "Check names",
-    "已有同名資料庫，開始時會問是否覆蓋": "A database with this name exists; you will be asked before it is overwritten",
+    "已有同名資料庫，開始時會問是否覆蓋": "Name exists; overwrite needs your OK",
     "序列編號": "Sequence ID",
     "學名（taxdb 反查，請確認）": "Species (from taxdb)",
     "taxdb 查不到": "Not in taxdb",
@@ -225,7 +225,7 @@ PAGES: dict[str, str] = {
     "建庫失敗": "Build failed",
     "合併失敗": "Merge failed",
     "{count} 條序列 {arrow} {name}": "{count} sequences {arrow} {name}",
-    "{selector} {arrow} {name}": "{selector} {arrow} {name}",
+    "{count} 個來源 {arrow} {name}": "{count} sources {arrow} {name}",
     "{count}（{missing} 個查不到學名）": "{count} ({missing} without a name)",
     "多重 taxid 的序列": "Sequences with several taxids",
     "{count} 條（報告 {name}）": "{count} (report {name})",

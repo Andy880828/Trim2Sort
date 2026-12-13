@@ -489,6 +489,18 @@ class MilestoneState(StrEnum):
     IDLE = "idle"  # 還沒開始 (全部未到)
 
 
+def milestone_label_center(cx: float, label_w: float, left: float, right: float) -> float:
+    """里程碑標籤的中心: 置中在圓點下方, 但整個標籤不可超出 [left, right] (卡片的內距線)
+
+    第一顆與最後一顆圓點貼在內距線上, 標籤一寬 (例「對應 taxid」) 就會凸進內距、貼到卡片邊框
+    (實測粗體時離邊框只剩 3.5 px)。只把會凸出去的標籤往內推到剛好貼齊, 放得下的維持置中。
+    """
+    half = label_w / 2
+    if right - left < label_w:  # 整個區塊比標籤還窄: 只能置中在區塊中央
+        return (left + right) / 2
+    return min(max(cx, left + half), right - half)
+
+
 def milestones(
     p: QPainter,
     x: float,
@@ -537,8 +549,9 @@ def milestones(
             _circle(p, cx, cy, m["todo_r"], tokens.PANEL, tokens.CONTROL_EDGE, 1.2)
             ink_text(p, cx, cy, mark, letter.px, tokens.TEXT_FAINT, letter.weight)
             label_color = tokens.TEXT_FAINT
+        label_cx = milestone_label_center(cx, text_width(name, label.px, label_weight), x, x + w)
         draw_text(
-            p, cx, cy + m["label_gap"], name, label.px, label_color, label_weight,
+            p, label_cx, cy + m["label_gap"], name, label.px, label_color, label_weight,
             align="c", h=label.line,
         )  # fmt: skip
     return m["height"]
