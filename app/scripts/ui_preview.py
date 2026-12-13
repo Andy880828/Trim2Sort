@@ -286,6 +286,31 @@ def _ngs_run_json(window: MainWindow, *, load: bool = False, expand: bool = Fals
     _show_paths(page, SHOWN_PATHS)
 
 
+def _ngs_info(window: MainWindow, kind: str) -> None:
+    """樣本資訊表: ok 全部對上、warning 有兩種對不上的樣本、error 有格式錯誤 (清單自動展開)"""
+    from openpyxl import Workbook
+
+    page = _fill_ngs(window)
+    names = list(page._sample_names)
+    rows: list[list[object]] = [["sample", "station", "date", "latitude", "depth_m"]]
+    rows += [[n, f"st{i}", "2024-05-03", 25.0478 + i, 3.5] for i, n in enumerate(names)]
+    if kind == "warning":
+        rows = [rows[0], *rows[1:-1], ["ZB-9", "st9", "2024-05-03", 24.0, 2]]
+    if kind == "error":
+        rows[1][3] = 95
+        rows[2][2] = "2024/5/3"
+        rows[3][4] = None
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    for row in rows:
+        sheet.append(row)
+    path = Path(tempfile.mkdtemp(prefix="trim2sort_preview_info_")) / "sample_info.xlsx"
+    workbook.save(path)
+    page._use_sample_info(str(path))
+    _show_paths(page, SHOWN_PATHS)
+
+
 def _ngs_pairing_error(window: MainWindow) -> None:
     page = _fill_ngs(window, outputs=False, broken=True)
     page.samples_row.toggle_list()
@@ -1269,6 +1294,9 @@ STATES: dict[str, State] = {
     "ngs-run-json": State(apply=_ngs_run_json),
     "ngs-run-json-loaded": State(apply=lambda w: _ngs_run_json(w, load=True)),
     "ngs-run-json-detail": State(apply=lambda w: _ngs_run_json(w, load=True, expand=True)),
+    "ngs-info-ok": State(apply=lambda w: _ngs_info(w, "ok")),
+    "ngs-info-warning": State(apply=lambda w: _ngs_info(w, "warning")),
+    "ngs-info-error": State(apply=lambda w: _ngs_info(w, "error")),
     "ngs-pairing-error": State(apply=_ngs_pairing_error),
     "ngs-preflight-error": State(apply=_ngs_preflight_error),
     "ngs-long-names": State(apply=_ngs_long_names),

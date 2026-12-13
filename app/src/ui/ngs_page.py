@@ -14,9 +14,9 @@ from pathlib import Path
 import threading
 from typing import cast
 
-from PySide6.QtCore import QObject, Signal, Slot
-from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtGui import QCloseEvent, QGuiApplication
+from PySide6.QtWidgets import QFileDialog, QWidget
 
 from src.ngs import (
     NGS_STEPS,
@@ -46,11 +46,13 @@ from src.run_config import (
     read_run_file,
     run_file_path,
 )
+from src.sample_info import TEMPLATE_FILENAME, SampleInfo, load_sample_info, write_template
 from src.ui.analysis import (
     NO_FEEDBACK,
     AnalysisPage,
     Feedback,
     FeedbackKind,
+    SampleInfoRow,
     SampleScan,
     StepInfo,
 )
@@ -59,6 +61,7 @@ from src.ui.page_base import Shell
 from src.ui.results_view import common_suffix
 from src.ui.settings_dialog import NGS_PROFILE, SettingsValues, values_from_config
 from src.utils import ui_state
+from src.utils.background import PreflightError
 from src.utils.i18n import N_, tr
 from src.utils.logger_utils import get_logger
 
@@ -135,11 +138,18 @@ class NgsPage(AnalysisPage):
         self._warm_thread: threading.Thread | None = None
         self._warm_signals = _WarmSignals()
         self._load_notice: _LoadNotice | None = None
+        self._sample_info: SampleInfo | None = None  # 目前使用的樣本資訊表的檢查結果
+        self._sample_info_note = ""  # 沒有使用時多說的一句 (上次的檔案找不到)
+        self._sample_names: tuple[str, ...] = ()  # 樣本資料夾目前配對出的樣本名 (流程順序)
         super().__init__(shell, parent)
         self._warm_signals.done.connect(self._on_warm_done)
         self.finish_init()
         saved = self.restore_state(ui_state.NGS_FOLDER_KEYS, ui_state.NGS_TEXT_KEYS)
         self._restore_primer(saved.get("primer_set", ""))
+        self._restore_sample_info(saved.get("sample_info_path", ""))
+        app = QGuiApplication.instance()
+        if isinstance(app, QGuiApplication):
+            app.applicationStateChanged.connect(self._on_app_state)
         if saved:
             self.fill(
                 samples=saved.get("samples_path"),
@@ -270,6 +280,11 @@ class NgsPage(AnalysisPage):
 
     # --- 樣本與輸出 ---
 
+    def _eval_samples(self) -> None:
+        self._sample_names = ()  # scan_samples 配對成功才會填
+        super()._eval_samples()
+        self._eval_sample_info()
+
     def scan_samples(self, folder: Path) -> SampleScan:
         try:
             samples = pair_samples(list_sequence_files(folder))
@@ -292,6 +307,7 @@ class NgsPage(AnalysisPage):
         except OSError as error:
             text = tr("無法讀取樣本資料夾：{error}", error=error)
             return SampleScan(None, Feedback(FeedbackKind.ERROR, text), tr("無法讀取樣本資料夾"))
+        self._sample_names = tuple(s.name for s in samples)
         suffix = common_suffix([s.name for s in samples])  # 與結果頁同一套規則
         rows = tuple(
             (
@@ -411,6 +427,7 @@ class NgsPage(AnalysisPage):
         record(tr("長度門檻"), str(settings.length_threshold))
         self._apply_tools(settings, record)
         self._apply_ref(settings, record)
+        self._apply_sample_info(settings, record)
 
         when = run_file.written_at.astimezone().strftime("%Y-%m-%d %H:%M")
         text = tr("已載入 {time} 的設定", time=when)
@@ -547,6 +564,150 @@ class NgsPage(AnalysisPage):
                     name=Path(current).name if current else tr("（無）"),
                 ),
             )
+
+    def _apply_sample_info(self, settings: RunSettings, record: Callable[..., None]) -> None:
+        item = tr("樣本資訊表")
+        wanted = settings.sample_info_path
+        if wanted is None:
+            self.config.sample_info_path = ""
+            self._sample_info_note = ""
+            record(item, tr("未使用"))
+        elif Path(wanted).is_file():
+            self.config.sample_info_path = wanted
+            self._sample_info_note = ""
+            record(item, Path(wanted).name)
+        else:
+            record(item, problem=tr("樣本資訊表不存在：{path}，沒有套用", path=wanted))
+        self._eval_sample_info()
+
+    # --- 樣本資訊表 ---
+
+    def extra_settings_rows(self) -> list[SampleInfoRow]:
+        row = SampleInfoRow()
+        self.sample_info_row = row
+        row.template_clicked.connect(self._make_template)
+        row.choose_clicked.connect(self._choose_sample_info)
+        row.remove_clicked.connect(lambda: self._use_sample_info(""))
+        return [row]
+
+    def _restore_sample_info(self, path: str) -> None:
+        """重開程式時還原上次用的表; 檔案不見了就回到未使用並在列上說明 (不默默消失)"""
+        if not path:
+            return
+        if Path(path).is_file():
+            self.config.sample_info_path = path
+        else:
+            logger.warning(tr("上次用的樣本資訊表找不到，回到未使用：{path}", path=path))
+            self._sample_info_note = tr("上次用的 {name} 找不到", name=Path(path).name)
+        self._eval_sample_info()
+
+    def _eval_sample_info(self) -> None:
+        """依目前的樣本名重新檢查樣本資訊表並更新列; 與開始前檢查是同一個 load_sample_info"""
+        row = self.sample_info_row
+        path = self.config.sample_info_path
+        known = self._samples_count is not None
+        if not path:
+            self._sample_info = None
+            row.show_unused(known, self._sample_info_note)
+            return
+        info = load_sample_info(path, self._sample_names)
+        self._sample_info = info
+        name = info.filename
+        if info.errors:
+            row.show_info(name, info.status_text(), FeedbackKind.ERROR, info.errors)
+        elif not known:
+            row.show_info(name, tr("還沒選好樣本資料夾，沒有對樣本名"), FeedbackKind.MUTED, ())
+        elif info.warnings:
+            row.show_info(name, info.status_text(), FeedbackKind.WARNING, info.warnings)
+        else:
+            row.show_info(name, info.status_text(), FeedbackKind.OK, ())
+
+    def settings_problem(self) -> tuple[str, str] | None:
+        info = self._sample_info
+        if info is None or not info.errors:
+            return None
+        reason = (
+            info.errors[0]
+            if len(info.errors) == 1
+            else tr("樣本資訊表有 {count} 個問題（見分析設定的「詳細」）", count=len(info.errors))
+        )
+        return tr("樣本資訊表"), reason
+
+    def _use_sample_info(self, path: str) -> None:
+        self.config.sample_info_path = path
+        self._sample_info_note = ""
+        self._clear_notices()
+        self._eval_sample_info()
+        self._after_edit()
+
+    def _choose_sample_info(self) -> None:
+        current = self.config.sample_info_path
+        samples = self.samples_row.path_field
+        start = str(Path(current).parent) if current else (samples.path() if samples else "")
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("選擇樣本資訊表"),
+            start,
+            f"{tr('樣本資訊表')} (*.xlsx *.csv);;{tr('所有檔案')} (*.*)",
+        )
+        if path:
+            self._use_sample_info(os.path.normpath(path))
+
+    def _make_template(self) -> None:
+        """依目前樣本資料夾的樣本寫一張範本, 存好後直接選用"""
+        samples = self.samples_row.path_field
+        if not self._sample_names or samples is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("儲存樣本資訊表範本"),
+            str(Path(samples.path()) / TEMPLATE_FILENAME),
+            f"{tr('Excel 檔案')} (*.xlsx)",
+        )
+        if not path:
+            return
+        target = Path(path if path.lower().endswith(".xlsx") else path + ".xlsx")
+        try:
+            write_template(target, self._sample_names)
+        except OSError as error:
+            logger.exception(tr("無法寫入樣本資訊表範本：{path}", path=target))
+            self.hold_notice(tr("無法寫入範本：{error}", error=error), warning=True)
+            return
+        self._use_sample_info(os.path.normpath(target))
+
+    def recheck_sample_info(self) -> None:
+        """回到程式時重新檢查: 樣本資料夾裡的樣本變了就整個重評, 只有表被改了就只重檢查表"""
+        samples = self.samples_row.path_field
+        if self._running or not self.config.sample_info_path or samples is None:
+            return
+        folder = Path(samples.path()) if samples.path() else None
+        if folder is not None and folder.is_dir():
+            try:
+                names = tuple(s.name for s in pair_samples(list_sequence_files(folder)))
+            except (SamplePairingError, OSError):
+                names = None
+            if names is not None and names != self._sample_names:
+                self._on_samples_changed()
+                return
+        before = self._sample_info
+        self._eval_sample_info()
+        if self._sample_info != before:
+            self._after_eval()
+
+    def _on_app_state(self, state: Qt.ApplicationState) -> None:
+        if state == Qt.ApplicationState.ApplicationActive:
+            self.recheck_sample_info()
+
+    def _show_preflight(self, error: PreflightError) -> None:
+        if error.field == "sample_info":
+            self._eval_sample_info()  # 檔案在選了之後被改: 列與動作列跟著更新
+        super()._show_preflight(error)
+
+    def save_values(self) -> dict[str, str]:
+        values = super().save_values()
+        if self.config.sample_info_path:
+            values["sample_info_path"] = self.config.sample_info_path
+        return values
 
     # --- 設定 ---
 

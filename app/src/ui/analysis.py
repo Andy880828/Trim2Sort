@@ -799,27 +799,25 @@ class ParamRow(QAbstractButton):
             p.drawRect(QRectF(0, 0, w, h).adjusted(half, half, -half, -half))
 
 
-class RefRow(QWidget):
-    """「中文名對照表」列: 圖示、標題、狀態點與狀態文字、「補充表 n」「更換」"""
+class StatusRow(QWidget):
+    """設定卡片裡「圖示、標題、狀態點與狀態文字、右側按鈕」的一列 (中文名對照表與樣本資訊表共用)
 
-    supplement_clicked = Signal()
-    replace_clicked = Signal()
+    按鈕由左到右放進 _buttons, 全部靠右排; 狀態文字在按鈕左邊, 放不下時中段省略 (省略時才有 tooltip)。
+    """
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, title: str, icon_name: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.title = tr("中文名對照表")
-        self._status: RefStatus | None = None
+        self.title = title
+        self.icon_name = icon_name
         self._status_text = ""
         self._shown_text = ""
+        self._has_status = False
         self._dot_color = tokens.TEXT_FAINT
         self._text_color = tokens.TEXT_FAINT
         self._dot_x = 0.0
         self._text_x = 0.0
+        self._buttons: list[Button] = []
         self.setFixedHeight(SIZE["set_row_h"])
-        self.supplement_button = Button(tr("補充表"), ButtonKind.SMALL, parent=self)
-        self.supplement_button.clicked.connect(self.supplement_clicked)
-        self.replace_button = Button(tr("更換"), ButtonKind.SMALL, parent=self)
-        self.replace_button.clicked.connect(self.replace_clicked)
 
     def set_compact(self, compact: bool) -> None:
         self.setFixedHeight(SIZE["set_row_h_compact" if compact else "set_row_h"])
@@ -829,22 +827,11 @@ class RefRow(QWidget):
     def status_text(self) -> str:
         return self._status_text
 
-    def set_status(self, status: RefStatus, supplement_count: int | None) -> None:
-        self._status = status
-        if status.state is RefState.MISSING:
-            text = tr("{status} · {extra}", status=status.text, extra=status.second_line or "")
-            text = status.text if not status.second_line else text
-        else:
-            text = tr("{file} · {status}", file=status.filename, status=status.text)
+    def _set_status(self, text: str, dot_color: str, text_color: str) -> None:
+        self._has_status = True
         self._status_text = text
-        self._dot_color = REF_DOT_COLORS[status.state]
-        self._text_color = {
-            RefState.STALE: tokens.WARNING,
-            RefState.MISSING: tokens.ERROR,
-        }.get(status.state, tokens.TEXT_FAINT)
-        self.supplement_button.setText(
-            tr("補充表") if supplement_count is None else tr("補充表 {n}", n=supplement_count)
-        )
+        self._dot_color = dot_color
+        self._text_color = text_color
         self._place()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -856,14 +843,16 @@ class RefRow(QWidget):
         if w <= 0:
             return
         right = w - (SIZE["row_pad"] - B)
-        bh = SIZE["btn_small_h"]
-        rw = self.replace_button.sizeHint().width()
-        sw = self.supplement_button.sizeHint().width()
-        self.replace_button.setGeometry(right - rw, (h - bh) // 2, rw, bh)
-        sx = right - rw - SIZE["set_btn_gap"] - sw
-        self.supplement_button.setGeometry(sx, (h - bh) // 2, sw, bh)
+        for button in reversed(self._buttons):
+            if button.isHidden():
+                continue
+            hint = button.sizeHint()
+            height = SIZE["btn_small_h"] if button.kind is ButtonKind.SMALL else hint.height()
+            button.setGeometry(right - hint.width(), (h - height) // 2, hint.width(), height)
+            right -= hint.width() + SIZE["set_btn_gap"]
         text_left = SIZE["row_title_x"] - B + text_width(self.title, 14) + SPACE["lg"]
-        status_right = sx - SIZE["set_status_gap"]
+        # 狀態文字與最左邊的按鈕相隔 set_status_gap (right 已含一個 set_btn_gap)
+        status_right = right + SIZE["set_btn_gap"] - SIZE["set_status_gap"]
         dot = SIZE["set_status_dot"] + SIZE["set_status_dot_gap"]
         room = max(0.0, status_right - text_left - dot)
         metrics = _font_metrics(12)
@@ -882,17 +871,184 @@ class RefRow(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         h = self.height()
         icons.paint(
-            p, "table", SIZE["row_badge_cx"] - B - SIZE["icon"] / 2, (h - SIZE["icon"]) / 2,
+            p, self.icon_name, SIZE["row_badge_cx"] - B - SIZE["icon"] / 2, (h - SIZE["icon"]) / 2,
             SIZE["icon"], tokens.TEXT_FAINT,
         )  # fmt: skip
         paint.draw_text(p, SIZE["row_title_x"] - B, 0, self.title, 14, tokens.INK, 400, h=h)
-        if self._status is None:
+        if not self._has_status:
             return
         radius = SIZE["set_status_dot"] / 2
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(self._dot_color))
         p.drawEllipse(QRectF(self._dot_x, h / 2 - radius, 2 * radius, 2 * radius))
         paint.draw_text(p, self._text_x, 0, self._shown_text, 12, self._text_color, 400, h=h)
+
+
+class RefRow(StatusRow):
+    """「中文名對照表」列: 圖示、標題、狀態點與狀態文字、「補充表 n」「更換」"""
+
+    supplement_clicked = Signal()
+    replace_clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(tr("中文名對照表"), "table", parent)
+        self.supplement_button = Button(tr("補充表"), ButtonKind.SMALL, parent=self)
+        self.supplement_button.clicked.connect(self.supplement_clicked)
+        self.replace_button = Button(tr("更換"), ButtonKind.SMALL, parent=self)
+        self.replace_button.clicked.connect(self.replace_clicked)
+        self._buttons = [self.supplement_button, self.replace_button]
+
+    def set_status(self, status: RefStatus, supplement_count: int | None) -> None:
+        if status.state is RefState.MISSING:
+            text = tr("{status} · {extra}", status=status.text, extra=status.second_line or "")
+            text = status.text if not status.second_line else text
+        else:
+            text = tr("{file} · {status}", file=status.filename, status=status.text)
+        self.supplement_button.setText(
+            tr("補充表") if supplement_count is None else tr("補充表 {n}", n=supplement_count)
+        )
+        text_color = {
+            RefState.STALE: tokens.WARNING,
+            RefState.MISSING: tokens.ERROR,
+        }.get(status.state, tokens.TEXT_FAINT)
+        self._set_status(text, REF_DOT_COLORS[status.state], text_color)
+
+
+class SampleInfoRow(QWidget):
+    """「樣本資訊表」列 (只有 NGS): 圖示、標題、狀態、「詳細」連結與按鈕; 詳細清單展開在列的下方
+
+    沒有使用: 狀態「未使用」, 按鈕「範本」「選擇」; 使用中: 狀態是檔名與一句話, 按鈕「更換」「移除」。
+    有錯誤時狀態用錯誤色, 有提醒時用警告色, 兩者都可以用「詳細」逐筆列出。
+    """
+
+    template_clicked = Signal()
+    choose_clicked = Signal()
+    remove_clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._detail_rows: tuple[tuple[str, ...], ...] = ()
+        self._shown_kind = FeedbackKind.NONE
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.face = StatusRow(tr("樣本資訊表"), "table", self)
+        outer.addWidget(self.face)
+        self.template_button = Button(tr("範本"), ButtonKind.SMALL, parent=self.face)
+        self.template_button.clicked.connect(self.template_clicked)
+        self.choose_button = Button(tr("選擇"), ButtonKind.SMALL, parent=self.face)
+        self.choose_button.clicked.connect(self.choose_clicked)
+        self.change_button = Button(tr("更換"), ButtonKind.SMALL, parent=self.face)
+        self.change_button.clicked.connect(self.choose_clicked)
+        self.remove_button = Button(tr("移除"), ButtonKind.SMALL, parent=self.face)
+        self.remove_button.clicked.connect(self.remove_clicked)
+        self.toggle_button = Button(tr("詳細"), ButtonKind.LINK, parent=self.face)
+        self.toggle_button.clicked.connect(self.toggle_list)
+        self.face._buttons = [
+            self.toggle_button,
+            self.template_button,
+            self.choose_button,
+            self.change_button,
+            self.remove_button,
+        ]
+        self._list_holder = QWidget()
+        holder = QVBoxLayout(self._list_holder)
+        holder.setContentsMargins(SIZE["row_title_x"] - B, 0, SIZE["row_pad"] - B, SIZE["list_gap"])
+        self._table = _DetailTable()
+        holder.addWidget(self._table)
+        self._list_holder.hide()
+        outer.addWidget(self._list_holder)
+        self.show_unused(False, "")
+
+    # --- 狀態 ---
+
+    def set_compact(self, compact: bool) -> None:
+        self.face.set_compact(compact)
+
+    @property
+    def status_text(self) -> str:
+        return self.face.status_text
+
+    @property
+    def expanded(self) -> bool:
+        return not self._list_holder.isHidden()
+
+    @property
+    def list_row_count(self) -> int:
+        return self._table.rowCount() if self.expanded else 0
+
+    def _show(
+        self,
+        text: str,
+        kind: FeedbackKind,
+        rows: tuple[tuple[str, ...], ...],
+        in_use: bool,
+        can_template: bool,
+        template_tip: str,
+        expand: bool,
+    ) -> None:
+        dot, color = {
+            FeedbackKind.NONE: (tokens.TEXT_FAINT, tokens.TEXT_FAINT),
+            FeedbackKind.MUTED: (tokens.TEXT_FAINT, tokens.TEXT_FAINT),
+            FeedbackKind.OK: (tokens.SUCCESS, tokens.TEXT_FAINT),
+            FeedbackKind.WARNING: (tokens.WARNING, tokens.WARNING),
+            FeedbackKind.ERROR: (tokens.ERROR, tokens.ERROR),
+        }[kind]
+        self._shown_kind = kind
+        for button in (self.template_button, self.choose_button):
+            button.setVisible(not in_use)
+        for button in (self.change_button, self.remove_button):
+            button.setVisible(in_use)
+        self.template_button.setEnabled(can_template)
+        self.template_button.setToolTip("" if can_template else template_tip)
+        changed = rows != self._detail_rows
+        self._detail_rows = rows
+        self.toggle_button.setVisible(bool(rows))
+        was_open = self.expanded
+        self._list_holder.hide()
+        if rows:
+            self._table.fill(rows, ())
+        # 清單內容沒變時維持使用者展開或收合的樣子; 新出現的錯誤自動展開
+        if rows and (expand if changed else was_open):
+            self._list_holder.show()
+        self.toggle_button.setText(tr("收合") if self.expanded else tr("詳細"))
+        self.face._set_status(text, dot, color)
+
+    def show_unused(self, can_template: bool, note: str) -> None:
+        """沒有使用; note 是要多說的一句 (例如上次的檔案找不到), 空字串就只寫「未使用」"""
+        text = tr("未使用") if not note else tr("未使用 · {note}", note=note)
+        kind = FeedbackKind.WARNING if note else FeedbackKind.NONE
+        tip = tr("要先選好樣本資料夾，範本才能列出裡面的樣本")
+        self._show(text, kind, (), False, can_template, tip, False)
+
+    def show_info(self, filename: str, text: str, kind: FeedbackKind, rows: Sequence[str]) -> None:
+        """使用中: filename 與一句話的狀態、種類 (OK / WARNING / ERROR / MUTED) 與詳細清單的每一筆"""
+        self._show(
+            tr("{file} · {status}", file=filename, status=text),
+            kind,
+            tuple((row,) for row in rows),
+            True,
+            False,
+            "",
+            kind is FeedbackKind.ERROR,
+        )
+
+    # --- 清單 ---
+
+    def toggle_list(self) -> None:
+        show = self._list_holder.isHidden() and bool(self._detail_rows)
+        self._list_holder.setVisible(show)
+        self.toggle_button.setText(tr("收合") if show else tr("詳細"))
+        self.face._place()
+
+    def focus_chain(self) -> list[QWidget]:
+        return [
+            self.template_button,
+            self.choose_button,
+            self.change_button,
+            self.remove_button,
+            self.toggle_button,
+        ]
 
 
 # --- 進度面板 ---
@@ -1358,6 +1514,9 @@ class AnalysisPage(AnalysisPageBase):
         self.ref_row = RefRow()
         self.settings_card.add_row(self.params_row)
         self.settings_card.add_row(self.ref_row)
+        self.extra_rows = self.extra_settings_rows()
+        for extra in self.extra_rows:
+            self.settings_card.add_row(extra)
         form.addWidget(self.settings_card)
         form.addStretch(1)
         outer.addWidget(self.form_view)
@@ -1446,6 +1605,14 @@ class AnalysisPage(AnalysisPageBase):
 
     def outputs_note(self, folder: Path, sample_count: int | None) -> Feedback:
         raise NotImplementedError
+
+    def extra_settings_rows(self) -> list[SampleInfoRow]:
+        """「分析設定」卡片在「中文名對照表」之後多出的列 (NGS 的樣本資訊表); 沒有就回傳空清單"""
+        return []
+
+    def settings_problem(self) -> tuple[str, str] | None:
+        """分析設定裡有錯誤而不能開始時回傳 (列名稱, 原因); 沒有就是 None (不是欄位驗證, 不進蝦虎的選句)"""
+        return None
 
     def on_outputs_action(self) -> None:
         """輸出資料夾列的動作連結 (outputs_note 回傳的 Feedback.action_text) 被按下"""
@@ -1878,7 +2045,11 @@ class AnalysisPage(AnalysisPageBase):
         return [key for key in fish_lines.FORM_FIELDS if not done[key]]
 
     def block_reasons(self) -> list[str]:
-        return [r for r in (self._samples_reason, self._outputs_reason, self._database_reason) if r]
+        reasons = [self._samples_reason, self._outputs_reason, self._database_reason]
+        problem = self.settings_problem()
+        if problem is not None:
+            reasons.append(problem[1])
+        return [r for r in reasons if r]
 
     def is_ready(self) -> bool:
         return (
@@ -1946,9 +2117,20 @@ class AnalysisPage(AnalysisPageBase):
             found.setdefault(key, self.rows()[key].feedback.text)
         return found
 
+    def _say_errors(self) -> set[str]:
+        """蝦虎選句用的有錯欄位; 分析設定的錯誤 (樣本資訊表) 不屬於三個表單欄位, 但一樣是「有欄位標紅」,
+        用 FIELD_SAMPLES 代表 (fish_lines 的句子只看「有沒有錯」, 不分哪一格)"""
+        errors = set(self.field_errors())
+        if self.settings_problem() is not None:
+            errors.add(fish_lines.FIELD_SAMPLES)
+        return errors
+
     def _blocked_parts(self, missing: list[str]) -> list[tuple[str, str]]:
         """還不能開始時的動作列文字: 缺什麼與哪格有問題寫在同一句 (只有錯誤時直接寫原因)"""
         errors = self.field_errors()
+        problem = self.settings_problem()
+        if not missing and not errors and problem is not None:
+            return [("error", problem[1])]
         if not missing:
             return [("error", next(iter(errors.values())))]
         names = {
@@ -1957,12 +2139,12 @@ class AnalysisPage(AnalysisPageBase):
             "outputs": tr("輸出資料夾"),
         }
         text = tr("還缺：{items}", items=join_items(missing))
-        if not errors:
+        shown = [names[key] for key in names if key in errors]
+        if problem is not None:
+            shown.append(problem[0])
+        if not shown:
             return [("muted", text)]
-        problem = tr(
-            "{items}有問題", items=join_items(names[key] for key in names if key in errors)
-        )
-        return [("muted", f"{text} ·"), ("error", problem)]
+        return [("muted", f"{text} ·"), ("error", tr("{items}有問題", items=join_items(shown)))]
 
     def hold_notice(self, text: str, warning: bool = False) -> None:
         """動作列保留一句說明 (可以開始時顯示), 使用者動任何欄位後清掉; 不改變是否能開始"""
@@ -2035,6 +2217,8 @@ class AnalysisPage(AnalysisPageBase):
             row.set_compact(compact)
         self.params_row.set_compact(compact)
         self.ref_row.set_compact(compact)
+        for extra in self.extra_rows:
+            extra.set_compact(compact)
         self.run_summary.set_compact(compact)
         self.results.set_compact(compact)
         self.updateGeometry()
@@ -2107,7 +2291,7 @@ class AnalysisPage(AnalysisPageBase):
         return fish_lines.pick_form(
             self.mode_key,
             self.missing_fields(),
-            errors=set(self.field_errors()),
+            errors=self._say_errors(),
             samples=self._samples_count,
             held=self._held_say,
             avoid=avoid,
@@ -2381,6 +2565,8 @@ class AnalysisPage(AnalysisPageBase):
             chain += row.focus_chain()
         chain.append(self.params_row)
         chain += [self.ref_row.supplement_button, self.ref_row.replace_button]
+        for extra in self.extra_rows:
+            chain += extra.focus_chain()
         chain += self.action.focus_chain()
         chain_tab_order(chain)
         self.tab_chain = chain
@@ -2397,9 +2583,11 @@ __all__ = [
     "ProgressPanel",
     "RefRow",
     "RunSummary",
+    "SampleInfoRow",
     "SampleScan",
     "SectionHeader",
     "StatusLine",
+    "StatusRow",
     "StepInfo",
     "StepRow",
     "format_elapsed",

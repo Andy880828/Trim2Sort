@@ -78,6 +78,16 @@
 - **取捨的常數都在檔頭**：色盤（Paul Tol muted，排列順序讓相鄰色在色覺模擬與灰階下分得開，`tests/test_report.py` 會檢查）、改橫向長條的樣本數、累積曲線的排列次數與亂數種子。
 - **失敗不拖垮分析**：寫報告丟例外時 log 記完整錯誤，`AnalysisReport.warnings` 加「報告沒有產生」與原因；成功時 `AnalysisReport.report_html` 帶路徑，NGS 結果頁底部列的「報告」入口才出現。
 
+## 樣本資訊表（`src/sample_info.py`）
+
+使用者自備的一張表（`.xlsx` 讀第一張工作表、`.csv` 讀 UTF-8），每個樣本一列，全部選填。欄位只是跟著樣本走：程式不依任何欄位的值做任何事（不扣除陰性對照、不畫地圖、不做統計）。
+
+- **責任**：讀檔、檢查、對樣本名、產生範本。認得的欄與規則的唯一決定點是 `COLUMNS`（`station`、`date`、`latitude`、`longitude`、`volume_ml`、`replicate`、`sample_type`、`notes`）；範本與「說明」工作表也由它產生。其他欄名原樣帶過，但不可與長表既有的欄同名（不分大小寫；規則取自 `summary.LONG_COLUMNS` 與 `REFERENCE_COLUMNS`，由 `reserved_columns()` 算，不另列一份）。
+- **錯誤與提醒的分界**：`SampleInfo.errors` 是表本身不能用（讀不到、CSV 不是 UTF-8、沒有 `sample` 欄、樣本名或欄名重複、欄名與長表衝突、日期或數字格式與範圍不對，每一筆都列出列號、欄名、填了什麼、需要什麼），擋開始直到修好或移除；`SampleInfo.warnings` 是表可以用但對不上樣本資料夾（表裡有、資料夾沒有；資料夾有、表裡沒有；逐一列出），不擋。缺值一律是空白，不是 0。樣本名比對的是彙整表用的完整樣本名（不是「查看清單」裡去掉共同後綴的顯示名）。
+- **單一檢查**：`check_sample_info(rows, 樣本名)` 是純函式，`load_sample_info(路徑, 樣本名)` 加上讀檔；NGS 頁（選檔、換樣本資料夾、回到程式時重查）與 `prepare_ngs_run()`（開始前再查一次，有錯誤丟 `PreflightError("sample_info")`，在清空輸出資料夾之前）呼叫同一個。
+- **與 `Summary` 的關係**：開始前讀好的 `SampleInfo` 放在 `NGSRun.sample_info`，由 `build_summary()` 存進 `Summary.sample_info`。有使用時：`summary.xlsx` 在「各步讀數」之後多「樣本資訊」工作表（流程的樣本順序，含沒有結果的）、長表與 `summary_long.csv` 最右邊接同樣的欄、「說明」寫用了哪個檔與兩種對不上的清單、報告在「各樣本摘要」之後多一節並在基本資訊多一項；沒有使用時以上都不出現（「說明」工作表多一句「沒有使用」，報告共用的說明列不加）。報告與工作表都不再讀檔。寬表不動。
+- **介面**：只有 NGS 頁，`AnalysisPage.extra_settings_rows()` 在「分析設定」卡片的「中文名對照表」之後多一列 `SampleInfoRow`（沒有使用：「範本」「選擇」；使用中：「更換」「移除」與「詳細」清單）。錯誤經 `settings_problem()` 進動作列與 `is_ready()`。路徑記在 `ui_state` 的 NGS 區段（`sample_info_path`），重開時檔案不見了就回到未使用並在列上說明；`run.json` 的 `parameters.sample_info`（絕對路徑或 `null`，舊檔沒有此欄視為未使用，`FORMAT_VERSION` 不變）。
+
 ## 一次執行的設定紀錄（`src/run_config.py`）
 
 `run.json` 記「這次用什麼設定跑」，讓使用者重開程式後不必手抄門檻與路徑；與 `versions.txt`（給人看的環境與參數紀錄）同在輸出資料夾根目錄。
@@ -138,6 +148,7 @@
 | 程式版本 | `app/pyproject.toml` 的 `version` |
 | 外部工具版本、網址、sha256 | `app/dependencies/tools.toml`（cutadapt 由 `pyproject.toml` 管） |
 | NGS 步驟、輸出資料夾、字母 | `ngs.py` 的 `OUTPUT_FOLDERS` 與 `NGS_STEPS` |
+| 樣本資訊表認得的欄與規則、可否當自訂欄名 | `sample_info.py` 的 `COLUMNS`、`reserved_columns()`（長表既有欄取自 `summary.py`） |
 | 彙整檔與報告的檔名、各表的欄位與定義（各步讀數的欄見 `STEP_COLUMNS`） | 檔名：`ngs.py` 的 `SUMMARY_FILES`；欄位與定義：`summary.py`；報告的版面與圖：`report.py` |
 | Primer 組合（內建清單、自訂檔的讀寫、方向） | `primers.py`：`BUILTIN_SETS`；正反向一律存 5'→3'，反向互補只在 `ngs_adapters()`／`sanger_adapter_args()` 產生 |
 | 分析設定的預設值 | NGS：`ngs.py` 的 `NGSConfig`；Sanger：`sanger.py` 的 `SangerConfig`（Primer 組合與品質修剪門檻）；設定對話框的「還原預設」也取這裡 |

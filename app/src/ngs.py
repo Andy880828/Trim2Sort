@@ -39,6 +39,7 @@ from src.run_config import (
     absolute,
     write_run_file,
 )
+from src.sample_info import SampleInfo, load_sample_info
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
 from src.utils.excel_utils import (
     STAT_DUPE,
@@ -87,6 +88,8 @@ class NGSConfig:
         self.quality_threshold: int = 20
         self.length_threshold: int = 150
         self.ref_path: str = find_latest_ref_file()
+        # 樣本資訊表 (src/sample_info.py) 的路徑; 空字串 = 沒有使用
+        self.sample_info_path: str = ""
 
 
 def validate_config_values(
@@ -1413,6 +1416,8 @@ class NGSRun:
     processor: NGSProcessor = field(repr=False)
     # 開始前的工具檢查結果 (寫 versions.txt 的同一份); 彙整表的方法段落從這裡取版本
     tool_statuses: tuple[ToolStatus, ...] = ()
+    # 開始前讀好並檢查過的樣本資訊表 (沒有使用時是 None); 彙整表與報告用這一份, 不再讀檔
+    sample_info: SampleInfo | None = None
 
     def run(
         self, report: ProgressReporter | None = None, cancel: threading.Event | None = None
@@ -1479,6 +1484,7 @@ def versions_parameters(settings: RunSettings) -> dict[str, object]:
             f"{get_database_name(settings.database_selector)} ({settings.database_dir})"
         ),
         tr("中文名對照表（ref）"): settings.ref_path or tr("未設定"),
+        tr("樣本資訊表"): settings.sample_info_path or tr("未使用"),
     }
 
 
@@ -1531,6 +1537,25 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
             "samples", tr("無法讀取樣本資料夾"), tr("無法讀取樣本資料夾：{error}", error=e)
         ) from e
 
+    # 樣本資訊表: 與介面同一個檢查 (檔案可能在選了之後被改); 有錯誤就不開始, 且在清空輸出資料夾之前
+    info: SampleInfo | None = None
+    if request.config.sample_info_path:
+        info = load_sample_info(request.config.sample_info_path, [s.name for s in samples])
+        if info.errors:
+            raise fail(
+                "sample_info",
+                tr("樣本資訊表有問題"),
+                "\n".join(
+                    [
+                        tr(
+                            "樣本資訊表有 {count} 個問題，修好或移除這張表才能開始：",
+                            count=len(info.errors),
+                        ),
+                        *info.errors,
+                    ]
+                ),
+            )
+
     explicit = {name: path for name, path in request.tool_overrides.items() if path}
     tool_statuses = check_tools(NGS_TOOLS, explicit=explicit)
     problems = format_problems(tool_statuses)
@@ -1560,6 +1585,7 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
         length_threshold=config.length_threshold,
         tools=explicit,
         ref_path=config.ref_path or None,
+        sample_info_path=absolute(info.path) if info is not None else None,
         samples=tuple(RecordedSample(s.name, s.r1.name, s.r2.name) for s in samples),
     )
     write_versions_file(
@@ -1587,4 +1613,5 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
         outputs_dir=outputs_dir,
         processor=processor,
         tool_statuses=tuple(tool_statuses),
+        sample_info=info,
     )

@@ -2285,7 +2285,7 @@ class Screen545:
 result = {"pages": {}, "dialog": {}}
 for lang in ("en", "zh"):
     i18n.set_language(lang)
-    for state in ("ngs-ready", "ngs-pairing-error", "sanger-ready", "ngs-running", "ngs-cancelled"):
+    for state in ("ngs-ready", "ngs-pairing-error", "sanger-ready", "ngs-running", "ngs-cancelled", "ngs-info-ok", "ngs-info-warning", "ngs-info-error"):
         window, target = ui_preview.open_state(state, "900x540")
         ui_preview.settle(200)
         page = window.page
@@ -2299,6 +2299,9 @@ for lang in ("en", "zh"):
         ref = page.ref_row
         if ref._shown_text != ref.status_text:
             cut.append(["ref", ref.status_text, ref._shown_text])
+        info_row = getattr(page, "sample_info_row", None)
+        if info_row is not None and info_row.face._shown_text != info_row.status_text:
+            cut.append(["info", info_row.status_text, info_row.face._shown_text])
         bar = page.action.status
         width = sum(
             len(t) for _s, t in bar.parts
@@ -2367,7 +2370,7 @@ def test_real_font_layout_pages_and_dialog(tmp_path: Path) -> None:
         pytest.skip(f"真實視窗平台不可用: {run.stderr[-300:]}")
     line = next(ln for ln in run.stdout.splitlines() if ln.startswith("RESULT="))
     result = json.loads(line.removeprefix("RESULT="))
-    assert len(result["pages"]) == 10, "沒量到所有畫面：檢查可能沒有真的在量"
+    assert len(result["pages"]) == 16, "沒量到所有畫面：檢查可能沒有真的在量"
     for name, info in result["pages"].items():
         # 路徑被省略是允許的 (中段省略); 其餘文字不可被截
         cut = [c for c in info["cut"] if c[0] != "path"]
@@ -2539,7 +2542,7 @@ for name in sorted(ui_preview.STATES):
                 problems.append(f"{name}: 動作列可以開始, 開始鈕卻停用")
             if said.line_id.startswith(("blank", "half", "form-error")) and bar.mode is BarMode.READY:
                 problems.append(f"{name}: 蝦虎說還沒填好, 動作列卻可以開始")
-            if said.line_id == "form-error-1" and not page.field_errors():
+            if said.line_id == "form-error-1" and not page._say_errors():
                 problems.append(f"{name}: 蝦虎說有欄位標紅, 但沒有任何欄位有錯")
         for key, row in page.rows().items():
             fb = row.feedback
@@ -2641,7 +2644,7 @@ def _saved_run(folders: dict[str, str], **changes: object) -> RunSettings:
     }
     values.update(changes)
     Path(folders["outputs"]).mkdir(parents=True, exist_ok=True)
-    settings = RunSettings(**values)  # type: ignore[arg-type]
+    settings = RunSettings(**values)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     write_run_file(settings)
     return settings
 
@@ -2867,3 +2870,188 @@ def test_english_load_texts(ngs: NgsPage, shell: FakeShell, folders: dict[str, s
     ngs.outputs_row.action_button.click()
     assert ngs.outputs_row.feedback.text.endswith("1 not applied")
     assert _has_line(ngs, "Sample folder does not exist: ")
+
+
+# --- 樣本資訊表列 (只有 NGS) ---
+
+
+def _info_file(tmp_path: Path, rows: list[list[object]], name: str = "info.xlsx") -> str:
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    for row in rows:
+        sheet.append(row)
+    path = tmp_path / name
+    workbook.save(path)
+    return str(path)
+
+
+def _fake_dialog(
+    monkeypatch: pytest.MonkeyPatch, method: str, result: str
+) -> list[tuple[object, ...]]:
+    from PySide6.QtWidgets import QFileDialog
+
+    calls: list[tuple[object, ...]] = []
+
+    def fake(*args: object, **_kwargs: object) -> tuple[str, str]:
+        calls.append(args)
+        return result, ""
+
+    monkeypatch.setattr(QFileDialog, method, staticmethod(fake))
+    return calls
+
+
+def test_sample_info_row_is_ngs_only_and_follows_compact_mode(
+    ngs: NgsPage, sanger: SangerPage
+) -> None:
+    assert sanger.extra_rows == [] and not hasattr(sanger, "sample_info_row")
+    assert ngs.settings_card.separator_ys() and ngs.extra_rows == [ngs.sample_info_row]
+    assert ngs.sample_info_row.face.height() == SIZE["set_row_h"]
+    ngs.set_compact(True)
+    assert ngs.sample_info_row.face.height() == SIZE["set_row_h_compact"]
+    assert ngs.sample_info_row.focus_chain()[0] in ngs.tab_chain
+
+
+def test_unused_state_and_template_button_needs_a_sample_folder(
+    ngs: NgsPage, folders: dict[str, str]
+) -> None:
+    row = ngs.sample_info_row
+    assert row.status_text == "未使用"
+    assert not row.template_button.isEnabled() and row.template_button.toolTip()
+    assert row.choose_button.isVisibleTo(ngs) and not row.remove_button.isVisibleTo(ngs)
+    ready_ngs(ngs, folders)
+    assert row.template_button.isEnabled() and row.template_button.toolTip() == ""
+
+
+def test_template_is_saved_then_used_and_remembered(
+    ngs: NgsPage, folders: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    target = tmp_path / "mine.xlsx"
+    calls = _fake_dialog(monkeypatch, "getSaveFileName", str(target))
+    ngs.sample_info_row.template_clicked.emit()
+    assert target.is_file()
+    assert str(calls[0][2]).endswith("sample_info.xlsx")  # 預設檔名
+    assert Path(str(calls[0][2])).parent == Path(folders["samples"])  # 預設位置
+    row = ngs.sample_info_row
+    assert row.status_text == "mine.xlsx · 2 個樣本對上"
+    assert row.remove_button.isVisibleTo(ngs) and row.change_button.isVisibleTo(ngs)
+    assert ngs.is_ready()
+    saved = ui_state.load_state("ngs", (), ui_state.NGS_TEXT_KEYS)
+    assert saved["sample_info_path"].endswith("mine.xlsx")
+
+
+def test_errors_block_start_until_fixed_or_removed(
+    ngs: NgsPage, folders: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    assert ngs.is_ready()
+    bad = _info_file(tmp_path, [["sample", "latitude"], ["SXT-3aL-1", 95], ["ZB-3aU-1", "x"]])
+    _fake_dialog(monkeypatch, "getOpenFileName", bad)
+    ngs.sample_info_row.choose_clicked.emit()
+    row = ngs.sample_info_row
+    assert not ngs.is_ready() and not ngs.action.start_button.isEnabled()
+    assert row.status_text == "info.xlsx · 有 2 個問題，不能開始"
+    assert row.expanded and row.list_row_count == 2  # 錯誤逐筆列出並自動展開
+    assert "樣本資訊表有 2 個問題" in ngs.action.status_text
+    assert ngs.say().line_id == "form-error-1"  # 蝦虎不可說「可以開始」
+    row.remove_clicked.emit()
+    assert ngs.is_ready() and row.status_text == "未使用"
+    assert ui_state.load_state("ngs", (), ui_state.NGS_TEXT_KEYS).get("sample_info_path") is None
+
+
+def test_unmatched_names_are_warnings_that_do_not_block(
+    ngs: NgsPage, folders: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    path = _info_file(tmp_path, [["sample", "station"], ["SXT-3aL-1", "a"], ["ghost", "b"]])
+    _fake_dialog(monkeypatch, "getOpenFileName", path)
+    ngs.sample_info_row.choose_clicked.emit()
+    row = ngs.sample_info_row
+    assert ngs.is_ready()
+    assert row.status_text == "info.xlsx · 1 個樣本對上，2 個提醒"
+    row.toggle_list()
+    assert row.list_row_count == 2
+
+
+def test_sample_info_is_checked_again_when_the_file_or_the_folder_changes(
+    ngs: NgsPage, folders: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    path = _info_file(tmp_path, [["sample"], ["SXT-3aL-1"], ["ZB-3aU-1"]])
+    _fake_dialog(monkeypatch, "getOpenFileName", path)
+    ngs.sample_info_row.choose_clicked.emit()
+    assert ngs.sample_info_row.status_text == "info.xlsx · 2 個樣本對上"
+    _info_file(tmp_path, [["name"], ["SXT-3aL-1"]])  # 回到程式前, 檔案被改壞
+    ngs.recheck_sample_info()
+    assert not ngs.is_ready() and "不能開始" in ngs.sample_info_row.status_text
+    _info_file(tmp_path, [["sample"], ["SXT-3aL-1"], ["ZB-3aU-1"]])
+    ngs.recheck_sample_info()
+    assert ngs.is_ready()
+    make_samples(Path(folders["samples"]), ("NEW-1",))  # 樣本資料夾多一個樣本
+    ngs.recheck_sample_info()
+    assert ngs.sample_info_row.status_text == "info.xlsx · 2 個樣本對上，1 個提醒"
+
+
+def test_deleted_table_returns_to_unused_with_a_note_once(
+    app: QApplication, state_file: Path, shell: FakeShell, tmp_path: Path
+) -> None:
+    gone = tmp_path / "gone.xlsx"
+    ui_state.save_state("ngs", {"sample_info_path": str(gone)})
+    page = NgsPage(shell)  # type: ignore[arg-type]
+    page.show()
+    try:
+        assert page.config.sample_info_path == ""
+        assert page.sample_info_row.status_text == "未使用 · 上次用的 gone.xlsx 找不到"
+        page._save_state()
+        assert "sample_info_path" not in ui_state.load_state("ngs", (), ui_state.NGS_TEXT_KEYS)
+    finally:
+        page.close()
+
+
+def test_request_carries_the_sample_info_path(
+    ngs: NgsPage, folders: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready_ngs(ngs, folders)
+    path = _info_file(tmp_path, [["sample"], ["SXT-3aL-1"]])
+    _fake_dialog(monkeypatch, "getOpenFileName", path)
+    ngs.sample_info_row.choose_clicked.emit()
+    seen: list[NGSRequest] = []
+    run = FakeRun()
+    monkeypatch.setattr(ngs_page, "prepare_ngs_run", lambda request: (seen.append(request), run)[1])
+    ngs.start_analysis()
+    wait_until(run.started.is_set)
+    run.gate.set()
+    wait_until(lambda: not ngs.is_running())
+    assert seen[0].config.sample_info_path == path
+
+
+def test_loading_run_json_restores_the_table_or_lists_it_as_not_applied(
+    ngs: NgsPage, folders: dict[str, str], tmp_path: Path
+) -> None:
+    path = _info_file(tmp_path, [["sample"], ["SXT-3aL-1"]])
+    _saved_run(folders, sample_info_path=path)
+    _load_into_fresh_page(ngs, folders)
+    assert ngs.config.sample_info_path == path
+    assert ngs.sample_info_row.status_text.startswith("info.xlsx")
+    Path(path).unlink()
+    ngs.config.sample_info_path = ""
+    _saved_run(folders, sample_info_path=path)
+    ngs.outputs_row.action_button.click()
+    assert ngs.config.sample_info_path == ""
+    assert any("樣本資訊表不存在" in row[0] for row in ngs.outputs_row.feedback.detail_rows)
+
+
+def test_old_run_json_without_the_field_loads_as_not_used(
+    ngs: NgsPage, folders: dict[str, str]
+) -> None:
+    settings = _saved_run(folders)
+    run_file = Path(folders["outputs"]) / "run.json"
+    data = json.loads(run_file.read_text(encoding="utf-8"))
+    del data["parameters"]["sample_info"]
+    run_file.write_text(json.dumps(data), encoding="utf-8")
+    assert settings.sample_info_path is None
+    _load_into_fresh_page(ngs, folders)
+    assert ngs.config.sample_info_path == "" and ngs.sample_info_row.status_text == "未使用"

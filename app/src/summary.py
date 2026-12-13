@@ -42,8 +42,9 @@ from src.ngs import (
     read_otu_table,
 )
 from src.primers import PrimerSet
+from src.sample_info import SAMPLE_COLUMN, SampleInfo
 from src.utils.excel_utils import STAT_DUPE, STAT_FILTERED, STAT_NO_HIT, Reference
-from src.utils.i18n import LANGUAGES, N_, tr, tr_in
+from src.utils.i18n import LANGUAGES, N_, join_items, tr, tr_in
 from src.utils.logger_utils import get_logger
 from src.utils.subprocess_utils import describe_error
 from src.utils.tools import get_version_number
@@ -492,8 +493,15 @@ def annotation_lookup(reference: Reference | None, names: Iterable[str]) -> dict
     return lookup
 
 
-def long_table(samples: Sequence[SampleData], reference: Reference | None) -> pd.DataFrame:
-    """長表: 各樣本結果表的直接串接加上 Sample 欄 (不改值); 有對照表時加 REFERENCE_COLUMNS"""
+def long_table(
+    samples: Sequence[SampleData],
+    reference: Reference | None,
+    sample_info: SampleInfo | None = None,
+) -> pd.DataFrame:
+    """長表: 各樣本結果表的直接串接加上 Sample 欄 (不改值); 有對照表時加 REFERENCE_COLUMNS
+
+    有樣本資訊表時在最右邊接上它的欄 (同一個樣本每列重複; 表裡沒有的樣本是空白)。沒有使用時欄位不變。
+    """
     parts = []
     for data in samples:
         if data.table is None:
@@ -502,14 +510,21 @@ def long_table(samples: Sequence[SampleData], reference: Reference | None) -> pd
         part.insert(0, "Sample", data.name)
         parts.append(part.reindex(columns=list(LONG_COLUMNS)))
     columns = list(LONG_COLUMNS) + (list(REFERENCE_COLUMNS) if reference is not None else [])
+    info_columns = list(sample_info.columns) if sample_info is not None else []
     if not parts:
-        return pd.DataFrame(columns=pd.Index(columns))
+        return pd.DataFrame(columns=pd.Index([*columns, *info_columns]))
     table = pd.concat(parts, ignore_index=True)
     if reference is not None:
         lookup = annotation_lookup(reference, table["Scientific_name"])
         for column in REFERENCE_COLUMNS:
             table[column] = [lookup.get(name, {}).get(column) for name in table["Scientific_name"]]
-    return table.reindex(columns=columns)
+    table = table.reindex(columns=columns)
+    if sample_info is not None:
+        rows = [sample_info.row_for(name) for name in table["Sample"]]
+        for index, column in enumerate(info_columns):
+            # dtype=object: 數字欄有空白時 pandas 會轉成浮點數 (500 變 500.0) 並把空白變 NaN
+            table[column] = pd.Series([row[index] for row in rows], index=table.index, dtype=object)
+    return table
 
 
 # ---------- 方法段落 ----------
@@ -589,6 +604,7 @@ _SHEET_LONG = N_("長表")
 _SHEET_DUPE = N_("DUPE 同分物種")
 _SHEET_METHODS = N_("方法")
 _SHEET_NOTES = N_("說明")
+_SHEET_INFO = N_("樣本資訊")
 
 # DUPE 同分物種表的欄名 (英文的三欄是結果檔的欄名, 不翻譯); 報告的同一張表也用這一份
 DUPE_HEADER = (
@@ -621,8 +637,13 @@ def _cell(value: object) -> object:
     return value
 
 
-def _notes_rows(samples: Sequence[SampleData], has_reference: bool, problems: Sequence[str]):
-    """「說明」表: (項目, 內容)"""
+def _notes_rows(
+    samples: Sequence[SampleData],
+    has_reference: bool,
+    problems: Sequence[str],
+    sample_info: SampleInfo | None,
+):
+    """「說明」表: (項目, 內容); 沒有使用樣本資訊表時不列它的說明 (報告共用這份, 要與以前相同)"""
     rows: list[tuple[str, str]] = [
         (
             tr(_SHEET_WIDE),
@@ -689,6 +710,8 @@ def _notes_rows(samples: Sequence[SampleData], has_reference: bool, problems: Se
             ),
         )
     )
+    if sample_info is not None:
+        rows.extend(_sample_info_notes(sample_info))
     for data in samples:
         if data.table is None:
             detail = data.outcome.detail or tr(data.outcome.status.value)
@@ -704,6 +727,28 @@ def _notes_rows(samples: Sequence[SampleData], has_reference: bool, problems: Se
                 )
             )
     rows.extend((tr("無法計數"), problem) for problem in problems)
+    return rows
+
+
+def _sample_info_notes(info: SampleInfo) -> list[tuple[str, str]]:
+    """「說明」表的樣本資訊段: 用了哪個檔、對上幾個、沒對上的兩種清單"""
+    item = tr(_SHEET_INFO)
+    rows = [
+        (
+            item,
+            tr(
+                "使用樣本資訊表 {path}：{matched} 個樣本對上，共 {total} 個樣本。"
+                "一列一個樣本（含沒有結果的），欄位原樣帶入，程式不依它做任何事；"
+                "表裡沒有的樣本各欄空白。長表與 {csv} 在最右邊接上同樣的欄（{columns}），同一個樣本每列重複。",
+                path=info.path,
+                matched=len(info.matched),
+                total=len(info.sample_names),
+                csv=SUMMARY_CSV,
+                columns=join_items(info.columns),
+            ),
+        )
+    ]
+    rows.extend((item, warning) for warning in info.warnings)
     return rows
 
 
@@ -729,6 +774,7 @@ class Summary:
     facts: MethodFacts
     has_reference: bool
     problems: tuple[str, ...]
+    sample_info: SampleInfo | None = None  # 沒有使用樣本資訊表時是 None
 
     @property
     def sample_names(self) -> list[str]:
@@ -736,7 +782,7 @@ class Summary:
 
     def notes(self) -> list[tuple[str, str]]:
         """「說明」表的列: (項目, 內容); 報告的「這份報告怎麼讀」也用這一份"""
-        return _notes_rows(self.samples, self.has_reference, self.problems)
+        return _notes_rows(self.samples, self.has_reference, self.problems, self.sample_info)
 
 
 def build_summary(
@@ -744,6 +790,7 @@ def build_summary(
     outcomes: Sequence[SampleOutcome],
     reference: Reference | None,
     facts: MethodFacts,
+    sample_info: SampleInfo | None = None,
 ) -> Summary:
     """讀各樣本已寫好的檔案, 算出彙整的全部內容 (不寫檔)
 
@@ -777,7 +824,7 @@ def build_summary(
         steps.append(counts)
 
     names, values = species_by_sample(samples)
-    long = long_table(samples, reference)
+    long = long_table(samples, reference, sample_info)
     # 長表含所有學名 (寬表的物種與 DUPE 的同分學名都在裡面), 查一次表供兩處用
     lookup = annotation_lookup(reference, long["Scientific_name"])
     families = {
@@ -797,6 +844,7 @@ def build_summary(
         facts=facts,
         has_reference=reference is not None,
         problems=tuple(problems),
+        sample_info=sample_info,
     )
 
 
@@ -838,6 +886,14 @@ def write_summary_files(data: Summary, outputs_dir: Path) -> SummaryFiles:
         [tr("樣本"), tr("狀態"), tr("原因"), *(tr(column.title) for column in STEP_COLUMNS)],
         step_rows,
     )
+    info = data.sample_info
+    if info is not None:
+        _write_sheet(
+            workbook,
+            tr(_SHEET_INFO),
+            [SAMPLE_COLUMN, *info.columns],
+            ([name, *info.row_for(name)] for name in data.sample_names),
+        )
     _write_sheet(workbook, tr(_SHEET_LONG), list(long.columns), long.itertuples(index=False))
     _write_sheet(
         workbook,
@@ -858,7 +914,10 @@ def write_summary_files(data: Summary, outputs_dir: Path) -> SummaryFiles:
     methods_sheet.column_dimensions["B"].width = 120
     for row in methods_sheet.iter_rows(min_row=2):
         row[1].alignment = Alignment(wrap_text=True, vertical="top")
-    _write_sheet(workbook, tr(_SHEET_NOTES), [tr("項目"), tr("內容")], data.notes())
+    notes = data.notes()
+    if info is None:
+        notes.append((tr(_SHEET_INFO), tr("沒有使用樣本資訊表。")))  # 只在 xlsx; 報告的說明不加
+    _write_sheet(workbook, tr(_SHEET_NOTES), [tr("項目"), tr("內容")], notes)
     workbook[tr(_SHEET_NOTES)].column_dimensions["B"].width = 120
 
     xlsx = outputs_dir / SUMMARY_XLSX
@@ -875,6 +934,7 @@ def write_summary(
     outcomes: Sequence[SampleOutcome],
     reference: Reference | None,
     facts: MethodFacts,
+    sample_info: SampleInfo | None = None,
 ) -> SummaryFiles:
     """寫出 summary.xlsx 與 summary_long.csv (輸出資料夾根目錄)
 
@@ -882,7 +942,9 @@ def write_summary(
 
     先 build_summary() 算, 再 write_summary_files() 寫; 寫檔本身失敗則丟例外 (由 NGSRun.run 轉成警告)。
     """
-    return write_summary_files(build_summary(planned, outcomes, reference, facts), outputs_dir)
+    return write_summary_files(
+        build_summary(planned, outcomes, reference, facts, sample_info), outputs_dir
+    )
 
 
 def write_ngs_summary(run: "NGSRun", report: AnalysisReport) -> SummaryFiles:
@@ -901,4 +963,6 @@ def write_ngs_summary(run: "NGSRun", report: AnalysisReport) -> SummaryFiles:
         reference_name=reference.path.name if reference is not None else None,
     )
     planned = [SampleFiles.plan(sample, processor.folders) for sample in run.samples]
-    return write_summary(run.outputs_dir, planned, report.outcomes, reference, facts)
+    return write_summary(
+        run.outputs_dir, planned, report.outcomes, reference, facts, run.sample_info
+    )

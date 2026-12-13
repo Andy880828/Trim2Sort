@@ -59,6 +59,7 @@ class RunSettings:
     tools: Mapping[str, str] = field(default_factory=dict)
     ref_path: str | None = None
     samples: tuple[RecordedSample, ...] = ()
+    sample_info_path: str | None = None  # 樣本資訊表 (src/sample_info.py); None = 沒有使用
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,7 @@ def to_json(settings: RunSettings, written_at: datetime | None = None) -> dict[s
             "length_threshold": settings.length_threshold,
             "tools": dict(settings.tools),
             "reference_table": settings.ref_path,
+            "sample_info": settings.sample_info_path,
         },
         "samples": [{"name": s.name, "r1": s.r1, "r2": s.r2} for s in settings.samples],
     }
@@ -214,6 +216,10 @@ def read_run_file(path: Path) -> RunFile:
     ref = parameters.get("reference_table")
     if ref is not None and not isinstance(ref, str):
         raise RunFileError(tr("欄位的內容不對：{field}", field="parameters.reference_table"))
+    # 後來才加的欄位 (只增不改, 格式版本不變): 舊檔沒有它, 視為沒有使用
+    info = parameters.get("sample_info")
+    if info is not None and not isinstance(info, str):
+        raise RunFileError(tr("欄位的內容不對：{field}", field="parameters.sample_info"))
     raw_samples = _need(data, "samples", list, "")
     assert isinstance(raw_samples, list)
     samples: list[RecordedSample] = []
@@ -239,6 +245,7 @@ def read_run_file(path: Path) -> RunFile:
         tools=dict(tools),
         ref_path=ref,
         samples=tuple(samples),
+        sample_info_path=info,
     )
     return RunFile(settings, written_at, app_version if isinstance(app_version, str) else None)
 

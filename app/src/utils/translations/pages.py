@@ -249,4 +249,18 @@ PAGES: dict[str, str] = {
     "taxdb.tar.gz 裡缺少 taxdb.bti": "taxdb.tar.gz has no taxdb.bti",
     "輸出資料夾已有名為 12S_fish_v4 的 BLAST 資料庫，會被覆蓋：": "The output folder already has a BLAST database named 12S_fish_v4, which will be overwritten:",
     "來源 12S_fish_v4 不可用：\n12S_fish_v4 缺少 .nsq 檔案，BLAST 資料庫不完整": "Source 12S_fish_v4 is unusable:\n12S_fish_v4 has no .nsq file; the BLAST database is incomplete",
+    # NGS 頁的樣本資訊表
+    "範本": "Template",
+    "移除": "Remove",
+    "未使用 · {note}": "Not used · {note}",
+    "要先選好樣本資料夾，範本才能列出裡面的樣本": "Choose the sample folder first; the template lists the samples in it",
+    "還沒選好樣本資料夾，沒有對樣本名": "No sample folder yet, sample names not checked",
+    "樣本資訊表有 {count} 個問題（見分析設定的「詳細」）": "The sample info table has {count} problems (see Details in Analysis settings)",
+    "選擇樣本資訊表": "Choose sample info table",
+    "儲存樣本資訊表範本": "Save sample info template",
+    "無法寫入範本：{error}": "Cannot write the template: {error}",
+    "無法寫入樣本資訊表範本：{path}": "Cannot write the sample info template: {path}",
+    "上次用的 {name} 找不到": "Last used {name} not found",
+    "上次用的樣本資訊表找不到，回到未使用：{path}": "The sample info table used last time was not found, back to not used: {path}",
+    "樣本資訊表不存在：{path}，沒有套用": "Sample info table does not exist: {path}, not applied",
 }

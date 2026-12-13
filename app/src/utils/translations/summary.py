@@ -140,4 +140,86 @@ SUMMARY: dict[str, str] = {
     "{sample}：{path} 數不到（{error}）": "{sample}: {path} cannot be counted ({error})",
     "彙整表沒有產生：{path}": "Summary was not produced: {path}",
     "彙整表沒有產生：{error}": "Summary was not produced: {error}",
+    # 樣本資訊表 (src/sample_info.py)
+    "樣本資訊": "Sample info",
+    "沒有使用樣本資訊表。": "No sample info table was used.",
+    "使用樣本資訊表 {path}：{matched} 個樣本對上，共 {total} 個樣本。"
+    "一列一個樣本（含沒有結果的），欄位原樣帶入，程式不依它做任何事；"
+    "表裡沒有的樣本各欄空白。長表與 {csv} 在最右邊接上同樣的欄（{columns}），同一個樣本每列重複。": (
+        "Sample info table used: {path}; {matched} of {total} samples matched. "
+        "One row per sample (including samples without results); the values are carried over as they are "
+        "and the program does not act on them; samples missing from the table are left blank. "
+        "The long table and {csv} get the same columns on the far right ({columns}), "
+        "repeated on every row of the same sample."
+    ),
+    "文字": "text",
+    "採樣點的名稱或代號。": "Name or code of the sampling site.",
+    "YYYY-MM-DD 的日期，或 Excel 的日期格": "a date as YYYY-MM-DD, or an Excel date cell",
+    "採樣日期；輸出一律寫成 YYYY-MM-DD。": "Sampling date; always written as YYYY-MM-DD in the output.",
+    "-90 到 90 的數字": "a number from -90 to 90",
+    "緯度，十進位度（例如 25.0478）。": "Latitude in decimal degrees (e.g. 25.0478).",
+    "-180 到 180 的數字": "a number from -180 to 180",
+    "經度，十進位度（例如 121.5319）。": "Longitude in decimal degrees (e.g. 121.5319).",
+    "大於 0 的數字": "a number greater than 0",
+    "過濾或採集的水量，單位 mL。": "Volume of water filtered or collected, in mL.",
+    "重複編號（例如 R1、R2）。": "Replicate label (e.g. R1, R2).",
+    "文字，不限定值": "text, any value",
+    "樣本類型；程式不依它做任何事。": "Sample type; the program does not act on it.",
+    "備註。": "Notes.",
+    "欄名": "Column",
+    "必填": "Required",
+    "選填": "Optional",
+    "格式": "Format",
+    "文字，與彙整表的樣本名完全相同": "text, exactly the same as the sample name in the summary",
+    "樣本名；已依目前的樣本資料夾填好，不要改。": "Sample name; filled in from the current sample folder, do not change it.",
+    "第一列是欄名，不分大小寫；整列空白的列會略過。": "The first row holds the column names (case does not matter); fully blank rows are skipped.",
+    "其他欄名也可以加，內容原樣帶進彙整表與報告；欄名不可與彙整長表的欄位相同。": (
+        "You can add other columns; their content is carried into the summary and the report as it is. "
+        "A column name must not be the same as a column of the summary long table."
+    ),
+    "沒有填的格子是空白，程式不會當成 0。": "Cells left empty stay blank; the program does not treat them as 0.",
+    "表裡有、樣本資料夾裡沒有的樣本，以及樣本資料夾裡有、表裡沒有的樣本，都會列為提醒。": (
+        "Samples in the table but not in the sample folder, and samples in the folder but not in the table, "
+        "are listed as notices."
+    ),
+    "已輸出樣本資訊表範本：{path}": "Sample info template written: {path}",
+    "表裡第 {row} 列的 {name} 不在樣本資料夾裡，這一列不會出現在輸出": (
+        "{name} in row {row} of the table is not in the sample folder; this row will not appear in the output"
+    ),
+    "樣本資料夾裡的 {name} 在表裡沒有，它的樣本資訊是空白": (
+        "{name} in the sample folder is not in the table; its sample info is blank"
+    ),
+    "有 {count} 個問題，不能開始": "{count} problems, cannot start",
+    "{count} 個樣本對上": "{count} samples matched",
+    "{text}，{extra} 個提醒": "{text}, {extra} notices",
+    "只支援 .xlsx 或 .csv：{name}": "Only .xlsx or .csv is supported: {name}",
+    "CSV 不是 UTF-8 編碼，讀不了（第 {pos} 個位元組）。請在 Excel 另存為「CSV UTF-8（逗號分隔）」，或改用 .xlsx": (
+        "The CSV is not UTF-8 encoded and cannot be read (byte {pos}). "
+        'In Excel, save it as "CSV UTF-8 (Comma delimited)", or use .xlsx instead'
+    ),
+    "沒有權限讀這個檔案（可能在 Excel 開著）：{error}": "No permission to read the file (it may be open in Excel): {error}",
+    "表是空的，或第一列沒有欄名；第一列要放欄名": "The table is empty, or its first row has no column names; the first row must hold the column names",
+    "第 {column} 欄有資料但沒有欄名": "Column {column} has data but no column name",
+    "欄名重複：{name}（第 {first} 欄與第 {second} 欄；欄名不分大小寫）": (
+        "Duplicate column name: {name} (columns {first} and {second}; column names are not case-sensitive)"
+    ),
+    "欄名 {name} 與彙整長表的欄位相同（第 {column} 欄），請改名": (
+        "Column name {name} (column {column}) is the same as a column of the summary long table; please rename it"
+    ),
+    "沒有 sample 欄（樣本名）。第一列的欄名是：{columns}": (
+        "There is no sample column (the sample name). The column names in the first row are: {columns}"
+    ),
+    "第 {row} 列的 sample 是空白，但其他欄有資料": "Row {row} has other data but its sample cell is blank",
+    "樣本名重複：{name}（第 {rows} 列）": "Duplicate sample name: {name} (rows {rows})",
+    "第 {row} 列的 {column}：填了「{value}」，需要{rule}": 'Row {row}, column {column}: got "{value}", expected {rule}',
+    "樣本資訊表讀不進來 {path}：{error}": "Sample info table cannot be read {path}: {error}",
+    "樣本資訊表有問題": "Sample info table has problems",
+    "樣本資訊表有 {count} 個問題，修好或移除這張表才能開始：": (
+        "The sample info table has {count} problems; fix it or remove it to start:"
+    ),
+    "樣本資訊表": "Sample info",
+    "取自 {name}，{matched} 個樣本對上，共 {total} 個樣本；空白是表裡沒有填或沒有這個樣本。欄位原樣帶入，沒有參與任何計算。": (
+        "From {name}; {matched} of {total} samples matched. Blank means the table has no value or no row "
+        "for the sample. The values are carried over as they are and take no part in any calculation."
+    ),
 }

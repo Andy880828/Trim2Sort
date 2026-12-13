@@ -30,8 +30,10 @@ from src.ngs import (
     SampleStatus,
 )
 from src.primers import display_name
+from src.sample_info import COLUMNS, SAMPLE_COLUMN, Kind
 from src.summary import (
     _SHEET_DUPE,
+    _SHEET_INFO,
     _SHEET_STEPS,
     _SHEET_WIDE,
     DUPE_HEADER,
@@ -749,6 +751,22 @@ def sample_table(data: Summary) -> str:
     return _table(header, rows, "samples")
 
 
+def sample_info_table(data: Summary) -> str:
+    """樣本資訊表 (同 summary.xlsx 的「樣本資訊」): 一列一個樣本, 欄序相同; 空白是沒有填, 不是 0"""
+    info = data.sample_info
+    assert info is not None
+    numeric = {spec.name for spec in COLUMNS if spec.kind is Kind.NUMBER}
+    header = [(SAMPLE_COLUMN, False), *((name, name in numeric) for name in info.columns)]
+    rows = [
+        [
+            _esc(sample.name),
+            *(_esc("" if value is None else value) for value in info.row_for(sample.name)),
+        ]
+        for sample in data.samples
+    ]
+    return _table(header, rows, "info")
+
+
 def steps_table(data: Summary) -> str:
     """各步讀數表 (同 summary.xlsx 的「各步讀數」; 原因欄在各樣本摘要表)"""
     header = [(tr("樣本"), False), (tr("狀態"), False)]
@@ -870,6 +888,11 @@ def _facts_section(data: Summary, context: ReportContext) -> str:
         (tr("長度門檻"), str(facts.length_threshold)),
         (tr("Identity 門檻（%）"), str(IDENTITY_THRESHOLD)),
         (tr("中文名對照表（ref）"), facts.reference_name or tr("未設定")),
+        *(
+            [(tr("樣本資訊表"), data.sample_info.filename)]  # 沒有使用時不列, 報告與以前相同
+            if data.sample_info is not None
+            else []
+        ),
         (tr("程式版本"), f"Trim2Sort {facts.app_version or tr('（版本未取得）')}"),
         (tr("工具版本"), tools or NOT_COUNTED),
         (tr("輸出資料夾"), str(context.outputs_dir)),
@@ -930,6 +953,19 @@ def render_report(data: Summary, context: ReportContext) -> str:
         f'<p class="note">{_esc(tr("讀數、OTU 數、物種數、讀數最多的物種、NO HIT 的定義與結果頁相同；「—」是沒有算到，不是 0。"))}</p>'
     )
     out.append(sample_table(data))
+
+    if data.sample_info is not None:
+        info = data.sample_info
+        out.append(f"<h2>{_esc(tr(_SHEET_INFO))}</h2>")
+        note = tr(
+            "取自 {name}，{matched} 個樣本對上，共 {total} 個樣本；空白是表裡沒有填或沒有這個樣本。"
+            "欄位原樣帶入，沒有參與任何計算。",
+            name=info.filename,
+            matched=len(info.matched),
+            total=len(info.sample_names),
+        )
+        out.append(f'<p class="note">{_esc(note)}</p>')
+        out.append(sample_info_table(data))
 
     out.append(f"<h2>{_esc(sheet_steps)}</h2>")
     steps_note = next((text for item, text in data.notes() if item == sheet_steps), "")
