@@ -64,6 +64,15 @@ def test_blank_cells_stay_blank_not_zero() -> None:
     assert info.values == {"A": (None,) * len(info.columns)}
 
 
+@pytest.mark.parametrize("cell", ["2024-05-03", "2024/5/3", "2024/05/03", "2024-5-3", " 2024/5/3 "])
+def test_year_first_dates_are_accepted_and_written_as_iso(cell: str) -> None:
+    """年在最前面的寫法沒有歧義 (Excel 存成 CSV 常是 2024/5/3): 接受並一律寫成 YYYY-MM-DD"""
+    rows = _rows(["A", "s1", cell] + [None] * 4)
+    info = check_sample_info(rows, ["A"])
+    assert info.errors == ()
+    assert info.values is not None and info.values["A"][info.columns.index("date")] == "2024-05-03"
+
+
 def test_empty_rows_are_skipped_and_row_numbers_follow_the_sheet() -> None:
     rows = _rows([None] * 7, ["A", "s1"] + [None] * 5, [None] * 7, ["B", "s2"] + [None] * 5)
     info = check_sample_info(rows, ["A", "B"])
@@ -73,7 +82,8 @@ def test_empty_rows_are_skipped_and_row_numbers_follow_the_sheet() -> None:
 @pytest.mark.parametrize(
     ("cell", "column", "needle"),
     [
-        ("2024/5/3", "date", "date"),
+        ("5/3/2024", "date", "date"),  # 年不在最前面: 月日順序有歧義, 不猜
+        ("2024.5.3", "date", "date"),
         ("2024-13-40", "date", "date"),
         (45000, "date", "date"),
         (datetime(2024, 5, 3, 14, 30), "date", "date"),

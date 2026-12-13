@@ -154,11 +154,13 @@ SUMMARY: dict[str, str] = {
     ),
     "文字": "text",
     "採樣點的名稱或代號。": "Name or code of the sampling site.",
-    "YYYY-MM-DD 的日期，或 Excel 的日期格": "a date as YYYY-MM-DD, or an Excel date cell",
+    "日期：寫成 YYYY-MM-DD 或 YYYY/M/D，或用 Excel 的日期格": (
+        "a date written as YYYY-MM-DD or YYYY/M/D, or an Excel date cell"
+    ),
     "採樣日期；輸出一律寫成 YYYY-MM-DD。": "Sampling date; always written as YYYY-MM-DD in the output.",
-    "-90 到 90 的數字": "a number from -90 to 90",
+    "介於 -90 到 90 的數字": "a number from -90 to 90",
     "緯度，十進位度（例如 25.0478）。": "Latitude in decimal degrees (e.g. 25.0478).",
-    "-180 到 180 的數字": "a number from -180 to 180",
+    "介於 -180 到 180 的數字": "a number from -180 to 180",
     "經度，十進位度（例如 121.5319）。": "Longitude in decimal degrees (e.g. 121.5319).",
     "大於 0 的數字": "a number greater than 0",
     "過濾或採集的水量，單位 mL。": "Volume of water filtered or collected, in mL.",

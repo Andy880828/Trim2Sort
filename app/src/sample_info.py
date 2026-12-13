@@ -38,7 +38,8 @@ SAMPLE_COLUMN = "sample"
 TEMPLATE_FILENAME = "sample_info.xlsx"
 SUFFIXES = (".xlsx", ".csv")
 DATE_FORMAT = "%Y-%m-%d"
-_DATE_TEXT = re.compile(r"\d{4}-\d{2}-\d{2}")
+# 文字的日期: 年在最前面 (不會有月日順序的歧義), 分隔可以是 - 或 / (Excel 存成 CSV 時常是 2024/5/3)
+_DATE_TEXT = re.compile(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})")
 # 一列的值: 文字、數字或空白 (None)
 Cell = str | int | float | None
 
@@ -71,13 +72,13 @@ COLUMNS = (
     ColumnSpec(
         "date",
         Kind.DATE,
-        N_("YYYY-MM-DD 的日期，或 Excel 的日期格"),
+        N_("日期：寫成 YYYY-MM-DD 或 YYYY/M/D，或用 Excel 的日期格"),
         N_("採樣日期；輸出一律寫成 YYYY-MM-DD。"),
     ),
     ColumnSpec(
         "latitude",
         Kind.NUMBER,
-        N_("-90 到 90 的數字"),
+        N_("介於 -90 到 90 的數字"),
         N_("緯度，十進位度（例如 25.0478）。"),
         low=-90,
         high=90,
@@ -85,7 +86,7 @@ COLUMNS = (
     ColumnSpec(
         "longitude",
         Kind.NUMBER,
-        N_("-180 到 180 的數字"),
+        N_("介於 -180 到 180 的數字"),
         N_("經度，十進位度（例如 121.5319）。"),
         low=-180,
         high=180,
@@ -310,13 +311,13 @@ def _convert(spec: ColumnSpec, value: object, row: int) -> tuple[Cell, str | Non
                 return value.strftime(DATE_FORMAT), None
         elif isinstance(value, date):
             return value.strftime(DATE_FORMAT), None
-        elif isinstance(value, str) and _DATE_TEXT.fullmatch(value.strip()):
+        elif isinstance(value, str) and (found := _DATE_TEXT.fullmatch(value.strip())):
             try:
-                datetime.strptime(value.strip(), DATE_FORMAT)
-            except ValueError:
+                parsed = date(*(int(part) for part in found.groups()))
+            except ValueError:  # 2024-13-40 這種不存在的日期
                 pass
             else:
-                return value.strip(), None
+                return parsed.strftime(DATE_FORMAT), None
         return None, _problem(row, spec.name, value, spec.rule)
     number = _number(value)
     if number is None:

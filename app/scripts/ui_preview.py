@@ -298,7 +298,7 @@ def _ngs_info(window: MainWindow, kind: str) -> None:
         rows = [rows[0], *rows[1:-1], ["ZB-9", "st9", "2024-05-03", 24.0, 2]]
     if kind == "error":
         rows[1][3] = 95
-        rows[2][2] = "2024/5/3"
+        rows[2][2] = "5/3/2024"
         rows[3][4] = None
     workbook = Workbook()
     sheet = workbook.active

@@ -1626,8 +1626,19 @@ def test_thresholds_and_unsaved_primers_are_not_remembered(
 ) -> None:
     ready_ngs(ngs, folders)
     ngs.apply_settings(SettingsValues(PrimerSet("", "ACGT", "TTGA"), 25, 120, {}))
-    text = state_file.read_text(encoding="utf-8") if state_file.exists() else ""
-    assert "25" not in text and "ACGT" not in text and "primer_set" not in text
+    saved = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
+
+    def walk(node: object) -> list[tuple[str, object]]:
+        if isinstance(node, dict):
+            return [pair for key, value in node.items() for pair in [(key, value), *walk(value)]]
+        return []
+
+    # 逐欄看, 不可在整份文字裡找 "25": 路徑裡的 pytest 暫存資料夾編號 (pytest-1251) 會讓它偶發失敗
+    pairs = walk(saved)
+    assert pairs, "空跑防護: 欄位路徑應該已經存下"
+    for key, value in pairs:
+        assert key not in ("primer_set", "quality_threshold", "length_threshold"), key
+        assert value not in (25, "25", 120, "120", "ACGT", "TTGA"), (key, value)
 
 
 def test_primer_set_name_is_remembered_and_restored(
