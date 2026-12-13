@@ -662,6 +662,7 @@ class ParamRow(QAbstractButton):
         self.title = title
         self.icon_name = icon_name
         self.value = ""
+        self.warning = False
         self.clickable = clickable
         self.round_top = False
         self.setFixedHeight(SIZE["set_row_h"])
@@ -672,8 +673,9 @@ class ParamRow(QAbstractButton):
         else:
             self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
-    def set_value(self, text: str) -> None:
+    def set_value(self, text: str, warning: bool = False) -> None:
         self.value = text
+        self.warning = warning
         self.update()
 
     def set_compact(self, compact: bool) -> None:
@@ -710,7 +712,8 @@ class ParamRow(QAbstractButton):
             )  # fmt: skip
             right = w + B - SIZE["row_chev_right"] - SPACE["xs"] - 2
         paint.draw_text(
-            p, right, 0, self.value, 12, tokens.TEXT_MUTED if enabled else tokens.TEXT_DISABLED,
+            p, right, 0, self.value, 12,
+            (tokens.WARNING if self.warning else tokens.TEXT_MUTED) if enabled else tokens.TEXT_DISABLED,
             400, h=h, align="r", elide=max(0.0, right - SIZE["row_title_x"] - SPACE["xxl"] * 3),
         )  # fmt: skip
         if self.hasFocus():
@@ -1380,6 +1383,10 @@ class AnalysisPage(AnalysisPageBase):
         """「參數」列的值與標頭右側的事實 (已翻譯)"""
         raise NotImplementedError
 
+    def summary_warning(self) -> bool:
+        """「參數」列的值是否要用警告色 (例如上次的 Primer 組合找不到, 已改用預設)"""
+        return False
+
     def run_summary_items(self) -> tuple[list[tuple[str, str]], str]:
         """「這次的設定」的 (標籤, 值) 清單與緊湊模式的一行文字 (開始分析時取用)"""
         raise NotImplementedError
@@ -1518,7 +1525,7 @@ class AnalysisPage(AnalysisPageBase):
     def _after_eval(self) -> None:
         """欄位驗證完: 更新編號圓、動作列、參數摘要與蝦虎"""
         self._refresh_badges()
-        self.params_row.set_value(self.summary_text())
+        self.params_row.set_value(self.summary_text(), self.summary_warning())
         self._refresh_action()
         self._publish()
 

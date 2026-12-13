@@ -22,6 +22,15 @@ import natsort
 import numpy as np
 import pandas as pd
 
+from src.primers import (
+    DEFAULT_SET,
+    FORWARD_LABEL,
+    REVERSE_LABEL,
+    PrimerSet,
+    display_name,
+    ngs_adapters,
+    normalize_sequence,
+)
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
 from src.utils.excel_utils import (
     STAT_DUPE,
@@ -39,7 +48,6 @@ from src.utils.path_utils import (
     get_user_ref_path,
     is_windows,
 )
-from src.utils.sequence_utils import IUPAC_BASES, reverse_complement
 from src.utils.subprocess_utils import WORKER_THREADS, describe_error, run_command
 from src.utils.tools import check_tools, format_problems, tool_paths, write_versions_file
 
@@ -60,9 +68,8 @@ class NGSConfig:
 
         Initialize NGS configuration.
         """
-        self.primer_mode: str = "MiFish-U"
-        self.forward_primer: str = "GTCGGTAAAACTCGTGCCAGC"
-        self.reverse_primer: str = "CAAACTGGGATTAGATACCCCACTATG"
+        # 正反向都是 5'→3' (訂購方向); 修剪時的反向互補由 primers.ngs_adapters 產生
+        self.primer_set: PrimerSet = DEFAULT_SET
         self.quality_threshold: int = 20
         self.length_threshold: int = 150
         self.ref_path: str = find_latest_ref_file()
@@ -78,21 +85,10 @@ def validate_config_values(
     Raises:
         ValueError: 有欄位無效, 訊息為可直接顯示給使用者的中文 / Invalid input.
     """
-    primers = []
-    for label, text in ((N_("正向 Primer"), forward_primer), (N_("反向 Primer"), reverse_primer)):
-        primer = "".join(text.split()).upper()
-        invalid = sorted(set(primer) - IUPAC_BASES)
-        if not primer:
-            raise ValueError(tr("{label} 不可空白。", label=tr(label)))
-        if invalid:
-            raise ValueError(
-                tr(
-                    "{label} 含有非 IUPAC 鹼基代碼：{chars}",
-                    label=tr(label),
-                    chars=" ".join(invalid),
-                )
-            )
-        primers.append(primer)
+    primers = [
+        normalize_sequence(FORWARD_LABEL, forward_primer),
+        normalize_sequence(REVERSE_LABEL, reverse_primer),
+    ]
 
     numbers = []
     for label, text in ((N_("品質門檻"), quality_text), (N_("長度門檻"), length_text)):
@@ -213,6 +209,16 @@ class OutputFolderError(OSError):
 
 class EmptyResultError(Exception):
     """某個步驟之後沒有剩下任何序列 (不是程式錯誤, 是這個樣本沒有資料可往下做)"""
+
+
+class PrimerOrientationError(ValueError):
+    """反向 Primer 在 R2 開頭幾乎都找不到: 多半是照 5.0 以前的填法填成了反向互補 (訊息可直接顯示)"""
+
+
+# 反向 Primer 在 R2 開頭被找到的對數, 少於正向 Primer 在 R1 開頭被找到的這個比例時, 當成方向填反而停下。
+# 實測 3CH (2026-12-13): 填對時 14933 / 14921 (100%); 反向填成反向互補時 0 / 14921 (0%),
+# 而且分析照樣跑完、物種少一種、讀數少 3% (沒有任何錯誤)。10% 離兩邊都很遠, 只用來擋這種填法錯誤。
+REVERSE_PRIMER_MIN_RATIO = 0.1
 
 
 @dataclass(frozen=True)
@@ -994,10 +1000,7 @@ class NGSProcessor:
         Args:
             files (SampleFiles): 樣本的檔案路徑 / File paths of the sample.
         """
-        forward = self.config.forward_primer
-        reverse = self.config.reverse_primer
-        rev_comp_forward = reverse_complement(forward)
-        rev_comp_reverse = reverse_complement(reverse)
+        r1_adapter, r2_adapter = ngs_adapters(self.config.primer_set)
         files.trim_report.parent.mkdir(parents=True, exist_ok=True)
 
         trimming_cmd = [
@@ -1005,9 +1008,9 @@ class NGSProcessor:
             "--cores",
             str(WORKER_THREADS),
             "-a",
-            f"{forward}...{reverse}",
+            r1_adapter,
             "-A",
-            f"{rev_comp_reverse}...{rev_comp_forward}",
+            r2_adapter,
             "--discard-untrimmed",
             # 丟棄修剪後長度為 0 的 read (例如 primer dimer): 空 read 不可能合併,
             # 而且曾讓合併工具 (usearch) 因空品質字串直接崩潰。
@@ -1024,10 +1027,41 @@ class NGSProcessor:
         ]
         run_command(trimming_cmd)
         self._log_trimming_counts(files.sample.name, files.trim_report)
+        self._check_primer_orientation(files.trim_report)
         self._require_output(
             files.trimmed_r1,
             tr("修剪後沒有 read：找不到 Primer"),
         )
+
+    def _check_primer_orientation(self, json_report: Path) -> None:
+        """反向 Primer 在 R2 開頭幾乎都找不到時停下並說明 (否則分析照樣跑完, 結果悄悄變少)
+
+        cutadapt 的連接序列在 -a / -A 都是「前段必須找到」: R1 前段是正向, R2 前段是反向。
+        反向填成反向互補 (5.0 以前的填法) 時, R1 仍然靠正向通過, R2 卻整批沒剪到反向 Primer。
+        報告讀不到時只記 log, 不擋 (_log_trimming_counts 已經記過讀不到的原因)。
+        """
+        try:
+            report = json.loads(json_report.read_text(encoding="utf-8"))
+            forward_found = report["adapters_read1"][0]["five_prime_end"]["matches"]
+            reverse_found = report["adapters_read2"][0]["five_prime_end"]["matches"]
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+            logger.warning(
+                tr(
+                    "無法從 cutadapt 報告檢查 Primer 方向：{path} ({error})",
+                    path=json_report,
+                    error=e,
+                )
+            )
+            return
+        if forward_found and reverse_found < forward_found * REVERSE_PRIMER_MIN_RATIO:
+            raise PrimerOrientationError(
+                tr(
+                    "反向 Primer 在 R2 開頭幾乎找不到（{reverse}／{forward} 對）："
+                    "可能填成了反向互補，請照訂購或文獻上的 5'→3' 序列填",
+                    reverse=reverse_found,
+                    forward=forward_found,
+                )
+            )
 
     def _log_trimming_counts(self, sample_name: str, json_report: Path) -> None:
         """把 cutadapt 丟棄的 read 數寫進 log
@@ -1405,8 +1439,9 @@ def prepare_ngs_run(request: NGSRequest) -> NGSRun:
         tool_statuses,
         parameters={
             tr("樣本數"): len(samples),
-            "Forward primer": config.forward_primer,
-            "Reverse primer": config.reverse_primer,
+            tr("Primer 組合"): display_name(config.primer_set),
+            tr("正向 Primer（5'→3'）"): config.primer_set.forward,
+            tr("反向 Primer（5'→3'）"): config.primer_set.reverse,
             tr("品質截尾門檻"): config.quality_threshold,
             tr("最短長度"): config.length_threshold,
             tr("Identity 門檻 (%)"): IDENTITY_THRESHOLD,

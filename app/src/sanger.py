@@ -13,6 +13,7 @@ import threading
 from Bio import SeqIO
 import pandas as pd
 
+from src.primers import COI_F1R1, MIFISH_U, PrimerSet, sanger_adapter_args
 from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
 from src.utils.excel_utils import load_reference
 from src.utils.i18n import N_, join_items, tr
@@ -20,11 +21,9 @@ from src.utils.logger_utils import get_logger
 from src.utils.path_utils import (
     blast_can_read,
     find_latest_ref_file,
-    get_primer_path,
     get_user_ref_path,
     get_workspace_root,
 )
-from src.utils.sequence_utils import reverse_complement
 from src.utils.subprocess_utils import WORKER_THREADS, run_command
 from src.utils.tools import check_tools, format_problems, tool_paths, write_versions_file
 
@@ -45,22 +44,12 @@ SANGER_STEPS: tuple[str, ...] = (
 SANGER_QUALITY_CUTOFF = 30
 
 
-def read_primers(primer_path: Path) -> list[str]:
-    """讀取 primer FASTA 中的所有序列
-
-    Read all primer sequences from a FASTA file.
-
-    Args:
-        primer_path (Path): Primer FASTA 檔案路徑 / Primer FASTA file path.
-
-    Returns:
-        list[str]: Primer 序列 / Primer sequences.
-    """
-    return [str(record.seq).upper() for record in SeqIO.parse(primer_path, "fasta")]
-
-
 def trim_with_cutadapt(
-    cutadapt_exe: Path, input_fastq: Path, output_fastq: Path, report_json: Path, primer_path: Path
+    cutadapt_exe: Path,
+    input_fastq: Path,
+    output_fastq: Path,
+    report_json: Path,
+    primer_set: PrimerSet,
 ) -> None:
     """使用 cutadapt 修剪 primer 與低品質端
 
@@ -82,19 +71,12 @@ def trim_with_cutadapt(
         input_fastq (Path): 輸入 FASTQ 檔案路徑 / Input FASTQ file path.
         output_fastq (Path): 輸出 FASTQ 檔案路徑 / Output FASTQ file path.
         report_json (Path): cutadapt JSON 報告路徑 / cutadapt JSON report path.
-        primer_path (Path): Primer FASTA 檔案路徑 / Primer FASTA file path.
+        primer_set (PrimerSet): 使用的 Primer 組合 / Primer set.
     """
-    primers = read_primers(primer_path)
-    if not primers:
-        # 沒有 primer 時 cutadapt 仍會執行 (只做品質修剪) 而不報錯, 結果會悄悄帶著 primer 去 BLAST
-        raise ValueError(tr("primer 檔沒有任何序列：{path}", path=primer_path))
     # --cores 1: Sanger 一次只有幾十到幾百條 read, 單行程 0.3 秒內做完 (96 條實測; 20 核心要 2 秒,
     # 輸出逐位元組相同)。多核心模式下任一個 worker 行程沒起來, cutadapt 5.2 的 reader 會永遠等它報到,
     # 主行程也跟著等: 測試曾因此卡住 8 小時 (py-spy 堆疊停在 ReaderProcess.shutdown 的 queue.get)。
-    trimming_cmd = [str(cutadapt_exe), "--cores", "1"]
-    # dict.fromkeys 去重且保留順序 (primer 檔內若有重複序列, cutadapt 會拒絕重複的 adapter)
-    for primer in dict.fromkeys(primers):
-        trimming_cmd += ["-g", primer, "-a", reverse_complement(primer)]
+    trimming_cmd = [str(cutadapt_exe), "--cores", "1", *sanger_adapter_args(primer_set)]
     trimming_cmd += [
         "--times",
         "2",
@@ -184,15 +166,15 @@ def run_sanger_blast(
 class SangerDatabase:
     """Sanger 流程的一組資料庫設定 (GUI 下拉選單的一個選項)"""
 
-    primer_file: str  # static/primers/ 內的 primer 檔名
+    primer_set: PrimerSet  # 內建組合 (src/primers.py); 選資料庫就決定 Primer
     folder: str  # 專案根目錄下的資料庫資料夾
     name: str  # 資料庫名稱 (blastn -db)
 
 
-# GUI 選項 → primer 與資料庫的唯一對照表。資料庫資料夾需自行放在專案根目錄 (不進 git)。
+# GUI 選項 → Primer 組合與資料庫的唯一對照表。資料庫資料夾需自行放在專案根目錄 (不進 git)。
 SANGER_DATABASES = {
-    "Teleostei-12S": SangerDatabase("MiFish.fa", "db-12S", "12S_Osteichthyes_db"),
-    "Teleostei-COI": SangerDatabase("COIF1R1.fa", "db-CO1", "CO1_Osteichthyes_db"),
+    "Teleostei-12S": SangerDatabase(MIFISH_U, "db-12S", "12S_Osteichthyes_db"),
+    "Teleostei-COI": SangerDatabase(COI_F1R1, "db-CO1", "CO1_Osteichthyes_db"),
 }
 
 
@@ -404,7 +386,7 @@ def run_sanger_analysis(
         merged_fastq,
         trimmed_fastq,
         Path(f"{output_prefix}_cutadapt.json"),
-        get_primer_path(database.primer_file),
+        database.primer_set,
     )
     convert_fastq_to_fasta(trimmed_fastq, trimmed_fasta)
 
@@ -542,7 +524,9 @@ def prepare_sanger_run(request: SangerRequest) -> SangerRun:
         tool_statuses,
         parameters={
             tr("樣本數"): len(ab1_files),
-            tr("Primer 檔"): database.primer_file,
+            tr("Primer 組合"): database.primer_set.name,
+            tr("正向 Primer（5'→3'）"): database.primer_set.forward,
+            tr("反向 Primer（5'→3'）"): database.primer_set.reverse,
             tr("品質修剪門檻"): SANGER_QUALITY_CUTOFF,
             tr("資料庫"): f"{database.name} ({db_dir})",
             tr("中文名對照表 (ref)"): ref_path or tr("未設定"),

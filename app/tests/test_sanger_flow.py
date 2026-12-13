@@ -115,11 +115,12 @@ def test_report_summary_distinguishes_clean_and_partial_runs(tmp_path: Path) -> 
     assert "沒有結果 1" in partial.summary() and "S1" in partial.summary()
 
 
-def test_every_database_option_has_an_existing_primer_file() -> None:
-    from src.utils.path_utils import get_primer_path
+def test_every_database_option_uses_a_builtin_primer_set() -> None:
+    """Sanger 的 Primer 只來自內建清單 (與 NGS 共用同一份定義, 不另外放 Primer 檔)"""
+    from src.primers import BUILTIN_SETS
 
     for label, database in sanger.SANGER_DATABASES.items():
-        assert get_primer_path(database.primer_file).is_file(), label
+        assert database.primer_set in BUILTIN_SETS, label
 
 
 def test_numeric_sample_ids_stay_text(tmp_path: Path) -> None:

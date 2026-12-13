@@ -73,7 +73,6 @@ UI: dict[str, str] = {
     "工具目前可以執行，但自動下載 / 更新沒有成功，使用中的版本可能與清單不同：\n\n": "The tools can run, but the automatic download / update failed, so the version in use may differ from the list:\n\n",
     "工具清單錯誤": "Tool list error",
     # --- sanger.py ---
-    "primer 檔沒有任何序列：{path}": "The primer file has no sequences: {path}",
     "共 {total} 個樣本：有比對結果 {matched}，沒有結果 {unmatched}": "{total} samples: {matched} with matches, {unmatched} without results",
     " … 等 {count} 個": " ... and {count} in total",
     "● 沒有結果（修剪後沒有剩下序列，或 BLAST 沒有比對）：{shown}{more}": "● No result (no sequence left after trimming, or no BLAST match): {shown}{more}",
@@ -85,6 +84,5 @@ UI: dict[str, str] = {
     "資料庫資料夾的路徑含中文或其他非英文字元，Windows 上的 BLAST 讀不到：\n{path}\n請把整個 Trim2Sort 資料夾搬到只有英文與數字的路徑。": "The path of the database folder contains Chinese or other non-English characters, which BLAST cannot read on Windows:\n{path}\nMove the whole Trim2Sort folder to a path with only English letters and digits.",
     "步驟 {step}/{total} {name}": "Step {step}/{total} {name}",
     "找到 {count} 個 ab1 檔": "Found {count} ab1 files",
-    "Primer 檔": "Primer file",
     "品質修剪門檻": "Quality trimming cutoff",
 }

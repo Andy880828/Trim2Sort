@@ -152,8 +152,8 @@ class SangerPage(AnalysisPage):
     def summary_text(self) -> str:
         database = SANGER_DATABASES.get(self.db_combo.currentText())
         return tr(
-            "Primer：{file} · 品質修剪 Q{cutoff}",
-            file=database.primer_file if database is not None else tr("未設定"),
+            "Primer：{name} · 品質修剪 Q{cutoff}",
+            name=database.primer_set.name if database is not None else tr("未設定"),
             cutoff=SANGER_QUALITY_CUTOFF,
         )
 

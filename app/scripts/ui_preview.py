@@ -15,6 +15,7 @@ import argparse
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+import json
 import logging
 import os
 from pathlib import Path
@@ -32,6 +33,7 @@ from PySide6.QtCore import QCoreApplication, QPoint
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
 
+from src import primers
 from src.blastdb import (
     BuildResult,
     BuildRun,
@@ -61,6 +63,7 @@ from src.ui.main_window import MainWindow, StartupInfo
 from src.ui.ngs_page import NgsPage
 from src.ui.page_base import TAB_RESULTS
 from src.ui.sanger_page import SangerPage
+from src.ui.settings_dialog import SettingsDialog
 from src.ui.theme import apply_theme
 from src.ui.widgets import HelpButton
 from src.utils import ui_state
@@ -344,13 +347,17 @@ def _sanger_running(window: MainWindow) -> None:
     _enter_running(window, step=2, sample=None, elapsed=95.0)
 
 
-def _dialog_pixmap(window: MainWindow, errors: bool) -> QPixmap:
+def _dialog_pixmap(
+    window: MainWindow, errors: bool, setup: Callable[[SettingsDialog], None] | None = None
+) -> QPixmap:
     """NGS 設定對話框 (含遮罩): 主視窗截圖 (遮罩是它的子元件) 加上對話框截圖, 不從螢幕擷取 (不受其他視窗遮住影響)"""
     page = _ngs(window)
     dialog = page.make_settings_dialog()
     dialog.show()
     if errors:
         dialog.length_edit.setText("15o")
+    if setup is not None:
+        setup(dialog)
     settle(300)
     shot = window.grab()
     offset = dialog.mapToGlobal(QPoint(0, 0)) - window.mapToGlobal(QPoint(0, 0))
@@ -359,6 +366,65 @@ def _dialog_pixmap(window: MainWindow, errors: bool) -> QPixmap:
     painter.end()
     dialog.close()
     return shot
+
+
+# --- NGS 設定對話框的 Primer 組合 ---
+# 示意的自訂組合: MiFish-E (Miya 等 2015 的板鰓類版本) 只當使用者自己存的組合, 不是內建
+PREVIEW_PRIMER = {
+    "name": "MiFish-E",
+    "forward": "GTTGGTAAATCTCGTGCCAGC",
+    "reverse": "CATAGTGGGGTATCTAATCCTAGTTTG",
+}
+
+
+def _write_custom_primers(entries: list[object]) -> None:
+    """寫一份示意的 ref/custom_primers.json (open_state 已把 primers.CUSTOM_FILE 指到暫存資料夾)"""
+    primers.CUSTOM_FILE.parent.mkdir(parents=True, exist_ok=True)
+    primers.CUSTOM_FILE.write_text(
+        json.dumps({"version": 1, "primer_sets": entries}, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+def _primers_saved(_env: "PreviewEnv") -> None:
+    _write_custom_primers([PREVIEW_PRIMER])
+
+
+def _primers_broken(_env: "PreviewEnv") -> None:
+    """檔案有問題: 一筆序列含非 IUPAC 字元、一筆與內建同名, 能用的那筆照常載入"""
+    _write_custom_primers(
+        [
+            PREVIEW_PRIMER,
+            {
+                "name": "Typo",
+                "forward": "GTCGGTAAAACTCGTGCCAGC",
+                "reverse": "CATAGTGGGGTATCTAAT-CCCAG",
+            },
+            {"name": "MiFish-U", "forward": "GTCGGTAAAACTCGTGCCAGC", "reverse": "CATAG"},
+        ]
+    )
+
+
+def _select_custom(dialog: SettingsDialog) -> None:
+    dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findText(PREVIEW_PRIMER["name"]))
+
+
+def _arm_delete(dialog: SettingsDialog) -> None:
+    """已儲存的組合按了一次「刪除」: 按鈕變成「確定刪除？」, 再按才刪"""
+    _select_custom(dialog)
+    dialog.delete_button.click()
+
+
+def _new_custom(dialog: SettingsDialog) -> None:
+    """新增自訂: 名稱與既有的相同 (會先提醒取代), 序列照訂購方向填"""
+    dialog.mode_combo.setCurrentIndex(dialog.mode_combo.count() - 1)
+    dialog.name_edit.setText("mifish-e")
+    dialog.forward_edit.setText(PREVIEW_PRIMER["forward"])
+    dialog.reverse_edit.setText(PREVIEW_PRIMER["reverse"])
+
+
+def _missing_primer(window: MainWindow) -> None:
+    """上次記住的組合已不在檔案裡: 改用預設並在參數列明講"""
+    _ngs(window)._restore_primer("MiFish-X")
 
 
 # --- 結果分頁: 假的報告 (樣本名與物種是示意用, 物種用學名對應中文名) ---
@@ -1137,6 +1203,22 @@ STATES: dict[str, State] = {
     "changelog": State(render=lambda w: _doc_pixmap(w, "changelog")),
     "settings": State(render=lambda w: _dialog_pixmap(w, errors=False)),
     "settings-error": State(render=lambda w: _dialog_pixmap(w, errors=True)),
+    "settings-custom": State(
+        prepare=_primers_saved, render=lambda w: _dialog_pixmap(w, False, _select_custom)
+    ),
+    "settings-delete": State(
+        prepare=_primers_saved, render=lambda w: _dialog_pixmap(w, False, _arm_delete)
+    ),
+    "settings-new": State(
+        prepare=_primers_saved, render=lambda w: _dialog_pixmap(w, False, _new_custom)
+    ),
+    "settings-file-problem": State(
+        prepare=_primers_broken, render=lambda w: _dialog_pixmap(w, errors=False)
+    ),
+    "settings-missing": State(
+        apply=_missing_primer, render=lambda w: _dialog_pixmap(w, errors=False)
+    ),
+    "ngs-primer-missing": State(apply=lambda w: (_ngs_ready(w), _missing_primer(w))[0]),
     **{f"help-{card_id}": _help_state(card_id) for card_id in HELP_SCREENS},
 }
 
@@ -1154,6 +1236,7 @@ def open_state(name: str, size: str | None = None) -> tuple[MainWindow, QWidget]
     render 型的狀態沒有單一元件, 此時回傳主視窗本身 (呼叫端用 render_state 取圖)。
     """
     temp = Path(tempfile.mkdtemp(prefix="trim2sort_preview_"))
+    primers.CUSTOM_FILE = temp / "ref" / "custom_primers.json"  # 不讀寫真的 ref/
     ref_file = temp / "ref_20261212.xlsx"
     ref_file.write_bytes(b"")
     env = PreviewEnv(str(ref_file), datetime.now() - timedelta(days=3), temp)

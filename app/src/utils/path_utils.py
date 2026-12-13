@@ -201,18 +201,12 @@ def get_user_ref_path() -> Path:
     return get_ref_dir() / "custom_ref.xlsx"
 
 
-def get_primer_path(primer_name: str) -> Path:
-    """取得 Primer 檔案路徑
+def get_custom_primers_path() -> Path:
+    """使用者自訂的 Primer 組合 (ref/custom_primers.json; 讀寫見 src/primers.py)
 
-    Get the primer file path.
-
-    Args:
-        primer_name (str): Primer 檔案名稱 / Primer file name.
-
-    Returns:
-        Path: Primer 檔案路徑 / Primer file path.
+    放在 ref/ 與補充表同一個地方: 不進 git、程式更新不會蓋掉, 使用者看得到, 可以複製到另一台電腦。
     """
-    return get_app_root() / "static" / "primers" / primer_name
+    return get_ref_dir() / "custom_primers.json"
 
 
 def get_database_examples_dir() -> Path:

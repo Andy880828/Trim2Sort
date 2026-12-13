@@ -22,10 +22,10 @@
 
 | 位置 | 屬於誰 |
 | --- | --- |
-| 根目錄 | 使用者：啟動檔（`.bat`、`.command`、`.sh`）、`README.md`、`ref/`（對照表與補充表）、自備的 `db-12S/`、`db-CO1/` |
-| `app/src/` | 分析流程（`ngs.py`、`sanger.py`）、建庫與合併資料庫（`blastdb.py`）、介面（`ui/`）、共用工具（`utils/`） |
+| 根目錄 | 使用者：啟動檔（`.bat`、`.command`、`.sh`）、`README.md`、`ref/`（對照表、補充表、自訂 Primer）、自備的 `db-12S/`、`db-CO1/` |
+| `app/src/` | 分析流程（`ngs.py`、`sanger.py`）、Primer 組合（`primers.py`）、建庫與合併資料庫（`blastdb.py`）、介面（`ui/`）、共用工具（`utils/`） |
 | `app/scripts/` | 不在介面裡的工具：更新對照表、建庫、截圖、資料夾轉換 |
-| `app/static/` | 圖示、標誌、蝦虎圖、Sanger 的 Primer 檔 |
+| `app/static/` | 圖示、標誌、蝦虎圖 |
 | `app/dependencies/` | 外部工具清單 `tools.toml`；執行檔啟動時下載，不進 git |
 | `app/logs/` | log、介面記錄、對照表更新的快取；不進 git |
 | `app/videos/` | 示範影片的原始檔（HyperFrames 的 HTML、共用樣板、文稿 `storyboards.md`）；截圖、MP4、`node_modules` 不進 git，製作方式寫在文稿開頭 |
@@ -101,7 +101,8 @@
 | 程式版本 | `app/pyproject.toml` 的 `version` |
 | 外部工具版本、網址、sha256 | `app/dependencies/tools.toml`（cutadapt 由 `pyproject.toml` 管） |
 | NGS 步驟、輸出資料夾、字母 | `ngs.py` 的 `OUTPUT_FOLDERS` 與 `NGS_STEPS` |
-| Sanger 資料庫與 Primer | `sanger.py` 的 `SANGER_DATABASES` |
+| Primer 組合（內建清單、自訂檔的讀寫、方向） | `primers.py`：`BUILTIN_SETS`；正反向一律存 5'→3'，反向互補只在 `ngs_adapters()`／`sanger_adapter_args()` 產生 |
+| Sanger 資料庫對應的 Primer 組合 | `sanger.py` 的 `SANGER_DATABASES`（組合取自 `primers.py`） |
 | 顏色、字型、間距、尺寸 | `ui/tokens.py`（每個值的用途與對比度寫在該檔） |
 | 蝦虎的台詞 | `ui/fish_lines.py` |
 | 說明卡片的內文與連結 | `ui/help_cards.py` |
@@ -140,7 +141,8 @@
 | 檔案 | 守什麼 |
 | --- | --- |
 | `test_ngs_flow.py`、`test_sanger_flow.py` | 配對、輸出檔名、逐樣本結果、結果表：會讓結果悄悄出錯的地方 |
-| `test_pipeline.py` | 實際發生過的流程錯誤的回歸測試 |
+| `test_pipeline.py` | 實際發生過的流程錯誤的回歸測試；MiFish-U 送給 cutadapt 的整條指令（重構前寫死比對） |
+| `test_primers.py` | 自訂 Primer 檔：壞檔逐筆說明、不覆蓋、改寫前備份；名稱規則；方向轉換 |
 | `test_tools.py` | 工具下載、雜湊、斷線續傳、查找順序、版本標示 |
 | `test_blastdb.py` | 建庫與合併：序列對照表、對不到 taxid 全部列出、已存在由呼叫端決定、取消與失敗不留半成品、來源檢查 |
 | `test_update_ref.py` | 對照表更新的每一條合併規則 |

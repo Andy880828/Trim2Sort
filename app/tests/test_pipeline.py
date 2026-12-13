@@ -3,6 +3,7 @@
 這些測試會真的執行 cutadapt (由 uv 安裝在 venv 內), 不是模擬。
 """
 
+import dataclasses
 import importlib.util
 from pathlib import Path
 import random
@@ -14,13 +15,16 @@ from src.ngs import (
     OUTPUT_FOLDERS,
     NGSConfig,
     NGSProcessor,
+    Sample,
     SampleFiles,
     list_sequence_files,
     pair_samples,
 )
-from src.sanger import read_primers, trim_with_cutadapt
-from src.utils.path_utils import get_app_root, get_primer_path
+from src.primers import COI_F1R1, MIFISH_U, PrimerSet
+from src.sanger import SANGER_DATABASES, trim_with_cutadapt
+from src.utils.path_utils import get_app_root
 from src.utils.sequence_utils import reverse_complement
+from src.utils.subprocess_utils import WORKER_THREADS
 from src.utils.tools import resolve_tool
 
 
@@ -52,13 +56,13 @@ def test_ngs_primer_trimming_drops_zero_length_reads(tmp_path: Path, cutadapt: P
     `assert failed: m_Qual != 0` 崩潰, 整批樣本無法分析。
     """
     config = NGSConfig()
-    fwd, rev = config.forward_primer, config.reverse_primer
+    fwd, rev = config.primer_set.forward, config.primer_set.reverse
     rng = random.Random(0)
     insert = _random_dna(rng, 60)
 
-    # R1 讀到的是 fwd + insert + rev; R2 是其反向互補
-    amplicon = fwd + insert + rev
-    dimer = fwd + rev
+    # Primer 都是 5'→3': R1 讀到的是 fwd + insert + rev 的反向互補; R2 是其反向互補
+    amplicon = fwd + insert + reverse_complement(rev)
+    dimer = fwd + reverse_complement(rev)
     samples_dir = tmp_path / "samples"
     samples_dir.mkdir()
     _write_fastq(samples_dir / "s_R1.fastq", [("good", amplicon, 40), ("dimer", dimer, 40)])
@@ -90,10 +94,54 @@ def test_ngs_primer_trimming_drops_zero_length_reads(tmp_path: Path, cutadapt: P
     assert all(len(seq) > 0 for seq in [*r1.values(), *r2.values()])
 
 
+@pytest.mark.parametrize("old_style", [False, True], ids=["5to3", "old-reverse-complement"])
+def test_reverse_primer_entered_as_reverse_complement_stops_at_trimming(
+    tmp_path: Path, cutadapt: Path, old_style: bool
+) -> None:
+    """反向 Primer 照 5.0 以前的填法填成反向互補: 不擋的話分析照樣跑完, 結果悄悄變少 (3CH 實測少一種物種)
+
+    要在修剪這一步停下, 訊息要讓人想到「方向填反了」。
+    """
+    from src.ngs import PrimerOrientationError
+
+    rng = random.Random(5)
+    fwd, rev = MIFISH_U.forward, MIFISH_U.reverse
+    pairs = []
+    for i in range(20):
+        insert = _random_dna(rng, 80)
+        amplicon = fwd + insert + reverse_complement(rev)
+        pairs.append((f"r{i}", amplicon, reverse_complement(amplicon)))
+    samples_dir = tmp_path / "samples"
+    samples_dir.mkdir()
+    _write_fastq(samples_dir / "s_R1.fastq", [(n, r1, 40) for n, r1, _ in pairs])
+    _write_fastq(samples_dir / "s_R2.fastq", [(n, r2, 40) for n, _, r2 in pairs])
+    folders = {name: tmp_path / "out" / name for name in OUTPUT_FOLDERS}
+    for folder in folders.values():
+        folder.mkdir(parents=True)
+    (sample,) = pair_samples(list_sequence_files(samples_dir))
+    config = NGSConfig()
+    config.primer_set = PrimerSet("x", fwd, reverse_complement(rev) if old_style else rev)
+    processor = NGSProcessor(
+        cutadapt_path=str(cutadapt),
+        vsearch_path="",
+        blastn_path="",
+        database_path="",
+        database_selector="",
+        config=config,
+        folders=folders,
+    )
+    files = SampleFiles.plan(sample, folders)
+    if not old_style:
+        processor._trim_primers(files)
+        assert len(_read_fastq(files.trimmed_r2)) == 20
+        return
+    with pytest.raises(PrimerOrientationError, match=r"0／20 對.*反向互補.*5'→3'"):
+        processor._trim_primers(files)
+
+
 def test_sanger_cutadapt_trims_primer_in_both_orientations(tmp_path: Path, cutadapt: Path) -> None:
     """Sanger read 可能從任一端定序: 兩個方向的 read 尾端 primer 都要被切掉"""
-    primer_path = get_primer_path("MiFish.fa")
-    fwd, rev = read_primers(primer_path)
+    fwd, rev = MIFISH_U.forward, MIFISH_U.reverse
     rng = random.Random(1)
     insert = _random_dna(rng, 120)
     tail = _random_dna(rng, 25)
@@ -105,7 +153,7 @@ def test_sanger_cutadapt_trims_primer_in_both_orientations(tmp_path: Path, cutad
     input_fastq = tmp_path / "in.fastq"
     _write_fastq(input_fastq, [("fwd_read", forward_read, 40), ("rev_read", reverse_read, 40)])
     output_fastq = tmp_path / "out.fastq"
-    trim_with_cutadapt(cutadapt, input_fastq, output_fastq, tmp_path / "report.json", primer_path)
+    trim_with_cutadapt(cutadapt, input_fastq, output_fastq, tmp_path / "report.json", MIFISH_U)
 
     assert _read_fastq(output_fastq) == {
         "fwd_read": insert,
@@ -120,8 +168,7 @@ def test_sanger_cutadapt_removes_both_primers_and_flanking_sequence(
 
     這兩種情況用 -b 會出錯 (實測): 前者殘留一個 primer, 後者整條 read 只剩開頭幾個鹼基。
     """
-    primer_path = get_primer_path("MiFish.fa")
-    fwd, rev = read_primers(primer_path)
+    fwd, rev = MIFISH_U.forward, MIFISH_U.reverse
     rng = random.Random(3)
     insert = _random_dna(rng, 120)
     head, tail = _random_dna(rng, 8), _random_dna(rng, 25)
@@ -140,7 +187,7 @@ def test_sanger_cutadapt_removes_both_primers_and_flanking_sequence(
         ],
     )
     output_fastq = tmp_path / "out.fastq"
-    trim_with_cutadapt(cutadapt, input_fastq, output_fastq, tmp_path / "report.json", primer_path)
+    trim_with_cutadapt(cutadapt, input_fastq, output_fastq, tmp_path / "report.json", MIFISH_U)
 
     assert _read_fastq(output_fastq) == {
         "both_primers": insert,
@@ -158,9 +205,7 @@ def test_sanger_cutadapt_drops_all_low_quality_read(tmp_path: Path, cutadapt: Pa
         [("bad", _random_dna(rng, 80), 10), ("good", _random_dna(rng, 80), 40)],
     )
     output_fastq = tmp_path / "out.fastq"
-    trim_with_cutadapt(
-        cutadapt, input_fastq, output_fastq, tmp_path / "report.json", get_primer_path("MiFish.fa")
-    )
+    trim_with_cutadapt(cutadapt, input_fastq, output_fastq, tmp_path / "report.json", MIFISH_U)
     assert set(_read_fastq(output_fastq)) == {"good"}
 
 
@@ -175,7 +220,7 @@ def test_sanger_cutadapt_runs_in_a_single_process(
         tmp_path / "in.fastq",
         tmp_path / "out.fastq",
         tmp_path / "report.json",
-        get_primer_path("MiFish.fa"),
+        MIFISH_U,
     )
     (command,) = commands
     assert command[command.index("--cores") + 1] == "1"
@@ -346,18 +391,6 @@ def test_vsearch_otu_table_also_writes_map_file(
     assert otutab[otutab.index("--userout") + 1].endswith("_ZOTU.fasta_map.txt")
 
 
-def test_sanger_cutadapt_rejects_empty_primer_file(tmp_path: Path, cutadapt: Path) -> None:
-    """primer 檔是空的時候不可照常執行: cutadapt 不會報錯, 序列會帶著 primer 進 BLAST"""
-    empty = tmp_path / "empty.fa"
-    empty.write_text("")
-    input_fastq = tmp_path / "in.fastq"
-    _write_fastq(input_fastq, [("r", "ACGT" * 20, 40)])
-    with pytest.raises(ValueError, match="沒有任何序列"):
-        trim_with_cutadapt(
-            cutadapt, input_fastq, tmp_path / "out.fastq", tmp_path / "r.json", empty
-        )
-
-
 def test_ngs_primer_trimming_accepts_gzipped_input(tmp_path: Path, cutadapt: Path) -> None:
     """.fastq.gz 的樣本可以直接分析 (只有修剪這一步讀原始檔, 輸出一律是未壓縮的 fastq)"""
     import gzip
@@ -365,7 +398,7 @@ def test_ngs_primer_trimming_accepts_gzipped_input(tmp_path: Path, cutadapt: Pat
     config = NGSConfig()
     rng = random.Random(4)
     insert = _random_dna(rng, 60)
-    amplicon = config.forward_primer + insert + config.reverse_primer
+    amplicon = config.primer_set.forward + insert + reverse_complement(config.primer_set.reverse)
     samples_dir = tmp_path / "samples"
     samples_dir.mkdir()
     for mate, seq in (("R1", amplicon), ("R2", reverse_complement(amplicon))):
@@ -443,3 +476,95 @@ def test_makeblastdb_helper_filters_taxid_map_to_fasta_accessions(tmp_path: Path
 
     assert found == {"MN1": "10", "GU2": "20", "KF3": "30", "A2": "40"}
     assert out.read_text().splitlines() == ["MN1.1 10", "GU2.3 20", "KF3.1 30", "A2.1 40"]
+
+
+# --- Primer 組合重構前後, 送給 cutadapt 的參數必須逐字相同 ---
+# 下面三條指令是重構前 (commit 151773c) 的程式實際組出來的 (run_command 換成記錄後擷取),
+# 只把執行檔與檔名換成固定字串。MiFish-U 從「反向存反向互補」改成「兩條都存 5'→3'」, 結果不可變。
+BEFORE_NGS = [
+    "CUTADAPT", "--cores", str(WORKER_THREADS),
+    "-a", "GTCGGTAAAACTCGTGCCAGC...CAAACTGGGATTAGATACCCCACTATG",
+    "-A", "CATAGTGGGGTATCTAATCCCAGTTTG...GCTGGCACGAGTTTTACCGAC",
+    "--discard-untrimmed", "--minimum-length", "1", "--json", "REPORT",
+    "-o", "o1.fq", "-p", "o2.fq", "R1.fq", "R2.fq",
+]  # fmt: skip
+SANGER_TAIL = [
+    "--times", "2", "-q", "30,30", "--minimum-length", "1", "--json", "rep.json",
+    "-o", "out.fq", "in.fq",
+]  # fmt: skip
+BEFORE_SANGER = {
+    "Teleostei-12S": [
+        "CUTADAPT", "--cores", "1",
+        "-g", "GTCGGTAAAACTCGTGCCAGC", "-a", "GCTGGCACGAGTTTTACCGAC",
+        "-g", "CATAGTGGGGTATCTAATCCCAGTTTG", "-a", "CAAACTGGGATTAGATACCCCACTATG",
+        *SANGER_TAIL,
+    ],
+    "Teleostei-COI": [
+        "CUTADAPT", "--cores", "1",
+        "-g", "TCAACCAACCACAAAGACATTGGCAC", "-a", "GTGCCAATGTCTTTGTGGTTGGTTGA",
+        "-g", "TAGACTTCTGGGTGGCCAAAGAATCA", "-a", "TGATTCTTTGGCCACCCAGAAGTCTA",
+        *SANGER_TAIL,
+    ],
+}  # fmt: skip
+
+
+def _ngs_trim_command(
+    primer_set: PrimerSet, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
+    commands: list[list[str]] = []
+    monkeypatch.setattr("src.ngs.run_command", lambda cmd, **_k: commands.append(list(cmd)))
+    config = NGSConfig()
+    config.primer_set = primer_set
+    processor = NGSProcessor(
+        cutadapt_path="CUTADAPT",
+        vsearch_path="",
+        blastn_path="",
+        database_path="",
+        database_selector="",
+        config=config,
+        folders={},
+    )
+    monkeypatch.setattr(processor, "_log_trimming_counts", lambda *_a: None)
+    monkeypatch.setattr(processor, "_require_output", lambda *_a: None)
+    folders = {name: tmp_path / name for name in OUTPUT_FOLDERS}
+    files = dataclasses.replace(
+        SampleFiles.plan(Sample("S", Path("R1.fq"), Path("R2.fq")), folders),
+        trimmed_r1=Path("o1.fq"),
+        trimmed_r2=Path("o2.fq"),
+    )
+    processor._trim_primers(files)
+    (command,) = commands
+    command[command.index("--json") + 1] = "REPORT"
+    return command
+
+
+def test_mifish_ngs_cutadapt_command_is_unchanged_by_the_primer_refactor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _ngs_trim_command(MIFISH_U, tmp_path, monkeypatch) == BEFORE_NGS
+
+
+def test_saved_custom_copy_of_mifish_gives_the_same_ngs_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """使用者照訂購方向把 MiFish-U 存成自訂組合: 指令與內建的相同 (方向只在一處轉換)"""
+    copy = PrimerSet("我的 MiFish", MIFISH_U.forward, MIFISH_U.reverse)
+    assert _ngs_trim_command(copy, tmp_path, monkeypatch) == BEFORE_NGS
+
+
+@pytest.mark.parametrize("key", sorted(BEFORE_SANGER))
+def test_sanger_cutadapt_command_is_unchanged_by_the_primer_refactor(
+    key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands: list[list[str]] = []
+    monkeypatch.setattr("src.sanger.run_command", lambda cmd, **_k: commands.append(list(cmd)))
+    trim_with_cutadapt(
+        Path("CUTADAPT"),
+        Path("in.fq"),
+        Path("out.fq"),
+        Path("rep.json"),
+        SANGER_DATABASES[key].primer_set,
+    )
+    (command,) = commands
+    assert command == BEFORE_SANGER[key]
+    assert SANGER_DATABASES["Teleostei-COI"].primer_set is COI_F1R1

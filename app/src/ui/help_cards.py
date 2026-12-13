@@ -79,7 +79,7 @@ CARDS: dict[str, HelpEntry] = {
     "ngs-settings": HelpEntry(
         N_("分析設定"),
         N_(
-            "「參數」可改 Primer、門檻與工具路徑，不存檔，關閉程式後回到預設。"
+            "「參數」可改 Primer 組合、門檻與工具路徑；只有 Primer 組合會記住，門檻與工具關閉程式後回到預設。"
             "中文名來自「中文名對照表」，以臺灣的魚為主：物種在表裡，帶出表上的中文名與科（表上空白的照樣空白）；"
             "不在表裡，由屬名補科；屬也查不到就全部空白。"
         ),
@@ -88,7 +88,7 @@ CARDS: dict[str, HelpEntry] = {
     "ngs-primer": HelpEntry(
         N_("Primer 與門檻"),
         N_(
-            "cutadapt 依 Primer 剪掉兩端，找不到 Primer 的讀序視為非目標而丟棄。MiFish-U 是預設組合，也可自訂。"
+            "cutadapt 依 Primer 剪掉兩端，找不到 Primer 的讀序丟棄。正反向都填訂購或文獻上的 5'→3' 序列（5.0 以前反向要填反向互補，現在不用）；按「儲存」存進 ref/custom_primers.json。"
             "品質門檻：從第一個品質等於或低於此值（Phred）的鹼基起截斷。長度門檻：截斷後短於此長度的序列捨棄。"
         ),
         (CUTADAPT_GUIDE, VSEARCH_REPO, MIFISH_PAPER),
@@ -139,7 +139,7 @@ CARDS: dict[str, HelpEntry] = {
     "sanger-samples": HelpEntry(
         N_("樣本與資料庫"),
         N_(
-            "選資料庫同時決定使用的 Primer 檔；資料庫固定放在啟動檔所在資料夾底下，缺少時開始前會說明。"
+            "選資料庫同時決定使用的 Primer 組合；資料庫固定放在啟動檔所在資料夾底下，缺少時開始前會說明。"
             "樣本資料夾放 .ab1 檔，樣本編號取自檔名（去掉 _Primer-Added），編號重複就不能開始。"
         ),
         (MIFISH_PAPER,),
@@ -147,7 +147,7 @@ CARDS: dict[str, HelpEntry] = {
     "sanger-settings": HelpEntry(
         N_("分析設定"),
         N_(
-            "「參數」只顯示這次使用的 Primer 檔與品質修剪門檻，Sanger 不能在這裡調整。"
+            "「參數」只顯示這次使用的 Primer 組合與品質修剪門檻，Sanger 不能在這裡調整。"
             "中文名來自「中文名對照表」：物種在表裡，帶出表上的中文名與科（表上空白的照樣空白）；"
             "不在表裡，由屬名補科；屬也查不到就全部空白。"
         ),

@@ -1,4 +1,4 @@
-"""英文翻譯: src/ngs.py"""
+"""英文翻譯: src/ngs.py、src/primers.py"""
 
 NGS: dict[str, str] = {
     # 樣本狀態與總結
@@ -18,6 +18,39 @@ NGS: dict[str, str] = {
     "{label} 含有非 IUPAC 鹼基代碼：{chars}": "{label} has non-IUPAC base codes: {chars}",
     "{label}須為整數（目前：{entered}）": "{label} must be a whole number (entered: {entered})",
     "{label} 不可為負數：{value}": "{label} cannot be negative: {value}",
+    # Primer 組合 (src/primers.py) 與 versions.txt
+    "正向 Primer（5'→3'）": "Forward primer (5'→3')",
+    "反向 Primer（5'→3'）": "Reverse primer (5'→3')",
+    "自訂（未儲存）": "Custom (unsaved)",
+    "名稱不可空白。": "The name cannot be empty.",
+    "名稱不可含換行等控制字元。": "The name cannot contain line breaks or other control characters.",
+    "名稱最多 {limit} 個字。": "The name can have at most {limit} characters.",
+    "第 {n} 筆": "Entry {n}",
+    "「{name}」": '"{name}"',
+    "{entry}：{reason}": "{entry}: {reason}",
+    "讀不到檔案：{error}": "Cannot read the file: {error}",
+    "不是有效的 JSON：{error}": "Not valid JSON: {error}",
+    "內容不是 JSON 物件。": "The content is not a JSON object.",
+    "缺少格式版本（version）。": "The format version (version) is missing.",
+    "格式版本是 {version!r}，這個程式只認得 {expected}。": (
+        "The format version is {version!r}; this program only reads {expected}."
+    ),
+    "缺少 primer_sets 清單。": "The primer_sets list is missing.",
+    "整個檔案無法使用：{reason}": "The whole file cannot be used: {reason}",
+    "不是 JSON 物件。": "Not a JSON object.",
+    "缺少欄位或不是文字：{fields}": "Missing or non-text fields: {fields}",
+    "與內建組合同名。": "Same name as a built-in set.",
+    "名稱與前面的組合重複。": "Same name as an earlier set.",
+    "自訂 Primer 檔 {path} 有一筆沒有載入：{problem}": (
+        "An entry in the custom primer file {path} was not loaded: {problem}"
+    ),
+    "自訂 Primer 檔 {path} 無法使用，沒有載入任何組合：{reason}": (
+        "The custom primer file {path} cannot be used; no sets were loaded: {reason}"
+    ),
+    "自訂 Primer 檔有問題，改寫前已備份：{path}": (
+        "The custom primer file had problems; it was backed up before rewriting: {path}"
+    ),
+    "已儲存自訂 Primer 組合（{count} 組）：{path}": "Saved custom primer sets ({count}): {path}",
     # NGS 設定對話框
     "NGS 設定": "NGS Settings",
     "選擇中文名對照表": "Select the Chinese name table",
@@ -90,6 +123,13 @@ NGS: dict[str, str] = {
     "{name}：步驟「{label}」失敗": '{name}: step "{label}" failed',
     "步驟「{label}」：{error}": 'Step "{label}": {error}',
     "修剪後沒有 read：找不到 Primer": "No reads after trimming: primer not found",
+    "無法從 cutadapt 報告檢查 Primer 方向：{path} ({error})": (
+        "Cannot check the primer orientation from the cutadapt report: {path} ({error})"
+    ),
+    "反向 Primer 在 R2 開頭幾乎找不到（{reverse}／{forward} 對）：可能填成了反向互補，請照訂購或文獻上的 5'→3' 序列填": (
+        "The reverse primer was almost never found at the start of R2 ({reverse}/{forward} pairs): "
+        "it may have been entered as its reverse complement. Enter it 5'→3', as ordered or published"
+    ),
     "無法讀取 cutadapt 報告，未取得丟棄數量：{path} ({error})": (
         "Cannot read the cutadapt report, discarded counts unavailable: {path} ({error})"
     ),

@@ -5,11 +5,13 @@ placeholder_page.PlaceholderPage 當頁面; 真正的分析頁由 test_ui_pages.
 """
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import ClassVar
 
 from placeholder_page import PlaceholderPage
 import pytest
 
+from src import primers
 from src.ui import fish_lines, main_window
 from src.utils.i18n import tr
 
@@ -43,6 +45,14 @@ class _FirstChoice:
 
     def randrange(self, stop: int, /) -> int:
         return 0
+
+
+@pytest.fixture(autouse=True)
+def custom_primers_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """每個測試的自訂 Primer 檔都在暫存資料夾 (不可讀寫真的 ref/custom_primers.json)"""
+    path = tmp_path / "ref" / "custom_primers.json"
+    monkeypatch.setattr(primers, "CUSTOM_FILE", path)
+    return path
 
 
 @pytest.fixture(autouse=True)

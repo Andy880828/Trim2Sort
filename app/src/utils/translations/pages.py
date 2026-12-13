@@ -6,8 +6,7 @@ PAGES: dict[str, str] = {
     "Sanger 分析": "Sanger analysis",
     "分析": "Analysis",
     "結果": "Results",
-    "Primer：{file} · 品質修剪 Q{cutoff}": "Primer: {file} · Quality trim Q{cutoff}",
-    "自訂": "Custom",
+    "Primer：{name} · 品質修剪 Q{cutoff}": "Primer: {name} · Quality trim Q{cutoff}",
     "{summary} · 已修改": "{summary} · modified",
     # 步驟與欄位
     "樣本與資料庫": "Samples and database",
@@ -90,6 +89,30 @@ PAGES: dict[str, str] = {
     # 設定對話框
     "Primer 與門檻": "Primers and thresholds",
     "Primer 組合": "Primer set",
+    "新增自訂…": "New custom set…",
+    "儲存": "Save",
+    "刪除": "Delete",
+    "確定刪除？": "Confirm delete",
+    "正反向都照訂購或文獻上的 5'→3' 序列填，反向互補由程式處理；可含簡併鹼基（如 R、Y、N）。": (
+        "Enter both primers 5'→3', as ordered or published; the program handles the reverse "
+        "complement. Degenerate bases (e.g. R, Y, N) are allowed."
+    ),
+    "不可與內建組合同名。": "Cannot use the name of a built-in set.",
+    "會取代既有的「{name}」": 'Will replace the existing "{name}"',
+    "已儲存「{name}」。": 'Saved "{name}".',
+    "已儲存「{name}」；原檔有問題，已備份為 {file}。": (
+        'Saved "{name}". The old file had problems and was backed up as {file}.'
+    ),
+    "已刪除「{name}」；要復原，按「儲存」。": 'Deleted "{name}". To undo, press Save.',
+    "無法儲存自訂 Primer：{error}": "Cannot save the custom primers: {error}",
+    "自訂 Primer 檔有問題，以下沒有載入（檔案保留原狀）：": (
+        "The custom primer file has problems. Not loaded (the file is left as is):"
+    ),
+    "· 另有 {count} 筆，詳見 log": "· {count} more; see the log",
+    "上次用的「{name}」找不到，已改用 {fallback}。": (
+        'The last used set "{name}" was not found; using {fallback} instead.'
+    ),
+    "找不到上次的組合，改用 {name}": "Last set not found; using {name}",
     "從第一個品質等於或低於此值的鹼基起截斷": "Truncate at the first base at or below this quality",
     "bp，較短的序列捨棄": "bp; shorter sequences are discarded",
     "自動偵測": "Auto-detected",

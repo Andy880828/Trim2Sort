@@ -23,7 +23,7 @@ STATE_FILE = get_app_root() / "logs" / "ui_state.json"
 # 各視窗要記的欄位 (唯一決定點): 資料夾欄位還原前會檢查資料夾是否還在, 文字欄位原樣還原
 NGS_SECTION = "ngs"
 NGS_FOLDER_KEYS = ("database_path", "samples_path", "outputs_path")
-NGS_TEXT_KEYS = ("database_selector",)
+NGS_TEXT_KEYS = ("database_selector", "primer_set")  # primer_set: Primer 組合名稱 (src/primers.py)
 SANGER_SECTION = "sanger"
 SANGER_FOLDER_KEYS = ("samples_path", "outputs_path")
 SANGER_TEXT_KEYS = ("database",)

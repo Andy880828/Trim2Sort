@@ -36,6 +36,7 @@ from src.ngs import (
     total_physical_memory,
     warm_database,
 )
+from src.primers import BUILTIN_SETS, DEFAULT_SET, display_name, load_custom_primers, name_key
 from src.ui.analysis import (
     NO_FEEDBACK,
     AnalysisPage,
@@ -50,7 +51,6 @@ from src.ui.page_base import Shell
 from src.ui.paint import BadgeState
 from src.ui.results_view import common_suffix
 from src.ui.settings_dialog import (
-    PRIMER_MIFISH,
     SettingsDialog,
     SettingsValues,
     default_values,
@@ -113,6 +113,9 @@ class NgsPage(AnalysisPage):
     def __init__(self, shell: Shell, parent: QWidget | None = None) -> None:
         self.config = NGSConfig()
         self.tool_overrides: dict[str, str] = {}
+        # 記住的 Primer 組合名稱 (ui_state); 找不到時改用預設, 但名稱照樣保留, 直到使用者在設定按「確定」
+        self._remembered_primer = ""
+        self._missing_primer = ""
         self._auto_tools: dict[str, str] | None = None
         self._warm_key: tuple[str, str] | None = None
         self._warm_state = WarmState.IDLE
@@ -126,6 +129,7 @@ class NgsPage(AnalysisPage):
         self._settings_shortcut_obj = shortcut
         self.finish_init()
         saved = self.restore_state(ui_state.NGS_FOLDER_KEYS, ui_state.NGS_TEXT_KEYS)
+        self._restore_primer(saved.get("primer_set", ""))
         if saved:
             self.fill(
                 samples=saved.get("samples_path"),
@@ -408,7 +412,43 @@ class NgsPage(AnalysisPage):
                 values[key] = path
         if self._database_ready:
             values["database_selector"] = self.db_combo.currentText()
+        if self._remembered_primer:
+            values["primer_set"] = self._remembered_primer
         return values
+
+    def _restore_primer(self, name: str) -> None:
+        """套用上次選的 Primer 組合; 名稱已不存在 (檔案被改或刪) 時用預設並明講, 不無聲換掉"""
+        self._remembered_primer = name
+        if not name:
+            return
+        key = name_key(name)
+        found = next(
+            (s for s in (*BUILTIN_SETS, *load_custom_primers().sets) if name_key(s.name) == key),
+            None,
+        )
+        if found is None:
+            logger.warning(
+                tr(
+                    "上次用的「{name}」找不到，已改用 {fallback}。",
+                    name=name,
+                    fallback=DEFAULT_SET.name,
+                )
+            )
+            self._missing_primer = name
+            self.config.primer_set = DEFAULT_SET
+        else:
+            self.config.primer_set = found
+        self._after_eval()  # 參數列與標頭的摘要跟著換
+
+    def primer_notice(self) -> str:
+        """上次的組合找不到時的完整說明 (設定對話框顯示); 沒有則空字串"""
+        if not self._missing_primer:
+            return ""
+        return tr(
+            "上次用的「{name}」找不到，已改用 {fallback}。",
+            name=self._missing_primer,
+            fallback=DEFAULT_SET.name,
+        )
 
     # --- 設定 ---
 
@@ -419,7 +459,9 @@ class NgsPage(AnalysisPage):
         )
 
     def summary_text(self) -> str:
-        primer = "MiFish-U" if self.config.primer_mode == PRIMER_MIFISH else tr("自訂")
+        primer = display_name(self.config.primer_set)
+        if self._missing_primer:
+            primer = tr("找不到上次的組合，改用 {name}", name=primer)
         text = SUMMARY_FORMAT.format(
             primer=primer,
             quality=self.config.quality_threshold,
@@ -428,6 +470,9 @@ class NgsPage(AnalysisPage):
         if self.settings_modified():
             text = tr("{summary} · 已修改", summary=text)
         return text
+
+    def summary_warning(self) -> bool:
+        return bool(self._missing_primer)
 
     def auto_tools(self) -> dict[str, str]:
         """自動偵測的工具路徑 (第一次開設定時才偵測); 找不到的為空字串"""
@@ -446,11 +491,14 @@ class NgsPage(AnalysisPage):
 
     def make_settings_dialog(self) -> SettingsDialog:
         return SettingsDialog(
-            values_from_config(self.config, self.tool_overrides), self.auto_tools(), self
+            values_from_config(self.config, self.tool_overrides),
+            self.auto_tools(),
+            self,
+            notice=self.primer_notice(),
         )
 
     def open_settings(self) -> None:
-        """開設定對話框; 確定後套用到這次執行 (不記住)"""
+        """開設定對話框; 確定後套用到這次執行 (只記住 Primer 組合的名稱, 門檻與工具不記)"""
         if self._running:
             return
         dialog = self.make_settings_dialog()
@@ -459,13 +507,15 @@ class NgsPage(AnalysisPage):
         self.apply_settings(dialog.values())
 
     def apply_settings(self, values: SettingsValues) -> None:
-        self.config.primer_mode = values.primer_mode
-        self.config.forward_primer = values.forward_primer
-        self.config.reverse_primer = values.reverse_primer
+        self.config.primer_set = values.primer_set
+        # 未儲存的自訂組合沒有名稱可記: 下次啟動回到預設 (摘要寫著「自訂（未儲存）」)
+        self._remembered_primer = values.primer_set.name
+        self._missing_primer = ""
         self.config.quality_threshold = values.quality_threshold
         self.config.length_threshold = values.length_threshold
         self.tool_overrides = dict(values.tool_overrides)
         self._clear_notices()
+        self._save_state()
         self._after_eval()
 
     def extra_tab_widgets(self) -> list[QWidget]:
