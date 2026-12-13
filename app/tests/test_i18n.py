@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import re
 from string import Formatter
+import sys
 import tomllib
 
 import pytest
@@ -521,6 +522,9 @@ OFFSCREEN_PLATFORM_MESSAGES = (
     "This plugin does not support propagateSizeHints()",
     "QFontDatabase: Cannot find font directory",
 )
+# 只在某些系統才會出現的訊息: 其他系統上不出現不算死條目。
+# Linux 的 offscreen 平台經 fontconfig 找得到字型, 沒有這一則 (ubuntu:24.04 實測, 2026-12-13)。
+ONLY_ON_PLATFORM = {"QFontDatabase: Cannot find font directory": "win32"}
 
 
 def test_no_qt_warnings_in_any_state(tmp_path: Path) -> None:
@@ -544,6 +548,8 @@ def test_no_qt_warnings_in_any_state(tmp_path: Path) -> None:
     dead = [
         allowed
         for allowed in OFFSCREEN_PLATFORM_MESSAGES
-        if not any(text.startswith(allowed) for _state, text in rest)
+        if ONLY_ON_PLATFORM.get(allowed, sys.platform) == sys.platform
+        and not any(text.startswith(allowed) for _state, text in rest)
     ]
     assert not dead, f"允許清單有從未出現的死條目: {dead}"
+    assert set(ONLY_ON_PLATFORM) <= set(OFFSCREEN_PLATFORM_MESSAGES), "系統限定的條目要在允許清單裡"
