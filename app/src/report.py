@@ -780,6 +780,10 @@ def dupe_table(data: Summary) -> tuple[str, int]:
 
 # ---------- 組頁 ----------
 
+# 樣式表會原樣寫進報告, 裡面不放中文註解 (英文報告不可有中文)。列印的兩條規則:
+# - h2 + p: 標題下方的說明要跟著表格, 不可標題與說明留在頁底、表格在下一頁
+# - figure svg 的 max-height: 圖連同下方的說明要放得進一頁 (A4 扣掉邊界約 269mm), 太高的圖等比例縮小
+#   (實測: 60 列的熱圖原本和它的說明分在兩頁)
 _CSS = """
 :root { color-scheme: light; }
 * { box-sizing: border-box; }
@@ -817,6 +821,8 @@ figcaption { color: #57606A; font-size: 13px; margin-top: 6px; }
   thead { display: table-header-group; }
   tr, figure, dl.facts { break-inside: avoid; }
   h2, h3 { break-after: avoid; }
+  h2 + p { break-after: avoid; }
+  figure svg { width: auto; max-height: 225mm; }
 }
 """
 

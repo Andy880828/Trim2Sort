@@ -32,7 +32,6 @@ from PySide6.QtGui import QDropEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
-from src import sanger as sanger_flow
 from src.ngs import AnalysisReport, NGSRequest, Sample, SampleOutcome, SampleStatus
 from src.primers import COI_F1R1, MIFISH_U, PrimerSet, save_custom_primers
 from src.run_config import RecordedSample, RunSettings, write_run_file
@@ -1213,54 +1212,19 @@ def test_sanger_fields_are_saved_and_restored(
         assert page.database_row.path_field is not None
         assert page.database_row.path_field.path() == str(database)
         assert page.db_combo.currentText() == "12S_fish_v3"
-        assert page.database_row.feedback_text == "找到 2 個 BLAST 資料庫"  # 不是帶入的, 不加註來源
+        assert page.database_row.feedback_text == "找到 2 個 BLAST 資料庫"
         assert page.samples_row.feedback_text == "找到 1 個 ab1 檔"
     finally:
         page.close()
 
 
-def test_sanger_first_open_fills_the_old_database_folder_and_says_so(
-    app: QApplication,
-    state_file: Path,
-    shell: FakeShell,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+def test_sanger_first_open_does_not_guess_a_database_folder(
+    app: QApplication, state_file: Path, shell: FakeShell, tmp_path: Path
 ) -> None:
-    """5.0 以前的 db-12S 在 Trim2Sort 資料夾底下: 第一次開啟時帶入並寫明來源; 使用者改了就不再加註"""
-    root = tmp_path / "Trim2Sort"
-    make_database(root / "db-12S", name="12S_Osteichthyes_db")
-    monkeypatch.setattr(sanger_flow, "get_workspace_root", lambda: root)
+    """Sanger 沒選過 BLAST 資料庫資料夾時欄位是空白: 不帶 NGS 頁記的資料夾 (使用者 2026-12-13 決定不預填)"""
     ui_state.save_state("ngs", {"database_path": str(make_database(tmp_path / "ngs_db"))})
     page = SangerPage(shell)  # type: ignore[arg-type]
     try:
-        assert page.database_row.path_field is not None
-        assert page.database_row.path_field.path() == str(root / "db-12S")
-        assert page.database_row.feedback_text == "找到 2 個 BLAST 資料庫 · 帶入舊版的位置 db-12S"
-        assert page.db_combo.currentText() == "(Combined) 12S_Osteichthyes_db"
-        page.database_row.path_field.set_path(str(tmp_path / "ngs_db"))
-        page.on_database_changed()
-        assert page.database_row.feedback_text == "找到 2 個 BLAST 資料庫"
-        saved = ui_state.load_state("sanger", ui_state.SANGER_FOLDER_KEYS, ())
-        assert saved["database_path"] == str(tmp_path / "ngs_db")
-    finally:
-        page.close()
-
-
-def test_sanger_first_open_falls_back_to_the_ngs_database_folder(
-    app: QApplication, state_file: Path, shell: FakeShell, tmp_path: Path
-) -> None:
-    ngs_db = make_database(tmp_path / "ngs_db")
-    ui_state.save_state("ngs", {"database_path": str(ngs_db)})
-    page = SangerPage(shell)  # type: ignore[arg-type]
-    try:
-        assert page.database_row.path_field is not None
-        assert page.database_row.path_field.path() == str(ngs_db)
-        assert page.database_row.feedback_text == "找到 2 個 BLAST 資料庫 · 帶入 NGS 頁的資料夾"
-    finally:
-        page.close()
-    state_file.unlink()
-    page = SangerPage(shell)  # type: ignore[arg-type]
-    try:  # 都沒有: 欄位空白, 不猜
         assert page.database_row.path_field is not None
         assert page.database_row.path_field.path() == ""
         assert page.action.status_text.startswith("還缺：BLAST 資料庫")
@@ -2762,6 +2726,7 @@ def test_load_fills_the_page_the_same_as_before(
         and "沒有套用" not in ngs.outputs_row.feedback.text
     )
     assert ngs.action.mode is BarMode.READY and "已載入" in ngs.action.status_text
+    assert not ngs.outputs_row.expanded  # 全部對得上時不自動展開清單
     assert not ngs.is_running()
     # 未儲存的自訂組合不寫進 ref/custom_primers.json
     from src import primers
@@ -2785,6 +2750,13 @@ def test_load_reports_a_missing_sample_folder_and_database(
     assert "2 項沒有套用" in ngs.outputs_row.feedback.text
     assert ngs.db_combo.currentIndex() == -1, "找不到的資料庫不可無聲換成清單裡第一個"
     assert ngs.action.mode is BarMode.BLOCKED
+    # 動作列這時寫的是還缺什麼, 看不到「幾項沒有套用」: 清單要自動展開, 而且對不上的排在最前面
+    assert "沒有套用" not in ngs.action.status_text
+    assert ngs.outputs_row.expanded
+    assert set(lines[:2]) == {
+        f"樣本資料夾不存在：{folders['samples']}_gone",
+        "找不到資料庫 no_such_db，請重新選擇",
+    }
     # 其他欄位照常套用
     assert "品質門檻：20" in lines
 

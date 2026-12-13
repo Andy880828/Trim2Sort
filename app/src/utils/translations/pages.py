@@ -13,11 +13,6 @@ PAGES: dict[str, str] = {
     "分析設定": "Analysis settings",
     "BLAST 資料庫資料夾": "BLAST database folder",
     "使用的 BLAST 資料庫": "BLAST database",
-    "帶入舊版的位置 {folder}": "filled in from the old location {folder}",
-    "帶入 NGS 頁的資料夾": "filled in from the NGS page",
-    "Sanger 的 BLAST 資料庫資料夾預先帶入 {path}（{source}）": (
-        "Sanger BLAST database folder filled in: {path} ({source})"
-    ),
     "參數": "Parameters",
     "補充表 {n}": "Supplement {n}",
     "這次的設定": "This run",

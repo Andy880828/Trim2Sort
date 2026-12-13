@@ -33,7 +33,7 @@ from PySide6.QtCore import QCoreApplication, QPoint
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
 
-from src import primers, sanger
+from src import primers
 from src.blastdb import (
     BuildResult,
     BuildRun,
@@ -257,7 +257,7 @@ def _ngs_ready(window: MainWindow) -> None:
 
 
 def _ngs_run_json(window: MainWindow, *, load: bool = False, expand: bool = False) -> None:
-    """輸出資料夾裡有 run.json: 只顯示連結; load 時按下連結 (資料庫、Primer、樣本都對不上); expand 展開載入結果"""
+    """輸出資料夾裡有 run.json: 只顯示連結; load 時按下連結 (資料庫、Primer、樣本都對不上); expand 是剛載入 (清單自動展開)"""
     page = _ngs(window)
     root = Path(tempfile.mkdtemp(prefix="trim2sort_preview_data_"))
     folders = _make_ngs_folders(root)
@@ -279,10 +279,10 @@ def _ngs_run_json(window: MainWindow, *, load: bool = False, expand: bool = Fals
     page.fill(outputs=folders["outputs"])
     if load:
         page.outputs_row.action_button.click()
-        # 載入會記住欄位 (和使用者改欄位一樣); 預覽不可把它留給之後的狀態 (Sanger 頁會帶入 NGS 頁記的資料庫資料夾)
+        # 載入會記住欄位 (和使用者改欄位一樣); 預覽不可把它留給之後的狀態
         ui_state.STATE_FILE.unlink(missing_ok=True)
-    if expand:
-        page.outputs_row.toggle_list()
+    if load and not expand:
+        page.outputs_row.toggle_list()  # 有項目對不上時載入後自動展開; 這個狀態是使用者收合之後
     _show_paths(page, SHOWN_PATHS)
 
 
@@ -1388,8 +1388,6 @@ def open_state(name: str, size: str | None = None) -> tuple[MainWindow, QWidget]
     mock.patch.object(sanger_page, "datetime", _PreviewClock).start()  # 結果檔名的「月.日」固定
     # 設定對話框的工具路徑: 示意路徑 (不帶出本機的真實資料夾)
     mock.patch.object(analysis, "find_tool", lambda name: PREVIEW_TOOL_DIR / f"{name}.exe").start()
-    # Sanger 頁第一次開啟會帶入 Trim2Sort 資料夾底下的 db-12S / db-CO1: 預覽不受本機真的資料夾影響
-    mock.patch.object(sanger, "get_workspace_root", lambda: temp / "workspace").start()
     window = MainWindow(startup=state.startup() if state.startup else fake_startup())
     width, height = parse_size(size or state.size or DEFAULT_SIZE)
     window.setGeometry(20, 20, width, height)

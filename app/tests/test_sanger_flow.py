@@ -62,18 +62,6 @@ def test_result_when_blast_found_nothing(tmp_path: Path) -> None:
     assert list(table["No"]) == ["S1", "S2"]
 
 
-def test_legacy_database_folder_is_found_only_where_5_0_put_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """5.0 以前 Sanger 的資料庫固定在 Trim2Sort 資料夾底下: 只用來預先帶入, 依 db-12S、db-CO1 的順序"""
-    monkeypatch.setattr(sanger, "get_workspace_root", lambda: tmp_path)
-    assert sanger.legacy_database_dir() is None
-    (tmp_path / "db-CO1").mkdir()
-    assert sanger.legacy_database_dir() == tmp_path / "db-CO1"
-    (tmp_path / "db-12S").mkdir()
-    assert sanger.legacy_database_dir() == tmp_path / "db-12S"
-
-
 def test_database_path_blast_cannot_read_is_reported_before_analysis(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

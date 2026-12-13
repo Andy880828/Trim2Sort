@@ -21,7 +21,7 @@ from src.utils.background import PreflightError, ProgressReporter, TaskCancelled
 from src.utils.excel_utils import load_reference
 from src.utils.i18n import N_, join_items, tr
 from src.utils.logger_utils import get_logger
-from src.utils.path_utils import find_latest_ref_file, get_user_ref_path, get_workspace_root
+from src.utils.path_utils import find_latest_ref_file, get_user_ref_path
 from src.utils.subprocess_utils import WORKER_THREADS, run_command
 from src.utils.tools import check_tools, format_problems, tool_paths, write_versions_file
 
@@ -195,17 +195,6 @@ def run_sanger_blast(
         str(WORKER_THREADS),
     ]
     run_command(blast_cmd, cwd=db_dir)
-
-
-# 5.0 以前 Sanger 的資料庫固定放在 Trim2Sort 資料夾底下的這兩個資料夾 (依序)。
-# 現在與 NGS 一樣自己選資料夾; 這裡只用來在還沒選過時預先帶入 (畫面上會寫明來源), 不再強制。
-LEGACY_DATABASE_FOLDERS = ("db-12S", "db-CO1")
-
-
-def legacy_database_dir() -> Path | None:
-    """舊版固定位置中第一個存在的資料庫資料夾; 都沒有回傳 None"""
-    root = get_workspace_root()
-    return next((root / name for name in LEGACY_DATABASE_FOLDERS if (root / name).is_dir()), None)
 
 
 class SangerInputError(ValueError):

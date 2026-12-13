@@ -24,7 +24,6 @@ from src.sanger import (
     SangerRequest,
     SangerRun,
     choose_output_prefix,
-    legacy_database_dir,
     list_ab1_files,
     prepare_sanger_run,
     sanger_sample_id,
@@ -49,22 +48,6 @@ logger = get_logger(__name__)
 SHORT_LABELS = (N_("讀取 ab1"), N_("修剪"), N_("BLAST"), N_("整理"))
 
 
-def initial_database_dir() -> tuple[str, str]:
-    """還沒選過 BLAST 資料庫資料夾時預先帶入的資料夾與來源說明 (已翻譯); 都沒有回傳 ("", "")
-
-    依序: 1. 5.0 以前 Sanger 的固定位置 (Trim2Sort 資料夾底下的 db-12S、db-CO1): 升級後的電腦照舊用
-    同一個資料庫, 最不會讓人意外; 2. NGS 頁記住的資料夾 (同一種 BLAST 資料庫, 很可能就是要用的那個)。
-    兩者都只是預先帶入, 欄位下方寫明來源; 使用者改過之後就照 ui_state 記住的。
-    """
-    legacy = legacy_database_dir()
-    if legacy is not None:
-        return str(legacy), tr("帶入舊版的位置 {folder}", folder=legacy.name)
-    ngs = ui_state.load_state(ui_state.NGS_SECTION, ("database_path",), ())
-    if ngs.get("database_path"):
-        return ngs["database_path"], tr("帶入 NGS 頁的資料夾")
-    return "", ""
-
-
 class SangerPage(AnalysisPage):
     """Sanger 分析頁
 
@@ -81,27 +64,16 @@ class SangerPage(AnalysisPage):
 
     def __init__(self, shell: Shell, parent: QWidget | None = None) -> None:
         self.config = SangerConfig()
-        self._database_source = ""  # 預先帶入的資料夾的來源說明; 使用者改了資料夾就清掉
         super().__init__(shell, parent)
         self.finish_init()
         saved = self.restore_state(ui_state.SANGER_FOLDER_KEYS, ui_state.SANGER_TEXT_KEYS)
         self._restore_primer(saved.get("primer_set", ""))
-        database_dir = saved.get("database_path", "")
-        if not database_dir:
-            database_dir, self._database_source = initial_database_dir()
-            if database_dir:
-                logger.info(
-                    tr(
-                        "Sanger 的 BLAST 資料庫資料夾預先帶入 {path}（{source}）",
-                        path=database_dir,
-                        source=self._database_source,
-                    )
-                )
-        if saved or database_dir:
+        # BLAST 資料庫資料夾不預填 (不猜舊版的固定位置, 也不帶 NGS 頁的): 沒選過就是空白, 由使用者自己選
+        if saved:
             self.fill(
                 samples=saved.get("samples_path"),
                 outputs=saved.get("outputs_path"),
-                database_dir=database_dir,
+                database_dir=saved.get("database_path", ""),
                 database=saved.get("database_selector", ""),
             )
 
@@ -113,15 +85,6 @@ class SangerPage(AnalysisPage):
             StepInfo(str(i), tr(short), tr(name))
             for i, (short, name) in enumerate(zip(SHORT_LABELS, SANGER_STEPS, strict=True), start=1)
         ]
-
-    # --- BLAST 資料庫 ---
-
-    def database_source_note(self) -> str:
-        return self._database_source
-
-    def on_database_changed(self) -> None:
-        self._database_source = ""  # 使用者自己選了: 不再是預先帶入的
-        super().on_database_changed()
 
     # --- 樣本與輸出 ---
 

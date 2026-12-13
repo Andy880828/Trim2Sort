@@ -728,6 +728,18 @@ def test_find_previous_outputs_lists_existing_step_folders_in_order(tmp_path: Pa
     assert ngs.find_previous_outputs(tmp_path) == ["B_merged", "I_sorted_blasts"]
 
 
+def test_find_previous_outputs_covers_everything_a_new_run_deletes(tmp_path: Path) -> None:
+    """只剩彙整表或報告的資料夾也算有舊結果: 提醒的範圍 = prepare_output_folders 實際刪的範圍"""
+    for name in ngs.SUMMARY_FILES:
+        (tmp_path / name).write_text("old", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("mine", encoding="utf-8")
+    assert ngs.find_previous_outputs(tmp_path) == list(ngs.SUMMARY_FILES)
+    ngs.prepare_output_folders(tmp_path)
+    assert ngs.find_previous_outputs(tmp_path) == list(ngs.OUTPUT_FOLDERS)  # 新建的空步驟資料夾
+    assert not any((tmp_path / name).exists() for name in ngs.SUMMARY_FILES)
+    assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "mine"
+
+
 def test_steps_are_derived_from_output_folders() -> None:
     assert [step.folder for step in ngs.NGS_STEPS] == list(ngs.OUTPUT_FOLDERS)
     assert [step.letter for step in ngs.NGS_STEPS] == list("ABCDEFGHI")

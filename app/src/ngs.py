@@ -697,8 +697,12 @@ def blast_database_problem(database_dir: Path, selector: str) -> tuple[str, str]
 
 
 def find_previous_outputs(outputs_dir: Path) -> list[str]:
-    """輸出資料夾內已存在的步驟資料夾名稱 (依流程順序); 開始分析時這些會被清除"""
-    return [name for name in OUTPUT_FOLDERS if (outputs_dir / name).exists()]
+    """輸出資料夾內開始分析時會被清除的東西: 步驟資料夾 (依流程順序), 再來是彙整檔與報告
+
+    與 prepare_output_folders 刪的範圍相同 (OUTPUT_FOLDERS 加 SUMMARY_FILES): 只剩彙整表或報告的
+    資料夾也要提醒, 否則它們會在沒有任何提示下被刪掉。
+    """
+    return [name for name in (*OUTPUT_FOLDERS, *SUMMARY_FILES) if (outputs_dir / name).exists()]
 
 
 @dataclass(frozen=True)

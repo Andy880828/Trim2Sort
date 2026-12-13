@@ -346,6 +346,8 @@ class NgsPage(AnalysisPage):
             notice.rows,
             toggle_text=tr("詳細"),
             keep_text=True,
+            # 回饋行已被舊結果警告佔用時, 載入結果寫在清單上方 (清單在有項目對不上時自動展開)
+            detail_note=notice.text if base.text else "",
         )
 
     def _outputs_base_note(self, folder: Path) -> Feedback:
@@ -385,14 +387,15 @@ class NgsPage(AnalysisPage):
 
     def _apply_run_file(self, run_file: RunFile, folder_key: str) -> None:
         settings = run_file.settings
-        rows: list[tuple[str]] = []
+        applied: list[tuple[str]] = []
         problems: list[str] = []
 
         def record(item: str, ok: str = "", problem: str = "") -> None:
             # 清單是單欄的完整句子 (欄寬不夠時中間省略): 沒問題的寫「項目：內容」, 有問題的句子自己帶項目
-            rows.append((problem or tr("{item}：{value}", item=item, value=ok),))
             if problem:
                 problems.append(problem)
+            else:
+                applied.append((tr("{item}：{value}", item=item, value=ok),))
 
         self.fill(
             samples=settings.samples_dir,
@@ -413,7 +416,9 @@ class NgsPage(AnalysisPage):
         text = tr("已載入 {time} 的設定", time=when)
         if problems:
             text = tr("已載入 {time} 的設定，{count} 項沒有套用", time=when, count=len(problems))
-        self._load_notice = _LoadNotice(folder_key, text, tuple(rows), len(problems))
+        # 對不上的排在最前面: 清單高度有限, 要捲動才看得到的不該是問題
+        rows = (*((problem,) for problem in problems), *applied)
+        self._load_notice = _LoadNotice(folder_key, text, rows, len(problems))
         logger.info(text)
         for problem in problems:
             logger.warning(tr("載入設定：{problem}", problem=problem))
@@ -422,6 +427,10 @@ class NgsPage(AnalysisPage):
         self._after_eval()
         notice = tr("{text}（逐項見輸出資料夾列的「詳細」）", text=text) if problems else text
         self.hold_notice(notice, warning=bool(problems))
+        # 動作列的這一句只在「可以開始」時顯示; 有欄位沒填 (例如找不到資料庫) 時動作列寫的是還缺什麼,
+        # 所以有項目對不上就直接展開清單, 不可讓使用者要自己點「詳細」才知道哪些沒有套用
+        if problems and not self.outputs_row.expanded:
+            self.outputs_row.toggle_list()
 
     def _apply_database(self, settings: RunSettings, record: Callable[..., None]) -> None:
         item = tr("BLAST 資料庫")

@@ -9,7 +9,6 @@ AnalysisPage 的 hook; 欄位驗證、BLAST 資料庫的選法 (資料夾 + 下�
 """
 
 from collections.abc import Callable, Sequence
-import dataclasses
 from dataclasses import dataclass
 from enum import StrEnum
 import math
@@ -1501,10 +1500,6 @@ class AnalysisPage(AnalysisPageBase):
     def on_database_evaluated(self) -> None:
         """資料庫欄位重新判斷或改選資料庫之後 (NGS 用來預讀)"""
 
-    def database_source_note(self) -> str:
-        """資料庫資料夾是程式預先帶入的: 回饋行後面加註來源 (Sanger 用); 沒有則空字串"""
-        return ""
-
     def run_summary_items(self) -> tuple[list[tuple[str, str]], str]:
         """「這次的設定」的 (標籤, 值) 清單與緊湊模式的一行文字 (開始分析時取用)"""
         raise NotImplementedError
@@ -1606,10 +1601,6 @@ class AnalysisPage(AnalysisPageBase):
                     feedback = Feedback(
                         FeedbackKind.OK, tr("找到 {count} 個 BLAST 資料庫", count=len(names))
                     )
-        source = self.database_source_note()
-        if text and source:
-            status = tr("{status} · {extra}", status=feedback.text, extra=source)
-            feedback = dataclasses.replace(feedback, text=status)
         combo.set_placeholder(tr(self.database_choice_placeholder))
         combo.blockSignals(True)
         combo.set_items(names, names.index(wanted) if wanted in names else (0 if names else -1))
